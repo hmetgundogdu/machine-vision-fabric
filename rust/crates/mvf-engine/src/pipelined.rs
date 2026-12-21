@@ -506,14 +506,25 @@ impl Engine {
                     }
                     k += 1;
                 }
-                // Route: one message per outgoing edge (value or void). A full queue blocks here.
+                // Route: one message per outgoing edge (value or void). A full queue holds the driver
+                // here, and meanwhile it passes the stages' events on: an observer must not see a
+                // node as running that has finished, only because the driver was waiting.
                 for (k, outputs) in produced {
                     for (port, tx) in &driver_out[k] {
                         let value = outputs.get(port).cloned();
                         if let Some(v) = &value {
                             count_delivery(v, &mut driver_deliveries);
                         }
-                        let _ = tx.send((cycle, value));
+                        let mut message = (cycle, value);
+                        loop {
+                            match tx.try_send(message) {
+                                Err(mpsc::TrySendError::Full(m)) => message = m,
+                                _ => break,
+                            }
+                            if let Ok(ev) = events_rx.recv_timeout(Duration::from_millis(1)) {
+                                forward(ev, &mut completed, &mut done, &mut fatal, observer);
+                            }
+                        }
                     }
                 }
                 *produced_since_rewind = true;
