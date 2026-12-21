@@ -82,12 +82,14 @@ impl IterationReport {
     }
 }
 
-/// Module-binding pre-pass: overlays stored edits onto a node's config, type-checked.
+/// Module-binding pre-pass: overlays stored edits onto `config` (the node's own at start, a
+/// candidate's in a live replacement), type-checked.
 pub(crate) fn overlay_bindings(
     node: &GraphNode,
+    config: &serde_json::Map<String, Json>,
     bindings: &Bindings,
 ) -> Result<serde_json::Map<String, Json>, String> {
-    let mut config = node.config.clone();
+    let mut config = config.clone();
     for (field, binding) in &node.bindings {
         if let Some(stored) = bindings.stored(&binding.binding) {
             binding
@@ -292,6 +294,40 @@ impl Engine {
         };
         let (persisted, message) = self.persist(Some(&binding.binding), value);
         self.live_event(Some(node), Some(field), kind, persisted, message);
+    }
+
+    /// Brings node `i` up to the stored edits after a rollback: the generation that runs again may
+    /// have been on standby while an operator edited a field.
+    pub(crate) fn catch_up_with_edits(&mut self, i: usize, cancel: &CancellationToken) {
+        let config = match overlay_bindings(
+            &self.graph.nodes[i],
+            &self.slots[i].config,
+            &self.services.bindings,
+        ) {
+            Ok(c) if c == self.slots[i].config => return,
+            Ok(c) => c,
+            // Every stored edit was checked when it was made.
+            Err(_) => return,
+        };
+        let failure = match self.slots[i].handle.reconfigure(&config) {
+            Ok(true) => {
+                self.slots[i].config = config;
+                None
+            }
+            _ => self.reopen(i, config, cancel).err(),
+        };
+        if let Some(e) = failure {
+            let id = self.slots[i].id.clone();
+            self.live_event(
+                Some(&id),
+                None,
+                LiveEventKind::Rejected,
+                false,
+                Some(format!(
+                    "the restored generation runs without the latest edits: {e}"
+                )),
+            );
+        }
     }
 
     fn persist(&self, binding: Option<&str>, value: Json) -> (bool, Option<String>) {

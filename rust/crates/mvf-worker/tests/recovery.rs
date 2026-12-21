@@ -222,3 +222,94 @@ fn a_worker_takes_a_bound_config_field_live_and_is_reopened_when_it_refuses() {
         Some(2)
     );
 }
+
+/// A live edit belongs to the node, not to the generation that happened to run when it was made: a
+/// replacement (`mvf deploy apply`, `restart --node`) and a rollback keep it, as a restart does.
+#[test]
+fn a_live_edit_survives_a_replacement_and_the_rollback() {
+    struct Driver {
+        control: ControlHandle,
+        step: u8,
+        at: u64,
+    }
+    impl Observer for Driver {
+        fn cycle_completed(&mut self, cycle: u64) {
+            let next = match self.step {
+                0 if cycle == 3 => {
+                    self.control.configure("w", "label", "b".into());
+                    // Prepared while `b` is in force, but asked for with the pipeline's own config.
+                    let config = [("label".to_string(), "a".into())].into_iter().collect();
+                    let request = ReplacementRequest::resolve(
+                        &HostResolver::new(fixtures()),
+                        "w",
+                        &NodeReference::Contract("configurable-replaceable.yaml".into()),
+                        config,
+                        1000,
+                    )
+                    .expect("resolve");
+                    assert!(self.control.replace(request));
+                    // An edit while the candidate is being prepared reaches it too.
+                    self.control.configure("w", "label", "c".into());
+                    1
+                }
+                2 if cycle == self.at + 3 => {
+                    self.control.configure("w", "label", "d".into());
+                    3
+                }
+                3 if cycle == self.at + 6 => {
+                    self.control.rollback("w");
+                    4
+                }
+                s => s,
+            };
+            self.step = next;
+        }
+        fn events(&mut self, events: &EngineEvents<'_>) {
+            if let Some(e) = events
+                .replacements
+                .iter()
+                .find(|e| e.kind == ReplacementEventKind::Promoted)
+            {
+                (self.step, self.at) = (2, e.cycle);
+            }
+        }
+    }
+    let s = HostServices::default();
+    let text = pipeline(
+        "contract: configurable-replaceable.yaml, config: { label: a }, bindings: { label: { type: string, binding: w.label } }",
+        900,
+        "",
+    )
+    .replace("arena: true", "arena: true, intervalMs: 5");
+    let mut e = engine(&text, &s);
+    let mut driver = Driver {
+        control: e.control(),
+        step: 0,
+        at: 0,
+    };
+    let r = e.run(
+        &RunOptions {
+            max_cycles: Some(900),
+            ..RunOptions::default()
+        },
+        &mut driver,
+    );
+    let mut seen: Vec<(String, u64)> = s
+        .recorder
+        .records()
+        .into_iter()
+        .filter_map(|r| match r.value {
+            RecordedValue::Classification(c) => {
+                Some((c.label, c.measurement.unwrap_or(0.0) as u64))
+            }
+            _ => None,
+        })
+        .collect();
+    seen.dedup();
+    let labels: Vec<&str> = seen.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, ["a", "c", "c", "d", "d"], "{:?}", r.replacements);
+    assert_eq!(seen[0].1, seen[1].1, "the first edits were live");
+    assert_ne!(seen[1].1, seen[2].1, "the candidate is a new process");
+    assert_eq!(seen[2].1, seen[3].1);
+    assert_eq!(seen[4].1, seen[0].1, "back in the first process, with `d`");
+}
