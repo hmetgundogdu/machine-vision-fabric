@@ -205,6 +205,15 @@ struct State {
     next: u64,
 }
 
+/// Who a sandboxed node is on the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+    /// The node's user.
+    pub uid: u32,
+    /// The group every sandboxed node shares.
+    pub gid: u32,
+}
+
 /// Engine-scoped storage provisioning. Creates nothing until a node with mounts starts.
 #[derive(Debug)]
 pub struct StorageService {
@@ -295,7 +304,7 @@ impl StorageService {
         mounts: &[BoundMount],
         package_dir: Option<&Path>,
         scratch: Scratch,
-        owner: Option<u32>,
+        owner: Option<Owner>,
     ) -> Result<Grant, StorageError> {
         let mut grant = Grant::default();
         for b in mounts {
@@ -389,7 +398,7 @@ impl StorageService {
         &self,
         scope: &str,
         v: &mvf_contract::VolumeDecl,
-        owner: Option<u32>,
+        owner: Option<Owner>,
     ) -> Result<PathBuf, StorageError> {
         let dir = self
             .root
@@ -425,8 +434,11 @@ impl StorageService {
         }
         fs::create_dir_all(&data).map_err(io(&data))?;
         #[cfg(unix)]
-        if let Some(uid) = owner {
-            std::os::unix::fs::chown(&data, Some(uid), Some(uid)).map_err(io(&data))?;
+        if let Some(o) = owner {
+            use std::os::unix::fs::PermissionsExt;
+            std::os::unix::fs::chown(&data, Some(o.uid), Some(o.gid)).map_err(io(&data))?;
+            // Set-gid: files one node creates stay in the group every sandboxed node shares.
+            fs::set_permissions(&data, fs::Permissions::from_mode(0o2775)).map_err(io(&data))?;
         }
         #[cfg(not(unix))]
         let _ = owner;
@@ -505,7 +517,7 @@ impl StorageService {
 fn bind_path(
     v: &mvf_contract::VolumeDecl,
     read_only: bool,
-    owner: Option<u32>,
+    owner: Option<Owner>,
 ) -> Result<PathBuf, StorageError> {
     let raw = v
         .host_path
@@ -539,7 +551,7 @@ fn bind_path(
         }
     }
     #[cfg(unix)]
-    if !read_only && let Some(uid) = owner {
+    if !read_only && let Some(Owner { uid, .. }) = owner {
         use std::os::unix::fs::MetadataExt;
         let meta = fs::metadata(&canonical).map_err(io(&canonical))?;
         let writable = meta.uid() == uid || meta.mode() & 0o002 != 0;
