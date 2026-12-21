@@ -1684,6 +1684,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mvf-egress"
+version = "2.0.0"
+dependencies = [
+ "clap",
+ "mvf-engine",
+ "mvf-graph",
+ "mvf-management",
+ "mvf-remote",
+ "ring",
+ "rustls",
+ "serde_json",
+]
+
+[[package]]
 name = "mvf-engine"
 version = "2.0.0"
 dependencies = [

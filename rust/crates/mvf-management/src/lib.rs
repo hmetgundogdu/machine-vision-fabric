@@ -10,10 +10,12 @@
 //!
 //! Part 2 adds [`command`]: authorized, idempotent, deadline-bounded and audited commands that go
 //! through the engine's own validation. Remote access is a separate relay process (`mvf-remote`),
-//! never a network listener in the runtime (ADR-0007).
+//! never a network listener in the runtime (ADR-0007). [`egress`] is the same idea for viewers: a
+//! binary stream of the run on the local endpoint, served to a network by `mvf-egress` (ADR-0009).
 
 pub mod client;
 pub mod command;
+pub mod egress;
 pub mod endpoint;
 pub mod feed;
 pub mod model;
@@ -22,8 +24,9 @@ pub mod server;
 pub mod sys;
 pub mod upload;
 
-pub use client::{Client, Subscription};
+pub use client::{Client, EgressStream, Subscription};
 pub use command::{Audit, Commands, Control, Role, Session};
+pub use egress::{EgressConfig, EgressHub, EgressStats, EgressTap};
 pub use endpoint::{Instance, list, runtime_dir};
 pub use feed::{Feed, FeedConfig, Read, RuntimeInfo, Tap, Tee};
 pub use model::{API, Histogram, Topology};

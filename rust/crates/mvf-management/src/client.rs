@@ -116,6 +116,15 @@ impl Client {
         self.request(&req)
     }
 
+    /// Asks for the run as egress records and hands over the binary stream that follows.
+    pub fn egress(mut self) -> std::io::Result<EgressStream> {
+        let reply = self.request(&json!({"op": "egress"}))?;
+        if reply["op"] != "egress" {
+            return Err(refused(&reply));
+        }
+        Ok(EgressStream(self.reader))
+    }
+
     /// Subscribes from sequence `from` (inclusive), or, without one, from a fresh snapshot.
     pub fn subscribe(mut self, from: Option<u64>) -> std::io::Result<Subscription> {
         let mut req = json!({"op": "subscribe"});
@@ -130,6 +139,23 @@ impl Client {
             client: self,
             last: from.map(|f| f.saturating_sub(1)),
         })
+    }
+}
+
+/// Egress records from the local endpoint, in order.
+pub struct EgressStream(BufReader<Box<dyn Conn>>);
+
+impl std::fmt::Debug for EgressStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EgressStream").finish_non_exhaustive()
+    }
+}
+
+impl Iterator for EgressStream {
+    type Item = std::io::Result<crate::egress::wire::Record>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        crate::egress::wire::Record::read(&mut self.0).transpose()
     }
 }
 

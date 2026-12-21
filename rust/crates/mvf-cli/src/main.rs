@@ -119,6 +119,14 @@ struct RunArgs {
     /// is previewed unless named here.
     #[arg(long = "preview")]
     preview: Vec<String>,
+    /// With --manage: publish the run (graph, cycles, node timings) as a live stream for `mvf-egress`,
+    /// the process that serves it to viewers. Nothing is published by default.
+    #[arg(long)]
+    egress: bool,
+    /// With --egress: also publish this node's outputs, images and JSON (repeatable). No node's
+    /// output leaves the runtime unless named here.
+    #[arg(long = "egress-node")]
+    egress_node: Vec<String>,
     /// With --manage: let operators upload node packages and stage them in
     /// `<pipeline dir>/.mvf/staged` (activated with the `replace` command).
     #[arg(long)]
@@ -294,9 +302,17 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         tui,
         audit,
         preview,
+        egress,
+        egress_node,
         allow_uploads,
         trust_signer,
     } = command;
+    if !egress && !egress_node.is_empty() {
+        return fail(2, "--egress-node needs --egress");
+    }
+    if egress && !(manage || tui) {
+        return fail(2, "--egress needs --manage");
+    }
     if require_gpu && gpu_context().is_none() {
         return fail(
             2,
@@ -335,6 +351,7 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         (manage || tui).then_some(ManageOptions {
             audit,
             preview,
+            egress: egress.then_some(egress_node),
             uploads: allow_uploads,
             trusted: trust_signer,
             tui,
@@ -494,7 +511,7 @@ fn load_engine_for(
     services: &HostServices,
     policy: ExecutionPolicy,
     pipelined_queue: Option<usize>,
-    previews: usize,
+    held: usize,
 ) -> Result<Engine, ExitCode> {
     let text = std::fs::read_to_string(&args.pipeline)
         .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
@@ -505,10 +522,10 @@ fn load_engine_for(
     if let Some(queue) = pipelined_queue
         && args.arena_slots.is_none()
     {
-        let preview_slots = if previews == 0 { 0 } else { previews + 2 };
+        let held = if held == 0 { 0 } else { held + 2 };
         services.arena_config.slot_count =
             mvf_engine::pipelined::arena_slots_for(&graph, queue, services.arena_config.slot_count)
-                + preview_slots;
+                + held;
     }
     if policy == ExecutionPolicy::Containers {
         if let Some(oci) = oci_backend() {
@@ -918,6 +935,8 @@ fn verify(report: &RunReport, services: &HostServices, expect: Expectations, jso
 struct ManageOptions {
     audit: Option<PathBuf>,
     preview: Vec<String>,
+    /// Publish the run, and the outputs of these nodes.
+    egress: Option<Vec<String>>,
     uploads: bool,
     trusted: Vec<String>,
     /// Show the TUI over the run (`run --tui`).
@@ -977,8 +996,13 @@ fn run(
             .queue
             .unwrap_or(mvf_engine::pipelined::DEFAULT_QUEUE)
     });
-    let previews = manage.as_ref().map_or(0, |m| m.preview.len());
-    let mut engine = match load_engine_for(args, &services, policy, queue, previews) {
+    // Slots the preview and egress threads may hold on to while the graph runs on.
+    let held = manage.as_ref().map_or(0, |m| {
+        let egress = m.egress.as_ref().is_some_and(|n| !n.is_empty());
+        let frames = mvf_management::EgressConfig::default().frames_in_flight;
+        m.preview.len() + if egress { frames } else { 0 }
+    });
+    let mut engine = match load_engine_for(args, &services, policy, queue, held) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -998,6 +1022,7 @@ fn run(
     };
     options.cancel = cancel.clone();
     // Management (#33): the endpoint opens before the run and closes after the final status.
+    let mut egress = None;
     let mut managed = match &feed {
         Some(feed) => {
             let backends: Vec<(String, String)> = engine
@@ -1009,6 +1034,7 @@ fn run(
             let m = manage.clone().unwrap_or(ManageOptions {
                 audit: None,
                 preview: Vec::new(),
+                egress: None,
                 uploads: false,
                 trusted: Vec::new(),
                 tui: false,
@@ -1039,15 +1065,27 @@ fn run(
                 .audit
                 .clone()
                 .unwrap_or_else(|| package.join(".mvf/audit.jsonl"));
-            if let Some(unknown) = m
-                .preview
-                .iter()
-                .find(|n| !engine.graph().nodes.iter().any(|g| &g.id == *n))
-            {
-                return fail(
-                    2,
-                    format!("--preview: no node `{unknown}` in this pipeline"),
-                );
+            let published = m.egress.clone().unwrap_or_default();
+            for (flag, nodes) in [("--preview", &m.preview), ("--egress-node", &published)] {
+                if let Some(unknown) = nodes
+                    .iter()
+                    .find(|n| !engine.graph().nodes.iter().any(|g| &g.id == *n))
+                {
+                    return fail(2, format!("{flag}: no node `{unknown}` in this pipeline"));
+                }
+            }
+            if m.egress.is_some() {
+                let config = mvf_management::EgressConfig {
+                    payload_nodes: published,
+                    ..mvf_management::EgressConfig::default()
+                };
+                match mvf_management::EgressHub::start(config) {
+                    Ok(hub) => {
+                        egress = Some(mvf_management::EgressTap::new(hub.clone(), engine.graph()));
+                        feed.enable_egress(hub);
+                    }
+                    Err(e) => return fail(2, format!("--egress: {e}")),
+                }
             }
             if !m.preview.is_empty() {
                 feed.enable_previews(mvf_management::PreviewConfig {
@@ -1077,13 +1115,18 @@ fn run(
             ) {
                 Ok(server) => {
                     eprintln!(
-                        "  management endpoint: {} (audit: {}; previews: {}; uploads: {})",
+                        "  management endpoint: {} (audit: {}; previews: {}; egress: {}; uploads: {})",
                         server.endpoint(),
                         audit.display(),
                         if m.preview.is_empty() {
                             "none".to_string()
                         } else {
                             m.preview.join(", ")
+                        },
+                        match &m.egress {
+                            None => "off".to_string(),
+                            Some(n) if n.is_empty() => "state only".to_string(),
+                            Some(n) => format!("state, and the outputs of {}", n.join(", ")),
                         },
                         match (m.uploads, trusted.len()) {
                             (false, _) => "off".to_string(),
@@ -1123,8 +1166,23 @@ fn run(
     };
     let report = match &mut managed {
         Some((_, tap)) => {
-            let report = engine.run(&options, &mut mvf_management::Tee::new(&mut driver, tap));
+            let mut tee = mvf_management::Tee::new(&mut driver, tap);
+            let report = match &mut egress {
+                Some(e) => engine.run(&options, &mut mvf_management::Tee::new(&mut tee, e)),
+                None => engine.run(&options, &mut tee),
+            };
             tap.finish(&report);
+            if let Some(e) = &mut egress {
+                e.finish(&report);
+            }
+            if let Some(hub) = feed.as_ref().and_then(|f| f.egress()) {
+                hub.drain(std::time::Duration::from_millis(500));
+                let s = hub.stats();
+                eprintln!(
+                    "  egress: {} records published, {} dropped, {} payloads left out",
+                    s.published, s.dropped, s.payloads_dropped
+                );
+            }
             report
         }
         None => engine.run(&options, &mut driver),

@@ -52,6 +52,28 @@ pub fn server(ca: &Path, cert: &Path, key_file: &Path) -> std::io::Result<Arc<Se
     Ok(Arc::new(config))
 }
 
+/// TLS that proves the server and encrypts, and lets any client in (a browser usually has no client
+/// certificate to show). Only for the egress gateway's `--allow-anonymous`.
+pub fn server_anonymous(cert: &Path, key_file: &Path) -> std::io::Result<Arc<ServerConfig>> {
+    let config = ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(err)?
+        .with_no_client_auth()
+        .with_single_cert(certs(cert)?, key(key_file)?)
+        .map_err(err)?;
+    Ok(Arc::new(config))
+}
+
+/// A client's TLS without a certificate of its own: trusts only `ca`.
+pub fn client_anonymous(ca: &Path) -> std::io::Result<Arc<ClientConfig>> {
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(err)?
+        .with_root_certificates(roots(ca)?)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
 /// A client's TLS: trusts only `ca`, presents `cert`.
 pub fn client(ca: &Path, cert: &Path, key_file: &Path) -> std::io::Result<Arc<ClientConfig>> {
     let config = ClientConfig::builder_with_provider(provider())

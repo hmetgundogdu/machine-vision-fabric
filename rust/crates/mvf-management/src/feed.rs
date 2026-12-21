@@ -121,6 +121,8 @@ pub struct Feed {
     deferred: AtomicU64,
     /// Previews, when the operator opted nodes in.
     previews: OnceLock<Arc<PreviewHub>>,
+    /// Realtime egress, when the operator turned it on.
+    egress: OnceLock<Arc<crate::egress::EgressHub>>,
 }
 
 impl Feed {
@@ -150,6 +152,7 @@ impl Feed {
             started_ms,
             deferred: AtomicU64::new(0),
             previews: OnceLock::new(),
+            egress: OnceLock::new(),
         })
     }
 
@@ -158,6 +161,16 @@ impl Feed {
         self.previews
             .get_or_init(|| PreviewHub::start(config))
             .clone()
+    }
+
+    /// Serves `hub` on the management endpoint (op `egress`). Off by default.
+    pub fn enable_egress(&self, hub: Arc<crate::egress::EgressHub>) {
+        let _ = self.egress.set(hub);
+    }
+
+    /// The egress hub, if egress is on.
+    pub fn egress(&self) -> Option<&Arc<crate::egress::EgressHub>> {
+        self.egress.get()
     }
 
     /// The preview hub, if previews are enabled.

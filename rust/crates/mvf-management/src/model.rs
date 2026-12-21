@@ -71,6 +71,26 @@ pub struct NodeTopology {
     pub live: Vec<LiveField>,
 }
 
+impl NodeTopology {
+    /// `source`, `compute`, `classify`, `flow`, `sink` or `value` (the TUI's colour families).
+    pub fn category(&self) -> &'static str {
+        match self.primitive.as_deref() {
+            Some("value") => "value",
+            Some(_) => "flow",
+            None if self.inputs.is_empty() => "source",
+            None if self.outputs.is_empty() => "sink",
+            None if self
+                .outputs
+                .iter()
+                .any(|p| p.channel == "control" || p.port_type == "classification") =>
+            {
+                "classify"
+            }
+            None => "compute",
+        }
+    }
+}
+
 fn token(v: impl Serialize) -> String {
     serde_json::to_value(v)
         .ok()

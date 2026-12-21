@@ -383,6 +383,16 @@ fn serve(
             return Ok(());
         };
         let op = msg["op"].as_str().unwrap_or_default();
+        if op == "egress" {
+            // Binary, not line by line: the egress gateway serves it.
+            let message = "egress is served by `mvf-egress`, not by the management relay";
+            send(
+                client.get_mut(),
+                &json!({"op": "error", "code": "unsupported", "message": message}),
+            )
+            .map_err(|e| e.to_string())?;
+            continue;
+        }
         let needs = match op {
             "command" | "upload" | "upload-status" => Role::Operator,
             "preview" => Role::Previewer,
