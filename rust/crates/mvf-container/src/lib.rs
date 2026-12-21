@@ -158,10 +158,15 @@ impl OciBackend {
     /// A backend using `runtime`, images from `store` and scratch state (rootfs cache, bundles,
     /// runtime state) under `state_dir`.
     pub fn new(runtime: OciRuntime, store: ContentStore, state_dir: impl Into<PathBuf>) -> Self {
+        let state_dir = state_dir.into();
+        // Created here with ordinary permissions: a low-level runtime asked about its (not yet
+        // existing) state root creates every missing parent private to root, and the remapped
+        // container root could then not reach its rootfs. Failure surfaces when a node starts.
+        let _ = std::fs::create_dir_all(state_dir.join("runtime"));
         Self {
             runtime,
             store,
-            state_dir: state_dir.into(),
+            state_dir,
             last_rootfs: Default::default(),
             allowlist: std::env::var("MVF_OCI_SECCOMP").is_ok_and(|v| v == "allowlist"),
             lsm: detect_lsm(),
@@ -549,6 +554,19 @@ pub const USERNS: IdMapping = IdMapping {
     size: 65_536,
 };
 
+/// Supplementary group (container id) every sandboxed node runs with. Files several nodes share
+/// (the arena, display surfaces, managed volumes) belong to it, so images may run as any `USER`.
+pub const SHARED_GID: u32 = 64_999;
+
+/// Gives a shared host file to the node: owned by `uid`, usable by every node through
+/// [`SHARED_GID`], closed to everyone else on the host.
+#[cfg(unix)]
+fn share(path: &Path, m: IdMapping) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::os::unix::fs::chown(path, Some(m.host_id), Some(m.host_id + SHARED_GID))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))
+}
+
 struct OciLauncher {
     backend: OciBackend,
     record: ImageRecord,
@@ -585,6 +603,7 @@ impl OciLauncher {
         &mut self,
         rootfs: &Path,
         userns: Option<IdMapping>,
+        uid: u32,
     ) -> Result<Vec<crate::spec::VolumeMount>, NodeError> {
         let fail = |m: String| NodeError::new(NodeErrorKind::StartFailed, m);
         if self.storage.is_empty() {
@@ -604,7 +623,10 @@ impl OciLauncher {
                 &self.storage,
                 services.package_dir.as_deref(),
                 mvf_storage::Scratch::Tmpfs,
-                userns.map(|m| m.host_id),
+                userns.map(|m| mvf_storage::Owner {
+                    uid: m.host_id + uid,
+                    gid: m.host_id + SHARED_GID,
+                }),
             )
             .map_err(|e| fail(e.to_string()))?;
         let mounts = grant
@@ -665,7 +687,7 @@ impl OciLauncher {
                 if let Some(m) = userns {
                     for p in &paths {
                         for f in [p.clone(), mvf_display::surface::writer_lock_path(p)] {
-                            std::os::unix::fs::chown(&f, Some(m.host_id), Some(m.host_id))
+                            share(&f, m)
                                 .map_err(|e| fail(format!("chown {}: {e}", f.display())))?;
                         }
                     }
@@ -759,6 +781,7 @@ impl OciLauncher {
             .map_err(|e| fail(e.to_string()))?
             .config
             .unwrap_or_default();
+        let (uid, _) = spec::resolve_user(config.user.as_deref(), &rootfs).map_err(fail)?;
         let permissions = &self.contract.spec.permissions;
         // After a CPU fallback the node gets no accelerator at all.
         let accelerated = self.target == self.contract.spec.execution.placement.target;
@@ -789,8 +812,8 @@ impl OciLauncher {
         }
         #[cfg(unix)]
         if let Some(m) = userns {
-            // Container root (host id `m.host_id`) must be able to write its output slots.
-            std::os::unix::fs::chown(arena, Some(m.host_id), Some(m.host_id))
+            // The node must be able to write its output slots, whatever user its image runs as.
+            share(arena, m)
                 .map_err(|e| fail(format!("chown arena: {e}")))?;
         }
         let id = format!(
@@ -814,7 +837,7 @@ impl OciLauncher {
             .display_surfaces(userns)
             .inspect_err(|_| self.release_network())?;
         let volumes = self
-            .storage_mounts(&rootfs, userns)
+            .storage_mounts(&rootfs, userns, uid)
             .inspect_err(|_| self.release_network())?;
         let display: Vec<(String, PathBuf)> = surfaces
             .iter()

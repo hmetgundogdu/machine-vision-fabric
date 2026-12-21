@@ -319,6 +319,13 @@ pub fn runtime_spec(input: &SpecInput<'_>) -> Result<Value, String> {
         linux["devices"] = json!(devices);
     }
 
+    let mut user = json!({ "uid": uid, "gid": gid });
+    if input.userns.is_some() {
+        user["additionalGids"] = json!([crate::SHARED_GID]);
+        // What a node writes to a volume stays writable for the group, so a new version of the
+        // module that runs as another user can go on with the same files.
+        user["umask"] = json!(0o002);
+    }
     let cwd = image
         .working_dir
         .clone()
@@ -340,7 +347,7 @@ pub fn runtime_spec(input: &SpecInput<'_>) -> Result<Value, String> {
         "ociVersion": "1.0.2",
         "process": {
             "terminal": false,
-            "user": { "uid": uid, "gid": gid },
+            "user": user,
             "args": args,
             "env": env,
             "cwd": cwd,

@@ -1,0 +1,11 @@
+apiVersion: mvf.dev/v1alpha1
+kind: NodeContract
+metadata: { id: lab.camera, version: 1.0.0 }
+spec:
+  ports:
+    outputs:
+      - { name: frame, channel: data, type: frame }
+      - { name: truth, channel: data, type: json }
+  artifacts: [ { backend: oci, image: "mvf/lab:1.0.0", args: [camera] } ]
+  resources: { memoryMib: 96, pids: 32, enforcement: required }
+  lifecycle: { replacement: unsupported }

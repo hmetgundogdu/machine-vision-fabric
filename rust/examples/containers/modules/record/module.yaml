@@ -1,0 +1,14 @@
+apiVersion: mvf.dev/v1alpha1
+kind: NodeContract
+metadata: { id: lab.record, version: 1.0.0 }
+spec:
+  ports:
+    inputs:
+      - { name: frame, channel: data, type: frame }
+      - { name: a, channel: data, type: json, required: false }
+      - { name: b, channel: data, type: json, required: false }
+      - { name: enable, channel: control, type: signal, required: false }
+  artifacts: [ { backend: oci, image: "mvf/lab:1.0.0", args: [record] } ]
+  resources: { memoryMib: 96, pids: 32, enforcement: required }
+  storage: { mounts: [ { name: data, target: /data, access: read-write } ] }
+  lifecycle: { replacement: stateless }
