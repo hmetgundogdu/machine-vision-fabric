@@ -72,7 +72,7 @@ machine-vision-fabric/
 
 Get `mvf-<version>-<os>.zip` from the
 [latest release](https://github.com/hmetgundogdu/machine-vision-fabric/releases/latest). It is
-available for Linux x64, macOS arm64 and Windows x64, and holds:
+available for Linux x64 (glibc 2.39: Ubuntu 24.04 or newer), macOS arm64 and Windows x64, and holds:
 
 | | |
 |---|---|

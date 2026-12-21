@@ -53,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,  label: linux-x64 }
+          - { os: ubuntu-24.04,   label: linux-x64 }
           - { os: macos-latest,   label: osx-arm64 }
           - { os: windows-latest, label: win-x64 }
     steps:
@@ -77,6 +77,8 @@ jobs:
 
   # The CLI (#10, #34): `mvf` (validate, run, import, manage), the mvf-remote relay and signer, and
   # mvf-display-host. No .NET or Docker needed to run them.
+  # Linux is built on the oldest system it has to run on: a binary needs at least the C library it was
+  # built with, and `ubuntu-latest` moves on by itself.
   cli:
     name: CLI (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
@@ -84,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,  label: linux-x64 }
+          - { os: ubuntu-24.04,   label: linux-x64 }
           - { os: macos-latest,   label: osx-arm64 }
           - { os: windows-latest, label: win-x64 }
     defaults:
@@ -106,6 +108,15 @@ jobs:
           # Shipped binaries without debug info (the repository profile keeps it for profiling).
           CARGO_PROFILE_RELEASE_DEBUG: "0"
           CARGO_PROFILE_RELEASE_STRIP: "debuginfo"
+      - name: The Linux binaries start on Ubuntu 24.04 (glibc 2.39)
+        if: runner.os == 'Linux'
+        run: |
+          for b in mvf mvf-remote mvf-egress mvf-display-host; do
+            need=$(grep -aoE 'GLIBC_2\.[0-9]+' "target/release/$b" | sort -Vu | tail -1)
+            echo "$b needs $need"
+            [ "$(printf '%s\nGLIBC_2.39\n' "$need" | sort -V | tail -1)" = GLIBC_2.39 ] || exit 1
+          done
+          target/release/mvf --version
       - name: Package
         shell: pwsh
         run: |
