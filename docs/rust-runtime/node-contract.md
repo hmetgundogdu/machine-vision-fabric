@@ -49,6 +49,7 @@ spec:
 | `ports.inputs[].required` | bool | `true` | Outputs may not set it. |
 | `artifacts[].backend` | `in-process`, `worker`, `oci`, `wasm`, `compute` | — | Each variant has its own closed field set. |
 | `artifacts[].targets` | `[cpu]`, `[gpu]`, `[cpu, gpu]` | `[cpu]` (`compute` is `[gpu]`) | Negotiation never translates an artifact to an undeclared target. |
+| `artifacts[].args` (oci) | list of strings | `[]` | Replaces the image's default command, keeps its entrypoint: one image can serve several nodes. |
 | `execution.backend` | `auto` or a backend | `auto` | A pinned backend is never substituted. |
 | `execution.placement.target` | `cpu`, `gpu` | `cpu` | |
 | `execution.placement.fallback` | `deny`, `cpu` | `deny` | A fallback is always reported as a placement note. |
@@ -57,6 +58,7 @@ spec:
 | `memory.domain` | `host`, `device` | `host` | `device` requires `target: gpu`. |
 | `memory.zeroCopy` | `required`, `preferred`, `disabled` | `preferred` | `required` fails negotiation on a copying backend. |
 | `permissions.network` | `none`, `loopback`, `host`, `restricted`, or `{ mode: restricted, inbound: [...], outbound: deny \| [...] }` | `none` | Enforced only by a sandbox backend; trusted backends share the host network (logged). `restricted` needs `isolation.minimum: sandbox`. See [stage 16](stages/16.md). |
+| `permissions.cdiDevices` | `["vendor/class=name"]` | `[]` | CDI devices from `/etc/cdi` and `/var/run/cdi` (`MVF_CDI_DIRS`). Required for an `oci` artifact that targets the GPU (`contract.artifact.gpu-without-device`). Devices that need OCI hooks, writable mounts or paths outside `/dev` are not offered. After an allowed CPU fallback the node gets none of them. |
 | `permissions.display.mode` | `none`, `native`, `managed-surface` | `none` | Applies to every backend (an allocation, not only a restriction). `native`: the node's own toolkit opens windows; needs an interactive session (`negotiation.display-unavailable` otherwise). `managed-surface`: shared-memory surfaces a separate `mvf-display-host` presents (workers and OCI nodes; an OCI node sees only its own surfaces, bind-mounted at `/mvf/display`, and never a display server socket, so containers are not granted `native`). A node without `native` does not inherit `DISPLAY`/`WAYLAND_DISPLAY` (hygiene for trusted backends, not enforcement). See [stage 18](stages/18.md) and `protocol/display-surface.md`. |
 | `permissions.display.required` | bool | `true` | `false`: run headless (`placement.display-headless`) where the mode is unavailable. |
 | `permissions.display.maxWindows`, `maxWidth`, `maxHeight` | `1..=8`; `16..=8192` | `1`; `1920`×`1080` | One surface per window, sized for the largest frame. |

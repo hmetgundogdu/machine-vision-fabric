@@ -110,13 +110,17 @@ pub fn package(args: &PipelineArgs, store: &ContentStore) -> Result<Package, Str
         node.contract = Some(file);
     }
     for v in &doc.spec.volumes {
-        if v.kind == VolumeKind::Artifact
-            && let Some(f) = &v.file
-        {
-            if !is_safe_relative_path(f) {
-                return Err(format!("artifact `{}`: `{f}` leaves the package", v.name));
+        if v.kind != VolumeKind::Artifact {
+            continue;
+        }
+        for f in v.pinned() {
+            if !is_safe_relative_path(&f.file) {
+                return Err(format!(
+                    "artifact `{}`: `{}` leaves the package",
+                    v.name, f.file
+                ));
             }
-            copies.insert(f.clone(), base.join(f));
+            copies.insert(f.file.clone(), base.join(&f.file));
         }
     }
     let pipeline = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;

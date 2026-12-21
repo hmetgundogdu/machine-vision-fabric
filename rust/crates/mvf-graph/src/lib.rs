@@ -1192,6 +1192,7 @@ fn volume_issues(spec: &PipelineSpec) -> Vec<GraphIssue> {
                 stray("access", v.access.is_some()),
                 stray("file", v.file.is_some()),
                 stray("digest", v.digest.is_some()),
+                stray("files", !v.files.is_empty()),
             ]
             .into_iter()
             .flatten()
@@ -1201,6 +1202,7 @@ fn volume_issues(spec: &PipelineSpec) -> Vec<GraphIssue> {
                 stray("access", v.access.is_some()),
                 stray("file", v.file.is_some()),
                 stray("digest", v.digest.is_some()),
+                stray("files", !v.files.is_empty()),
             ]
             .into_iter()
             .flatten()
@@ -1209,6 +1211,7 @@ fn volume_issues(spec: &PipelineSpec) -> Vec<GraphIssue> {
                 stray("writers", !v.writers.is_empty()),
                 stray("file", v.file.is_some()),
                 stray("digest", v.digest.is_some()),
+                stray("files", !v.files.is_empty()),
             ]
             .into_iter()
             .flatten()
@@ -1256,29 +1259,58 @@ fn volume_issues(spec: &PipelineSpec) -> Vec<GraphIssue> {
                 }
             },
             K::Artifact => {
-                match &v.file {
-                    None => push(
+                let single = v.file.is_some() || v.digest.is_some();
+                if single != v.files.is_empty() || (single && v.file.is_none()) {
+                    push(
                         "graph.storage.invalid-volume",
                         format!("{path}.file"),
-                        "an `artifact` volume needs `file`".into(),
-                    ),
-                    Some(f) if !mvf_contract::is_safe_relative_path(f) => push(
-                        "graph.storage.unsafe-artifact-path",
-                        format!("{path}.file"),
-                        format!("`{f}` must be a relative path inside the pipeline package"),
-                    ),
-                    _ => {}
-                }
-                if !v
-                    .digest
-                    .as_deref()
-                    .is_some_and(mvf_contract::is_valid_digest)
-                {
-                    push(
-                        "graph.storage.invalid-digest",
-                        format!("{path}.digest"),
-                        "an artifact is pinned by `digest: sha256:<64 lower-case hex>`".into(),
+                        "an `artifact` volume needs either `file` and `digest`, or `files`".into(),
                     );
+                    continue;
+                }
+                let listed: Vec<(String, String, Option<&str>)> = if single {
+                    vec![(
+                        path.clone(),
+                        v.file.clone().unwrap_or_default(),
+                        v.digest.as_deref(),
+                    )]
+                } else {
+                    v.files
+                        .iter()
+                        .enumerate()
+                        .map(|(k, f)| {
+                            (
+                                format!("{path}.files[{k}]"),
+                                f.file.clone(),
+                                Some(f.digest.as_str()),
+                            )
+                        })
+                        .collect()
+                };
+                let mut base_names = HashSet::new();
+                for (at, file, digest) in listed {
+                    if !mvf_contract::is_safe_relative_path(&file) {
+                        push(
+                            "graph.storage.unsafe-artifact-path",
+                            format!("{at}.file"),
+                            format!("`{file}` must be a relative path inside the pipeline package"),
+                        );
+                    }
+                    if !digest.is_some_and(mvf_contract::is_valid_digest) {
+                        push(
+                            "graph.storage.invalid-digest",
+                            format!("{at}.digest"),
+                            "an artifact is pinned by `digest: sha256:<64 lower-case hex>`".into(),
+                        );
+                    }
+                    let name = file.rsplit('/').next().unwrap_or(&file).to_string();
+                    if !base_names.insert(name.clone()) {
+                        push(
+                            "graph.storage.invalid-volume",
+                            format!("{at}.file"),
+                            format!("two files of one artifact are both mounted as `{name}`"),
+                        );
+                    }
                 }
             }
             _ => {}

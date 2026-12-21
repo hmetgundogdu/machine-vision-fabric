@@ -23,6 +23,8 @@ Temel hedefler:
 - `data edge` ve `control edge` farklı kavramlardır, karıştırılmaz
 - merkez çalıştırma otoritesi değildir; gözlemleme ve yönetim katmanıdır
 
+- uygulama node'larının tek yürütme birimi OCI container'dır (`execution.policy: containers`, varsayılan); native worker'a fallback yoktur, `legacy-native` yalnızca `mvf legacy` ile ve migration için çalışır ([ADR-0008](docs/rust-runtime/adr-0008-container-first.md))
+
 ## 3. Repo Düzeni
 
 Şu an repo erken aşamadadır. Temel alanlar:

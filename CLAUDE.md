@@ -81,7 +81,8 @@ The central system may observe:
 ## Technology Defaults
 
 - engine: `Rust` (`rust/`, the `mvf` executable); the legacy C# / .NET runtime is archived (branch `archive/dotnet-legacy`, #34)
-- node SDKs: Python, C++ and C# (`Mvf.Worker`), all as supervised workers
+- application nodes: OCI containers only (`execution.policy: containers`, the default); never add a fallback to host processes. `legacy-native` pipelines run only through `mvf legacy run` ([ADR-0008](docs/rust-runtime/adr-0008-container-first.md))
+- node SDKs: Python, C++ and C# (`Mvf.Worker`), used inside the images
 - studio UI: `React + TypeScript + React Flow`
 - desktop shell if ever needed: `Tauri`
 - inference: `ONNX Runtime`
