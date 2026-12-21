@@ -179,6 +179,50 @@ fn legacy_docker_archive_is_converted_and_verified_against_diff_ids() {
     assert!(matches!(err, OciError::DigestMismatch { .. }), "{err}");
 }
 
+/// `podman save` / `skopeo copy docker-archive:` keep each layer once at the top level and point
+/// `<id>/layer.tar` symlinks at it.
+#[test]
+fn a_podman_docker_archive_with_top_level_layers_imports() {
+    let dir = tmp("podman");
+    let layer = LayerBuilder::new()
+        .file("hello.txt", b"hello from podman\n", 0o644)
+        .tar_bytes()
+        .expect("layer");
+    let diff = Digest::of(&layer);
+    let config = serde_json::json!({
+        "architecture": "arm64", "os": "linux", "config": {"Cmd": ["cat", "/hello.txt"]},
+        "rootfs": {"type": "layers", "diff_ids": [diff]},
+    })
+    .to_string();
+    let config_name = format!("{}.json", Digest::of(config.as_bytes()).hex());
+    let layer_name = format!("{}.tar", diff.hex());
+    let path = dir.join("podman.tar");
+    let mut b = tar::Builder::new(std::fs::File::create(&path).expect("create"));
+    let mut add = |name: &str, bytes: &[u8]| {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(bytes.len() as u64);
+        h.set_mode(0o444);
+        h.set_cksum();
+        b.append_data(&mut h, name, bytes).expect("append");
+    };
+    add(&layer_name, &layer);
+    add(&config_name, config.as_bytes());
+    let manifest = serde_json::json!([{ "Config": config_name, "RepoTags": ["localhost/x:1"], "Layers": [layer_name] }]);
+    add("manifest.json", manifest.to_string().as_bytes());
+    let mut h = tar::Header::new_gnu();
+    h.set_entry_type(tar::EntryType::Symlink);
+    h.set_size(0);
+    b.append_link(&mut h, "abc/layer.tar", format!("../{layer_name}"))
+        .expect("link");
+    b.into_inner().expect("finish").flush().expect("flush");
+    let store = ContentStore::open(dir.join("store")).expect("store");
+    let record = import(&store, &path, &linux("arm64"), None).expect("import");
+    assert_eq!(
+        (record.name.as_str(), record.layers.len()),
+        ("localhost/x:1", 1)
+    );
+}
+
 /// Writes an OCI layout tar from raw parts so tests can corrupt any piece.
 fn raw_layout(
     path: &Path,

@@ -16,7 +16,7 @@ if command -v cmake >/dev/null; then
 fi
 step "tests";  cargo test --workspace --locked
 step "demo: source -> live-replaced processor -> Python classifier -> sink, with rollback"
-cargo run --release --locked -q -p mvf-cli -- run examples/live-update/pipeline.yaml \
+cargo run --release --locked -q -p mvf-cli -- legacy run examples/live-update/pipeline.yaml \
   --updates examples/live-update/updates.yaml \
   --verify --expect-promotions 2 --expect-rollbacks 1 >/dev/null
 step "Gate A checks passed"

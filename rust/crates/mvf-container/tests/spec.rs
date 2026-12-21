@@ -35,6 +35,9 @@ fn spec(
     runtime_spec(&SpecInput {
         display: vec![],
         volumes: vec![],
+        binds: vec![],
+        annotations: vec![],
+        cgroup: None,
         rootfs: Path::new("/state/rootfs/abc"),
         arena: Path::new("/tmp/mvf-arena-1.bin"),
         image: &image(),
@@ -211,6 +214,9 @@ fn unsupported_network_policy_fails_closed() {
         runtime_spec(&SpecInput {
             display: vec![],
             volumes: vec![],
+            binds: vec![],
+            annotations: vec![],
+            cgroup: None,
             rootfs: Path::new("/r"),
             arena: Path::new("/a"),
             image: &image(),
@@ -355,6 +361,9 @@ fn a_host_security_module_profile_lands_in_the_process() {
         runtime_spec(&SpecInput {
             display: vec![],
             volumes: vec![],
+            binds: vec![],
+            annotations: vec![],
+            cgroup: None,
             rootfs: Path::new("/r"),
             arena: Path::new("/a"),
             image: &image(),
@@ -400,6 +409,9 @@ fn display_surfaces_are_the_only_display_paths_a_container_sees() {
     );
     let with = runtime_spec(&SpecInput {
         volumes: vec![],
+        binds: vec![],
+        annotations: vec![],
+        cgroup: None,
         display: vec![
             (
                 "/mvf/display/0.surface".into(),

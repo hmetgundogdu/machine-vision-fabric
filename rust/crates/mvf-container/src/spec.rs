@@ -135,6 +135,12 @@ pub struct SpecInput<'a> {
     /// Storage Fabric mounts (#31): binds of provisioned host directories and size-limited tmpfs
     /// scratch. Targets were validated by the contract and prepared in the rootfs.
     pub volumes: Vec<VolumeMount>,
+    /// Host paths a CDI device needs (driver libraries), always read-only.
+    pub binds: Vec<crate::cdi::Mount>,
+    /// Runtime annotations.
+    pub annotations: Vec<(String, String)>,
+    /// cgroup of the container (`linux.cgroupsPath`); `None` = the runtime's default.
+    pub cgroup: Option<String>,
 }
 
 /// One storage mount of a sandbox.
@@ -306,6 +312,9 @@ pub fn runtime_spec(input: &SpecInput<'_>) -> Result<Value, String> {
         resources["pids"] = json!({ "limit": pids });
     }
     linux["resources"] = resources;
+    if let Some(path) = &input.cgroup {
+        linux["cgroupsPath"] = json!(path);
+    }
     if !devices.is_empty() {
         linux["devices"] = json!(devices);
     }
@@ -368,6 +377,24 @@ pub fn runtime_spec(input: &SpecInput<'_>) -> Result<Value, String> {
                 (None, None) => {}
             }
         }
+    }
+    if let Some(mounts) = spec["mounts"].as_array_mut() {
+        for b in &input.binds {
+            // Driver libraries are mapped executable, so no `noexec` here.
+            mounts.push(json!({
+                "destination": b.container_path, "type": "bind", "source": b.host_path,
+                "options": ["rbind", "ro", "nosuid", "nodev"]
+            }));
+        }
+    }
+    if !input.annotations.is_empty() {
+        spec["annotations"] = Value::Object(
+            input
+                .annotations
+                .iter()
+                .map(|(k, v)| (k.clone(), json!(v)))
+                .collect(),
+        );
     }
     if !input.display.is_empty()
         && let Some(mounts) = spec["mounts"].as_array_mut()

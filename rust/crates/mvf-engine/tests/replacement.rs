@@ -49,7 +49,7 @@ fn dir() -> PathBuf {
 
 fn pipeline(proc_ref: &str, source_extra: &str, frames: u64, sink_port: &str, out: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: live }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames}, intervalMs: 2{source_extra} }} }}\n    - {{ id: proc, {proc_ref} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.{out}, to: sink.{sink_port} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: live }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames}, intervalMs: 2{source_extra} }} }}\n    - {{ id: proc, {proc_ref} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.{out}, to: sink.{sink_port} }}\n"
     )
 }
 

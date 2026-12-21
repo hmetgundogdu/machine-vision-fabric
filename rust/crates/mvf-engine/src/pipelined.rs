@@ -233,6 +233,7 @@ impl Engine {
                         services: &self.services,
                         network: slot.network.as_ref(),
                         storage: &slot.storage,
+                        target: mvf_contract::Target::Cpu,
                     })
                     .map_err(|error| EndReason::StartFailed {
                         node: slot.id.clone(),
@@ -1330,6 +1331,7 @@ impl SlotMeta {
             services,
             network: self.network.as_ref(),
             storage: &self.storage,
+            target: mvf_contract::Target::Cpu,
         })?;
         let ctx = LifecycleContext {
             node_id: &self.id,

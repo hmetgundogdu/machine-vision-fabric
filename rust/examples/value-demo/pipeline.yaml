@@ -13,6 +13,8 @@ metadata:
   name: value-demo
   description: Rust twin of packages/value-demo — value and select primitives with bindings.
 spec:
+  execution:
+    policy: legacy-native
   nodes:
     - id: cam
       builtin: folder-source

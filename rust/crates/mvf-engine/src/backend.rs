@@ -5,8 +5,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use mvf_contract::{
-    Artifact, BackendCapabilities, BackendKind, Cancellation, IsolationLevel, MemoryDomain,
-    NegotiatedPlacement, NegotiationError, NodeContract, Replacement, Target,
+    Artifact, BackendCapabilities, BackendKind, Cancellation, ExecutionPolicy, IsolationLevel,
+    MemoryDomain, NegotiatedPlacement, NegotiationError, NodeContract, Rejection, RejectionReason,
+    Replacement, Target,
 };
 use mvf_graph::ContractOrigin;
 
@@ -14,7 +15,7 @@ use crate::builtins::{HostServices, instantiate_builtin};
 use crate::node::*;
 
 /// Everything a backend needs to instantiate one node generation.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct InstantiateRequest<'a> {
     /// Node instance id.
     pub node_id: &'a str,
@@ -32,6 +33,9 @@ pub struct InstantiateRequest<'a> {
     pub network: Option<&'a mvf_contract::NetworkBinding>,
     /// The node's mounts, resolved against the pipeline's volumes (#31).
     pub storage: &'a [mvf_contract::BoundMount],
+    /// The negotiated target. [`BackendRegistry::instantiate`] sets it; whatever a caller puts here
+    /// is replaced.
+    pub target: Target,
 }
 
 /// One execution backend.
@@ -47,10 +51,11 @@ pub trait ExecutionBackend: Send + Sync + std::fmt::Debug {
     ) -> Result<Box<dyn NodeHandle>, NodeError>;
 }
 
-/// The backends available on this host.
+/// The backends available on this host, and the execution policy they are used under.
 #[derive(Debug, Clone, Default)]
 pub struct BackendRegistry {
     backends: Vec<Arc<dyn ExecutionBackend>>,
+    policy: ExecutionPolicy,
 }
 
 impl BackendRegistry {
@@ -65,6 +70,20 @@ impl BackendRegistry {
         self
     }
 
+    /// The same backends under `policy`. The engine binds a registry to its graph's policy once, so
+    /// start, restart, recovery and live replacement all go through the same gate.
+    pub fn under(&self, policy: ExecutionPolicy) -> Self {
+        Self {
+            backends: self.backends.clone(),
+            policy,
+        }
+    }
+
+    /// The policy in force.
+    pub fn policy(&self) -> ExecutionPolicy {
+        self.policy
+    }
+
     /// Capabilities of every registered backend.
     pub fn capabilities(&self) -> Vec<BackendCapabilities> {
         self.backends.iter().map(|b| b.capabilities()).collect()
@@ -75,6 +94,27 @@ impl BackendRegistry {
         &self,
         contract: &NodeContract,
     ) -> Result<NegotiatedPlacement, NegotiationError> {
+        if let Some(message) = self.policy.violation(contract) {
+            let rejections = contract
+                .spec
+                .artifacts
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.backend() != BackendKind::Oci)
+                .map(|(artifact_index, a)| Rejection {
+                    artifact_index,
+                    backend: a.backend(),
+                    reasons: vec![RejectionReason {
+                        code: "negotiation.native-execution-forbidden",
+                        message: message.clone(),
+                    }],
+                })
+                .collect();
+            return Err(NegotiationError {
+                node: contract.metadata.id.clone(),
+                rejections,
+            });
+        }
         mvf_contract::negotiate(contract, &self.capabilities())
     }
 
@@ -83,9 +123,14 @@ impl BackendRegistry {
         &self,
         request: &InstantiateRequest<'_>,
     ) -> Result<(Box<dyn NodeHandle>, BackendKind), NodeError> {
-        let placement = self
-            .negotiate(request.contract)
-            .map_err(|e| NodeError::new(NodeErrorKind::Unsupported, e.to_string()))?;
+        // A primitive is the engine's own routing logic, never application code.
+        let placement = match request.origin {
+            ContractOrigin::Primitive(_) => {
+                mvf_contract::negotiate(request.contract, &self.capabilities())
+            }
+            _ => self.negotiate(request.contract),
+        }
+        .map_err(|e| NodeError::new(NodeErrorKind::Unsupported, e.to_string()))?;
         let backend = self
             .backends
             .iter()
@@ -94,7 +139,21 @@ impl BackendRegistry {
                 NodeError::new(NodeErrorKind::Unsupported, "negotiated backend vanished")
             })?;
         let artifact = &request.contract.spec.artifacts[placement.artifact_index];
-        Ok((backend.instantiate(request, artifact)?, placement.backend))
+        // Deviations from what the contract prefers (a CPU fallback, advisory limits) are never
+        // silent.
+        for note in &placement.notes {
+            request.services.log(
+                request.node_id,
+                request.generation,
+                "placement",
+                format!("{}: {}", note.code, note.message),
+            );
+        }
+        let request = InstantiateRequest {
+            target: placement.target,
+            ..*request
+        };
+        Ok((backend.instantiate(&request, artifact)?, placement.backend))
     }
 }
 

@@ -10,6 +10,8 @@
 //! `None`, the backend is not registered, and contracts that need it are rejected by negotiation.
 //! The sandbox policy is documented in [`spec`].
 
+pub mod cdi;
+pub mod host;
 pub mod network;
 pub mod package;
 pub mod seccomp;
@@ -148,6 +150,8 @@ pub struct OciBackend {
     lsm: Option<Lsm>,
     /// Enforced per-node networking (`network: restricted`), when this host can provide it.
     network: Option<network::NetworkSupport>,
+    /// CDI devices this host describes (`/etc/cdi`, `/var/run/cdi` or `MVF_CDI_DIRS`).
+    cdi: std::sync::Arc<cdi::Registry>,
 }
 
 impl OciBackend {
@@ -162,7 +166,24 @@ impl OciBackend {
             allowlist: std::env::var("MVF_OCI_SECCOMP").is_ok_and(|v| v == "allowlist"),
             lsm: detect_lsm(),
             network: network::NetworkSupport::detect(),
+            cdi: std::sync::Arc::new(cdi::Registry::load_default()),
         }
+    }
+
+    /// Uses `registry` instead of the host's CDI directories.
+    pub fn with_cdi(mut self, registry: cdi::Registry) -> Self {
+        self.cdi = std::sync::Arc::new(registry);
+        self
+    }
+
+    /// The CDI devices in use.
+    pub fn cdi(&self) -> &cdi::Registry {
+        &self.cdi
+    }
+
+    /// Where the rootfs cache, bundles and runtime state live.
+    pub fn state_dir(&self) -> &Path {
+        &self.state_dir
     }
 
     /// Applies the seccomp allowlist to every node, whatever its contract says.
@@ -225,14 +246,22 @@ impl ExecutionBackend for OciBackend {
             } else {
                 IsolationLevel::Process
             },
-            targets: vec![Target::Cpu],
+            // A GPU is reachable only through a CDI device: without one on this host, a GPU
+            // placement is rejected here instead of failing (or silently running on the CPU)
+            // inside the node.
+            targets: if self.cdi.has_gpu() {
+                vec![Target::Cpu, Target::Gpu]
+            } else {
+                vec![Target::Cpu]
+            },
             zero_copy_domains: vec![MemoryDomain::Host],
             cancellation: Cancellation::Enforceable,
             enforceable_termination: true,
             enforces_memory_limit: self.runtime.enforces("memory"),
             enforces_cpu_limit: self.runtime.enforces("cpu"),
             enforces_pids_limit: self.runtime.enforces("pids"),
-            replacement: vec![Replacement::Stateless],
+            // Stateful through the protocol's `checkpoint`/`restore` messages, as for any node.
+            replacement: vec![Replacement::Stateless, Replacement::Stateful],
             grants: GrantSupport {
                 network: {
                     let mut modes = vec![NetworkPolicy::None, NetworkPolicy::Host];
@@ -242,8 +271,7 @@ impl ExecutionBackend for OciBackend {
                     modes
                 },
                 devices: grantable_devices(),
-                // CDI injection is not implemented: no CDI device is ever offered.
-                cdi_devices: vec![],
+                cdi_devices: self.cdi.names(),
                 lsm: self.lsm.iter().map(Lsm::grant).collect(),
             },
             private_arenas: true,
@@ -271,19 +299,50 @@ impl ExecutionBackend for OciBackend {
         request: &InstantiateRequest<'_>,
         artifact: &Artifact,
     ) -> Result<Box<dyn NodeHandle>, NodeError> {
-        let Artifact::Oci { digest, .. } = artifact else {
+        let Artifact::Oci {
+            digest,
+            args,
+            image,
+            ..
+        } = artifact
+        else {
             return Err(NodeError::new(
                 NodeErrorKind::Unsupported,
                 "OCI backend received a non-OCI artifact",
             ));
         };
         let record = self.find(digest)?;
+        let config = mvf_oci::read_config(&self.store, &record)
+            .map_err(|e| NodeError::new(NodeErrorKind::StartFailed, e.to_string()))?
+            .config
+            .unwrap_or_default();
+        // Contract arguments replace the image's default command and keep its entrypoint.
+        let args = (!args.is_empty()).then(|| {
+            let mut full = config.entrypoint.unwrap_or_default();
+            full.extend(args.iter().cloned());
+            full
+        });
         let launcher = OciLauncher {
             backend: self.clone(),
             record,
             contract: request.contract.clone(),
             name: format!("{}-g{}", request.node_id, request.generation),
-            args: None,
+            args,
+            target: request.target,
+            labels: vec![
+                ("dev.mvf.node".into(), request.node_id.to_string()),
+                ("dev.mvf.generation".into(), request.generation.to_string()),
+                (
+                    "dev.mvf.module".into(),
+                    request.contract.metadata.id.clone(),
+                ),
+                (
+                    "dev.mvf.version".into(),
+                    request.contract.metadata.version.clone(),
+                ),
+                ("dev.mvf.image".into(), image.clone()),
+                ("dev.mvf.digest".into(), digest.clone()),
+            ],
             container: None,
             binding: request.network.cloned(),
             network: None,
@@ -496,6 +555,10 @@ struct OciLauncher {
     contract: NodeContract,
     name: String,
     args: Option<Vec<String>>,
+    /// Negotiated target (`MVF_TARGET`): accelerator devices are injected only for `gpu`.
+    target: Target,
+    /// Runtime annotations identifying the container (`mvf container ls`).
+    labels: Vec<(String, String)>,
     container: Option<(String, PathBuf)>,
     /// Deployment-time network binding.
     binding: Option<mvf_contract::NetworkBinding>,
@@ -696,15 +759,34 @@ impl OciLauncher {
             .map_err(|e| fail(e.to_string()))?
             .config
             .unwrap_or_default();
-        let devices = self
-            .contract
-            .spec
-            .permissions
+        let permissions = &self.contract.spec.permissions;
+        // After a CPU fallback the node gets no accelerator at all.
+        let accelerated = self.target == self.contract.spec.execution.placement.target;
+        let mut devices = permissions
             .devices
             .iter()
+            .filter(|_| accelerated)
             .map(device_node)
             .collect::<Result<Vec<_>, _>>()
             .map_err(fail)?;
+        let edits = if accelerated && !permissions.cdi_devices.is_empty() {
+            let edits = self
+                .backend
+                .cdi
+                .edits(&permissions.cdi_devices)
+                .map_err(fail)?;
+            self.log(format!(
+                "devices: CDI {} -> {}",
+                permissions.cdi_devices.join(", "),
+                edits.describe()
+            ));
+            edits
+        } else {
+            cdi::Edits::default()
+        };
+        for grant in &edits.devices {
+            devices.push(device_node(grant).map_err(fail)?);
+        }
         #[cfg(unix)]
         if let Some(m) = userns {
             // Container root (host id `m.host_id`) must be able to write its output slots.
@@ -724,6 +806,9 @@ impl OciLauncher {
             std::process::id(),
             IDS.fetch_add(1, Ordering::Relaxed)
         );
+        for m in &edits.mounts {
+            prepare_target(&rootfs, &m.container_path, userns).map_err(&fail)?;
+        }
         let netns = self.prepare_network(&id)?;
         let surfaces = self
             .display_surfaces(userns)
@@ -751,6 +836,14 @@ impl OciLauncher {
         // The protocol offer crosses into the container through its explicit environment; the
         // control channel itself is the container's stdio, inherited from runc (#32).
         extra_env.extend(protocol_env.iter().map(|(k, v)| format!("{k}={v}")));
+        extra_env.push(format!(
+            "MVF_TARGET={}",
+            match self.target {
+                Target::Cpu => "cpu",
+                Target::Gpu => "gpu",
+            }
+        ));
+        extra_env.extend(edits.env.iter().cloned());
         if let Some(ip) = self.binding.as_ref().and_then(|b| b.advertise.clone()) {
             extra_env.push(format!("MVF_ADVERTISE_IP={ip}"));
         }
@@ -782,6 +875,13 @@ impl OciLauncher {
             netns,
             display,
             volumes,
+            binds: edits.mounts.clone(),
+            annotations: self.labels.clone(),
+            cgroup: self
+                .backend
+                .runtime
+                .root
+                .then(|| format!("{}/{id}", host::CGROUP_PARENT)),
         })
         .map_err(|e| {
             self.release_network();
@@ -925,6 +1025,8 @@ pub fn run_workload_with(
         contract: contract.clone(),
         name: "workload".into(),
         args,
+        target: contract.spec.execution.placement.target,
+        labels: vec![("dev.mvf.image".into(), record.name.clone())],
         container: None,
         binding: binding.cloned(),
         network: None,

@@ -818,6 +818,54 @@ impl BackendKind {
     }
 }
 
+/// Which execution units a pipeline may use for its **application nodes**. Graph primitives (fork,
+/// switch, loop, …) are engine infrastructure and are not application nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExecutionPolicy {
+    /// Every application node runs as an OCI container. There is no fallback to any other backend:
+    /// where containers are unavailable the pipeline does not start.
+    #[default]
+    Containers,
+    /// Host processes, in-process builtins and compute kernels are allowed. Kept for migration and
+    /// as a behavioural reference; `mvf run` and `mvf deploy` refuse such pipelines.
+    LegacyNative,
+}
+
+impl ExecutionPolicy {
+    /// Stable name (`containers`, `legacy-native`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExecutionPolicy::Containers => "containers",
+            ExecutionPolicy::LegacyNative => "legacy-native",
+        }
+    }
+
+    /// Why this policy refuses `contract` as an application node (`None` = allowed). A contract
+    /// that also lists a native artifact is refused outright: an alternative that may never run is
+    /// a fallback waiting to happen.
+    pub fn violation(self, contract: &NodeContract) -> Option<String> {
+        if self == ExecutionPolicy::LegacyNative {
+            return None;
+        }
+        let native: Vec<&str> = contract
+            .spec
+            .artifacts
+            .iter()
+            .map(Artifact::backend)
+            .filter(|b| *b != BackendKind::Oci)
+            .map(BackendKind::as_str)
+            .collect();
+        (!native.is_empty()).then(|| {
+            format!(
+                "`{}` declares a native `{}` artifact; execution policy `containers` runs application nodes only as OCI images (publish the module with `mvf module publish`)",
+                contract.metadata.id,
+                native.join("`, `")
+            )
+        })
+    }
+}
+
 /// An executable artifact for one backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -853,6 +901,10 @@ pub enum Artifact {
         image: String,
         /// Content digest (`sha256:<64 hex>`), required for execution.
         digest: String,
+        /// Arguments passed to the image's entrypoint, replacing its default command. One image
+        /// can serve several nodes, so they share every byte on disk.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
         /// Targets this artifact can run on (default `[cpu]`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         targets: Option<Vec<Target>>,

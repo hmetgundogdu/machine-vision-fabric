@@ -6,6 +6,8 @@ metadata:
   name: basic
   description: Deterministic synthetic camera, inverted in-process, recorded by a sink.
 spec:
+  execution:
+    policy: legacy-native
   nodes:
     - id: cam
       builtin: synthetic-source

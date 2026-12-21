@@ -40,7 +40,7 @@ struct Outcome {
 
 fn run(dir: &Path, frames: u64) -> Outcome {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: receive }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: echo, module: t.echo }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: echo.frame }}\n      - {{ from: echo.value, to: sink.json }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: receive }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: echo, module: t.echo }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: echo.frame }}\n      - {{ from: echo.value, to: sink.json }}\n"
     );
     let resolver = HostResolver::new(dir).with_module_root(dir.join("modules"));
     let graph = build_graph(&text, &resolver).expect("graph");

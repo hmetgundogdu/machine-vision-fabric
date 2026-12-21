@@ -172,7 +172,11 @@ fn import_tar(
         if let Some(hex) = name_in_archive.strip_prefix("blobs/sha256/") {
             let digest = Digest::parse(&format!("sha256:{hex}"))?;
             store.put_verified(&digest, Some(entry.size()), &mut entry)?;
-        } else if name_in_archive.ends_with("/layer.tar") {
+        } else if name_in_archive.ends_with("/layer.tar")
+            // skopeo and podman write each layer once at the top level (`<diff id>.tar`) and keep
+            // `<id>/layer.tar` only as symlinks to it.
+            || (name_in_archive.ends_with(".tar") && !name_in_archive.contains('/'))
+        {
             let computed = store.put_computed(&mut entry)?;
             legacy_layers.insert(name_in_archive, computed);
         } else if matches!(

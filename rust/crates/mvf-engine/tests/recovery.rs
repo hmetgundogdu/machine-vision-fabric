@@ -7,7 +7,7 @@ use mvf_graph::build_graph;
 
 fn pipeline(cam: &str, mid: &str, run: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: r }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, {cam} }}\n    - {{ id: mid, {mid} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: sink.frame }}\n  run: {{ {run} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: r }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, {cam} }}\n    - {{ id: mid, {mid} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: sink.frame }}\n  run: {{ {run} }}\n"
     )
 }
 
@@ -165,7 +165,7 @@ fn restarted_source_resumes_its_cursor_only_with_checkpoints() {
 /// serve only one of them per cycle.
 fn two_branches(b_policy: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: bp }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 6, arena: true }} }}\n    - {{ id: a, builtin: invert }}\n    - {{ id: b, builtin: invert{b_policy} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: a.frame }}\n      - {{ from: cam.frame, to: b.frame }}\n      - {{ from: a.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: bp }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 6, arena: true }} }}\n    - {{ id: a, builtin: invert }}\n    - {{ id: b, builtin: invert{b_policy} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: a.frame }}\n      - {{ from: cam.frame, to: b.frame }}\n      - {{ from: a.frame, to: sink.frame }}\n"
     )
 }
 
@@ -214,7 +214,7 @@ fn drop_policy_skips_the_starved_node_and_keeps_running() {
 
 fn counter_pipeline(frames: u64) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: ckpt }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: count, builtin: counter }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: count.frame }}\n      - {{ from: count.count, to: sink.json }}\n      - {{ from: cam.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: ckpt }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: count, builtin: counter }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: count.frame }}\n      - {{ from: count.count, to: sink.json }}\n      - {{ from: cam.frame, to: sink.frame }}\n"
     )
 }
 

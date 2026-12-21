@@ -21,6 +21,8 @@ pub enum ImageCommand {
     },
     /// List stored images.
     Ls,
+    /// Disk use: per image compressed and unpacked size, and what shared layers save.
+    Du,
     /// Show an image record and its config as JSON.
     Inspect {
         /// Image name.
@@ -103,6 +105,60 @@ fn print(value: serde_json::Value) {
     );
 }
 
+fn du(store: &ContentStore) -> Result<(), mvf_oci::OciError> {
+    let mib = |b: u64| b as f64 / 1048576.0;
+    // A retained copy of a deployed image is the same bytes under another name.
+    let records: Vec<_> = store
+        .records()?
+        .into_iter()
+        .filter(|r| !r.name.starts_with(super::deploy::RETAINED))
+        .collect();
+    let mut uses = std::collections::BTreeMap::new();
+    let mut sizes = std::collections::BTreeMap::new();
+    for l in records.iter().flat_map(|r| &r.layers) {
+        let key = l.digest.hex().to_string();
+        *uses.entry(key.clone()).or_insert(0u32) += 1;
+        if let std::collections::btree_map::Entry::Vacant(e) = sizes.entry(key) {
+            e.insert((l.size, mvf_oci::unpacked_size(store, l)?));
+        }
+    }
+    println!(
+        "{:<44} {:>6} {:>14} {:>12} {:>9}",
+        "IMAGE", "LAYERS", "COMPRESSED MiB", "UNPACKED MiB", "OWN MiB"
+    );
+    let (mut sum_c, mut sum_u) = (0u64, 0u64);
+    for r in &records {
+        let (mut c, mut u, mut own) = (0, 0, 0);
+        for l in &r.layers {
+            let (lc, lu) = sizes[l.digest.hex()];
+            c += lc;
+            u += lu;
+            if uses[l.digest.hex()] == 1 {
+                own += lu;
+            }
+        }
+        sum_c += c;
+        sum_u += u;
+        println!(
+            "{:<44} {:>6} {:>14.1} {:>12.1} {:>9.1}",
+            r.name,
+            r.layers.len(),
+            mib(c),
+            mib(u),
+            mib(own)
+        );
+    }
+    let (uc, uu) = sizes.values().fold((0, 0), |(a, b), (c, u)| (a + c, b + u));
+    println!(
+        "stored once: {:.1} MiB compressed, {:.1} MiB unpacked (without shared layers: {:.1} / {:.1} MiB)",
+        mib(uc),
+        mib(uu),
+        mib(sum_c),
+        mib(sum_u)
+    );
+    Ok(())
+}
+
 pub fn run(store_root: &Path, command: ImageCommand) -> ExitCode {
     let store = match ContentStore::open(store_root) {
         Ok(s) => s,
@@ -134,6 +190,7 @@ pub fn run(store_root: &Path, command: ImageCommand) -> ExitCode {
                     );
                 }
             }
+            ImageCommand::Du => du(&store)?,
             ImageCommand::Inspect { name } => {
                 let r = store.record(&name)?;
                 let config: serde_json::Value =

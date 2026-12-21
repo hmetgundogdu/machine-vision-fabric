@@ -12,6 +12,7 @@ fn frames_and_bodies_round_trip() {
         deadline_us: 2_000_000,
         camera: "cognex-ü".into(),
         content_type: "image/raw".into(),
+        inputs: None,
     };
     let mut wire = Vec::new();
     write_frame(&mut wire, Header::new(Kind::Execute, 7, 3), &exec.encode()).expect("write");
@@ -21,8 +22,13 @@ fn frames_and_bodies_round_trip() {
     assert_eq!(Execute::decode(&body).expect("decode"), exec);
     let source = Execute {
         input: None,
+        inputs: Some(serde_json::json!({"detections": {"tip": [1, 2]}, "enable": true})),
         ..exec
     };
+    assert_eq!(Execute::decode(&source.encode()).expect("decode"), source);
+    let mut broken = source.encode();
+    broken.pop();
+    assert!(Execute::decode(&broken).is_err(), "a cut JSON tail");
     assert_eq!(
         Execute::decode(&source.encode()).expect("decode").input,
         None

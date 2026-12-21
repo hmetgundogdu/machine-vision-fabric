@@ -28,6 +28,7 @@ fn malformed(kind: Kind, reason: impl Into<String>) -> FrameError {
 /// 36 camera    u16  length, then the bytes
 /// 38 content   u16  length, then the bytes
 /// 40 camera bytes, content-type bytes
+/// .. JSON tail (optional): the node's other inputs, `{"<port>": value, …}`
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Execute {
@@ -43,6 +44,9 @@ pub struct Execute {
     pub camera: String,
     /// Content type.
     pub content_type: String,
+    /// Values on the node's non-frame input ports, by port name. Only sent to a child that
+    /// advertises the `inputs` feature.
+    pub inputs: Option<serde_json::Value>,
 }
 
 impl Execute {
@@ -65,6 +69,9 @@ impl Execute {
         b.extend_from_slice(&(ct.len() as u16).to_le_bytes());
         b.extend_from_slice(cam);
         b.extend_from_slice(ct);
+        if let Some(inputs) = &self.inputs {
+            b.extend_from_slice(inputs.to_string().as_bytes());
+        }
         b
     }
 
@@ -75,7 +82,7 @@ impl Execute {
         }
         let cam = u16::from_le_bytes([b[36], b[37]]) as usize;
         let ct = u16::from_le_bytes([b[38], b[39]]) as usize;
-        if b.len() != 40 + cam + ct {
+        if b.len() < 40 + cam + ct {
             return Err(malformed(
                 Kind::Execute,
                 "string lengths disagree with the body",
@@ -86,6 +93,15 @@ impl Execute {
                 .map(str::to_string)
                 .map_err(|_| malformed(Kind::Execute, "not UTF-8"))
         };
+        let tail = &b[40 + cam + ct..];
+        let inputs = if tail.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::from_slice(tail)
+                    .map_err(|e| malformed(Kind::Execute, format!("JSON tail: {e}")))?,
+            )
+        };
         let input = u64_at(b, 0);
         let out = u64_at(b, 16);
         Ok(Self {
@@ -94,7 +110,8 @@ impl Execute {
             out: (out != NONE).then_some((out, u64_at(b, 24))),
             deadline_us: u32::from_le_bytes([b[32], b[33], b[34], b[35]]),
             camera: text(&b[40..40 + cam])?,
-            content_type: text(&b[40 + cam..])?,
+            content_type: text(&b[40 + cam..40 + cam + ct])?,
+            inputs,
         })
     }
 }
@@ -121,7 +138,7 @@ impl ResultFlags {
 /// 4  reserved  u32
 /// 8  out       u64  offset of the written frame
 /// 16 sequence  u64  a source's frame sequence (0 = default)
-/// 24 JSON tail (when flags & JSON): {"classification":…, "value":…, "cameraId":…}
+/// 24 JSON tail (when flags & JSON): {"classification":…, "value":…, "signals":…, "cameraId":…}
 /// ```
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ResultMsg {

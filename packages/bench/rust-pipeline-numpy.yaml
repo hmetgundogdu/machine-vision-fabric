@@ -5,6 +5,8 @@ kind: Pipeline
 metadata:
   name: bench-numpy
 spec:
+  execution:
+    policy: legacy-native
   nodes:
     - { id: cam, builtin: folder-source, config: { sourceFolder: assets/frames, loop: true, arena: true } }
     - { id: bench, module: py.bench-numpy }

@@ -321,6 +321,7 @@ pub(crate) fn restart_slot(
         services: ctx.services,
         network: slot.network.as_ref(),
         storage: &slot.storage,
+        target: mvf_contract::Target::Cpu,
     })?;
     let start = LifecycleContext {
         node_id: &slot.id,

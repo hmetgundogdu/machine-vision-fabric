@@ -16,7 +16,7 @@ fn fixtures() -> PathBuf {
 
 fn pipeline(node: &str, frames: u64, run: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: wr }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames}, arena: true }} }}\n    - {{ id: w, {node} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: w.frame }}\n      - {{ from: w.class, to: sink.class }}\n      - {{ from: cam.frame, to: sink.frame }}\n  run: {{ {run} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: wr }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames}, arena: true }} }}\n    - {{ id: w, {node} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: w.frame }}\n      - {{ from: w.class, to: sink.class }}\n      - {{ from: cam.frame, to: sink.frame }}\n  run: {{ {run} }}\n"
     )
 }
 

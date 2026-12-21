@@ -452,3 +452,14 @@ fn apply<R: Read>(
     }
     Ok(())
 }
+
+/// Bytes of a layer's uncompressed tar, counted by streaming it (nothing is written).
+pub fn unpacked_size(store: &ContentStore, layer: &crate::model::Descriptor) -> Result<u64> {
+    let blob = store.open_blob(&layer.digest)?;
+    let mut reader: Box<dyn std::io::Read> = match layer.media_type.as_str() {
+        media::OCI_LAYER_GZIP | media::DOCKER_LAYER_GZIP => Box::new(GzDecoder::new(blob)),
+        _ => return Ok(layer.size),
+    };
+    std::io::copy(&mut reader, &mut std::io::sink())
+        .map_err(OciError::io(format!("read layer {}", layer.digest)))
+}

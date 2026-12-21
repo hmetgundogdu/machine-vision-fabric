@@ -257,7 +257,7 @@ class _V2:
                     seq = int(frame.get("sequence") or 0)
                     if frame.get("cameraId") is not None:
                         tail["cameraId"] = frame["cameraId"]
-            for key in ("classification", "value"):
+            for key in ("classification", "value", "signals"):
                 if obj.get(key) is not None:
                     tail[key] = obj[key]
             body = self.RES.pack(flags | (8 if tail else 0), 0, out, seq)
@@ -311,6 +311,8 @@ class _V2:
                                     "shm": {"offset": inp}}
                 if out != self.NONE:
                     msg["out"] = {"offset": out, "capacity": cap}
+                if len(body) > 40 + cl + tl:
+                    msg["inputs"] = json.loads(body[40 + cl + tl:])
                 yield msg
             elif kind == 6:
                 yield {"type": "configure", "id": rid, "config": json.loads(body or b"{}")}
@@ -405,7 +407,7 @@ def _do_configure(msg, request_id, on_configure):
 
 
 def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restore, on_start=None,
-           on_configure=None):
+           on_configure=None, extra_features=()):
     """Shared stdio loop: handshake, dispatch execute + checkpoint/restore, per-request error isolation.
 
     Readiness (sd_notify-style, see protocol/README.md): when ``on_start`` is given, the module warms up
@@ -428,7 +430,7 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
     offered = os.environ.get("MVF_PROTOCOL") == "2" and os.environ.get("MVF_SESSION")
     if offered and not isinstance(_wire, _V2):
         _wire = _V2()
-    features = ["configure"] if on_configure is not None else []
+    features = (["configure"] if on_configure is not None else []) + list(extra_features)
     try:
         hello = {"type": "hello", "protocol": 1, "moduleId": module_id, "capability": capability}
         if features:
@@ -524,16 +526,18 @@ def run_processor(module_id, transform, on_checkpoint=None, on_restore=None, on_
 class SourceFrame:
     """One frame produced by a source: its bytes (an :class:`Output`) and its identity."""
 
-    def __init__(self, output, camera_id=None, sequence=None):
+    def __init__(self, output, camera_id=None, sequence=None, value=None):
         self.output = output
+        self.value = value
         self.camera_id = camera_id
         self.sequence = sequence
 
 
-def source_frame(data, camera_id=None, sequence=None):
-    """A raw-bytes frame for :func:`run_source` (``camera_id``/``sequence`` default to the node's
-    own id and a running count)."""
-    return SourceFrame(blob(data), camera_id, sequence)
+def source_frame(data, camera_id=None, sequence=None, value=None):
+    """A frame for :func:`run_source`: raw bytes or an :class:`Output` (see :func:`tensor`).
+    ``camera_id``/``sequence`` default to the node's own id and a running count; ``value`` is emitted on
+    the source's JSON output when its contract declares one (capture metadata, ground truth)."""
+    return SourceFrame(data if isinstance(data, Output) else blob(data), camera_id, sequence, value)
 
 
 def run_source(module_id, produce, on_checkpoint=None, on_restore=None, on_start=None,
@@ -565,7 +569,10 @@ def run_source(module_id, produce, on_checkpoint=None, on_restore=None, on_start
                 frame["cameraId"] = produced.camera_id
             if produced.sequence is not None:
                 frame["sequence"] = int(produced.sequence)
-        _send({"type": "result", "id": request_id, "frame": frame})
+        result = {"type": "result", "id": request_id, "frame": frame}
+        if isinstance(produced, SourceFrame) and produced.value is not None:
+            result["value"] = produced.value
+        _send(result)
 
     _serve(module_id, "source", True, on_execute, on_checkpoint, on_restore, on_start,
            on_configure)
@@ -620,3 +627,73 @@ def run_analyzer(module_id, analyze, on_checkpoint=None, on_restore=None, on_sta
 
     _serve(module_id, "analyzer", True, on_execute, on_checkpoint, on_restore, on_start,
            on_configure)
+
+
+class NodeInputs:
+    """What a :func:`run_node` handler receives for one cycle.
+
+    ``frame`` is the shared-memory :class:`Payload` (``None`` when the node has no frame input or it is
+    absent this cycle). ``values`` holds every other present input by port name: JSON documents, scalars,
+    classifications as objects, and control signals as booleans. ``meta`` is the frame's identity
+    (``cameraId``, ``sequence``).
+    """
+
+    def __init__(self, frame, values, meta):
+        self.frame = frame
+        self.values = values
+        self.meta = meta
+
+
+class NodeOutput:
+    """A :func:`run_node` result; every part is optional (absent = nothing on that port)."""
+
+    def __init__(self, frame=None, value=None, label=None, measurement=None, unit=None, details=None,
+                 signals=None):
+        self.frame = frame
+        self.value = value
+        self.label = label
+        self.measurement = measurement
+        self.unit = unit
+        self.details = details
+        self.signals = signals
+
+
+def run_node(module_id, handle, on_checkpoint=None, on_restore=None, on_start=None, on_configure=None):
+    """Run a node with any mix of inputs and outputs its contract declares.
+
+    ``handle(inputs: NodeInputs)`` returns a :class:`NodeOutput` or ``None``. This is the general form:
+    joins (a frame plus JSON from another node), JSON-only nodes, sinks (return ``None``) and control
+    outputs (``signals={"ok": True}``) all use it. The hooks behave as in :func:`run_processor`.
+    """
+    def on_execute(msg, request_id, arena_view):
+        frame = msg.get("frame")
+        payload = cell = None
+        if frame is not None:
+            media_type, element_type, shape, cell = _read_input(arena_view, frame)
+            payload = Payload(media_type, element_type, shape, cell)
+        try:
+            output = handle(NodeInputs(payload, msg.get("inputs") or {}, frame or {}))
+            result = {"type": "result", "id": request_id}
+            if output is not None:
+                if output.frame is not None:
+                    out = msg.get("out")
+                    if out is None:
+                        raise ValueError("this node's contract declares no frame output")
+                    _write_descriptor(
+                        arena_view, int(out["offset"]), output.frame.media_type, output.frame.element_type,
+                        output.frame.shape, _as_bytes(output.frame.data), int(out["capacity"]))
+                    result["frame"] = {"shm": {"offset": int(out["offset"])}}
+                if output.label is not None:
+                    result["classification"] = {"label": output.label, "measurement": output.measurement,
+                                                "unit": output.unit, "details": output.details}
+                if output.value is not None:
+                    result["value"] = output.value
+                if output.signals:
+                    result["signals"] = {k: bool(v) for k, v in output.signals.items()}
+        finally:
+            if cell is not None:
+                cell.release()
+        _send(result)
+
+    _serve(module_id, "analyzer", True, on_execute, on_checkpoint, on_restore, on_start,
+           on_configure, extra_features=("inputs",))

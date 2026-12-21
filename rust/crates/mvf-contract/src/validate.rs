@@ -258,8 +258,26 @@ fn validate_artifacts(spec: &NodeSpec, issues: &mut Issues) {
             Artifact::Oci {
                 image,
                 digest,
+                args,
                 targets,
             } => {
+                if args.len() > 64 || args.iter().any(|a| a.contains('\0') || a.len() > 4096) {
+                    issues.push(
+                        "contract.artifact.invalid-args",
+                        format!("{path}.args"),
+                        "at most 64 arguments of at most 4096 characters, without NUL",
+                    );
+                }
+                // A GPU placement without a device grant could only ever run on the CPU, unseen.
+                if targets.as_ref().is_some_and(|t| t.contains(&Target::Gpu))
+                    && spec.permissions.cdi_devices.is_empty()
+                {
+                    issues.push(
+                        "contract.artifact.gpu-without-device",
+                        "spec.permissions.cdiDevices",
+                        "an OCI artifact that targets the GPU must name the CDI device it needs (e.g. `intel.com/gpu=all`)",
+                    );
+                }
                 if image.trim().is_empty() || image.len() > 512 {
                     issues.push(
                         "contract.artifact.invalid-image",

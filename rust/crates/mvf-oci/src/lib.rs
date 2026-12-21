@@ -28,7 +28,7 @@ pub use import::{ImportSource, import, read_config};
 pub use layers::{CacheReport, LayerCache};
 pub use model::*;
 pub use store::{ContentStore, GcReport, Limits};
-pub use unpack::{DeferredLink, LayerOps, UnpackReport, Whiteout, unpack};
+pub use unpack::{DeferredLink, LayerOps, UnpackReport, Whiteout, unpack, unpacked_size};
 
 /// Errors from every OCI operation. Each variant is a refusal, never a silent fix-up.
 #[derive(Debug, thiserror::Error)]
