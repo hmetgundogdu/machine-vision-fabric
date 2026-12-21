@@ -242,6 +242,14 @@ The data graph is a strict DAG. To iterate over a finite source for ever, add a 
 mvf run my-pipeline/pipeline.yaml
 ```
 
+A line that needs images, modules and model files too: describe it once in `mvf.yaml` and use
+[one command](docs/rust-runtime/project.md).
+
+```bash
+mvf up            # start everything here; Ctrl+C stops it.  --tui: with the panel.  -d: in the background
+mvf down          # stop it
+```
+
 ## Coming from the legacy .NET runtime
 
 The original .NET engine, CLI, in-process SDK (`MachineVisionFabric.Sdk`), in-process modules

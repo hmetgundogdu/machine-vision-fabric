@@ -81,7 +81,7 @@ fn image_record(
 }
 
 /// The contract with its image pinned.
-fn pin(
+pub fn pin(
     store: &ContentStore,
     file: &Path,
     image: Option<&str>,
