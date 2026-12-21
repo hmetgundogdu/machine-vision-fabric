@@ -58,6 +58,9 @@ enum Command {
         /// Local endpoint (default: the only runtime registered for this user).
         #[arg(long)]
         endpoint: Option<String>,
+        /// Exit when the runtime at --endpoint ends (`mvf up` uses it).
+        #[arg(long, requires = "endpoint")]
+        until_end: bool,
         /// Viewers at once.
         #[arg(long, default_value_t = 16)]
         max_clients: usize,
@@ -211,11 +214,13 @@ fn main() -> ExitCode {
             allow_origin,
             allow_host,
             endpoint,
+            until_end,
             max_clients,
             client_buffer,
         } => Gateway::start(GatewayConfig {
             listen,
             endpoint,
+            until_end,
             pki: pki.map(|dir| Pki {
                 dir,
                 anonymous: allow_anonymous,
@@ -234,9 +239,10 @@ fn main() -> ExitCode {
                 eprintln!("mvf-egress: serving {url}");
             }
             // The threads do the work; Ctrl+C ends the process, and with it only the viewers.
-            loop {
-                std::thread::park();
+            while !gateway.ended() {
+                std::thread::sleep(Duration::from_millis(500));
             }
+            eprintln!("mvf-egress: the run ended");
         }),
     };
     match result {

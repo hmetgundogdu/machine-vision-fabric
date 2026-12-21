@@ -527,6 +527,25 @@ fn viewers_outlive_a_restart_of_the_runtime() {
     let _ = std::fs::remove_dir_all(&line.dir);
 }
 
+/// Started for one run, the gateway knows when that run is over.
+#[test]
+fn a_gateway_for_one_run_ends_with_it() {
+    let line = Line::new("until", &[]);
+    let run = line.start();
+    let gateway = run.gateway_with(
+        &["tcp://127.0.0.1:0"],
+        GatewayConfig {
+            until_end: true,
+            runtime_dir: Some(line.dir.join("run")),
+            ..GatewayConfig::default()
+        },
+    );
+    assert!(!gateway.ended());
+    run.stop();
+    until("the end is seen", || gateway.ended());
+    let _ = std::fs::remove_dir_all(&line.dir);
+}
+
 /// A failing node shows as faulted, a skipped one as idle, and the run's end reaches the viewer.
 #[test]
 fn faults_and_the_end_of_the_run_are_visible() {

@@ -13,6 +13,7 @@ mod image;
 mod import;
 mod manage;
 mod module;
+mod project;
 mod tui;
 mod volume;
 
@@ -176,6 +177,28 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Start the project in this directory (`mvf.yaml`): images, modules, files, the line and its live
+    /// stream. Ctrl+C stops it.
+    Up {
+        /// The project file.
+        #[arg(short, long, default_value = project::PROJECT_FILE)]
+        file: PathBuf,
+        /// Leave it running in the background.
+        #[arg(short, long, conflicts_with = "tui")]
+        detach: bool,
+        /// Show the terminal panel; `q` stops the line.
+        #[arg(long)]
+        tui: bool,
+        /// Run the project's own `build` command first (it also runs when an image is missing).
+        #[arg(long)]
+        build: bool,
+    },
+    /// Stop the project's line. Its volumes, live edits and history stay.
+    Down {
+        /// The project file.
+        #[arg(short, long, default_value = project::PROJECT_FILE)]
+        file: PathBuf,
+    },
     /// Run a container-only pipeline until a limit, source exhaustion, failure or Ctrl+C.
     Run(Box<RunArgs>),
     /// Pipelines that execute nodes natively (`execution.policy: legacy-native`): kept for
@@ -260,6 +283,13 @@ fn main() -> ExitCode {
             modules,
             force,
         } => import_legacy(&legacy, out, modules, force),
+        Command::Up {
+            file,
+            detach,
+            tui,
+            build,
+        } => project::up(&file, detach, tui, build),
+        Command::Down { file } => project::down(&file),
         Command::Run(args) => run_command(*args, ExecutionPolicy::Containers),
         Command::Legacy { command } => match command {
             LegacyCommand::Validate { args } => validate(&args, ExecutionPolicy::LegacyNative),

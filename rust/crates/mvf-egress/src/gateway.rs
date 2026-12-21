@@ -40,6 +40,8 @@ pub struct GatewayConfig {
     pub listen: Vec<Url>,
     /// Local endpoint of the runtime. `None`: the only runtime registered for this user.
     pub endpoint: Option<String>,
+    /// End with the runtime at `endpoint` instead of waiting for the next one.
+    pub until_end: bool,
     /// Where runtimes register themselves (default: this user's runtime directory).
     pub runtime_dir: Option<PathBuf>,
     /// TLS identity and client policy.
@@ -63,6 +65,7 @@ impl Default for GatewayConfig {
         Self {
             listen: Vec::new(),
             endpoint: None,
+            until_end: false,
             runtime_dir: None,
             pki: None,
             allow_plaintext: false,
@@ -150,6 +153,7 @@ impl Shared {
 #[derive(Debug)]
 pub struct Gateway {
     urls: Vec<Url>,
+    config: Arc<GatewayConfig>,
     shared: Arc<Shared>,
 }
 
@@ -226,6 +230,7 @@ impl Gateway {
         let urls = open.iter().map(|(_, _, u)| u.clone()).collect();
         let gateway = Self {
             urls,
+            config: config.clone(),
             shared: shared.clone(),
         };
         let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| {
@@ -252,6 +257,23 @@ impl Gateway {
     /// Where it listens, with the real port for port 0.
     pub fn urls(&self) -> &[Url] {
         &self.urls
+    }
+
+    /// Whether the runtime this gateway was started for is gone (see [`GatewayConfig::until_end`]).
+    pub fn ended(&self) -> bool {
+        let c = &self.config;
+        let (true, Some(endpoint)) = (c.until_end, &c.endpoint) else {
+            return false;
+        };
+        let dir = c
+            .runtime_dir
+            .clone()
+            .or_else(|| mvf_management::runtime_dir().ok());
+        dir.is_some_and(|d| {
+            !mvf_management::list(&d)
+                .iter()
+                .any(|i| &i.endpoint == endpoint)
+        })
     }
 
     /// Counters.

@@ -809,6 +809,92 @@ fn status(d: &Deployment, name: &str, as_json: bool) -> Result<String, String> {
     Ok(out)
 }
 
+/// Creates or updates deployment `name` from `source` and starts it. `run_args` replaces the stored
+/// `mvf run` arguments; `None` keeps them.
+pub fn apply(
+    name: &str,
+    source: &Path,
+    modules: Vec<PathBuf>,
+    run_args: Option<Vec<String>>,
+) -> Result<String, String> {
+    let mut d = Deployment::open(name)?;
+    let (revision, new) = d.add_revision(source, modules)?;
+    let args_changed = run_args.as_ref().is_some_and(|a| *a != d.state.run_args);
+    if let Some(a) = run_args {
+        d.state.run_args = a;
+    }
+    let running = d.endpoint().is_some();
+    if !new && !args_changed && running {
+        return Ok(format!(
+            "{name}: revision {revision} already runs, nothing changed"
+        ));
+    }
+    if args_changed && running {
+        d.stop()?;
+    }
+    d.update(revision, "applied")
+        .map(|m| format!("{name}: {m}"))
+}
+
+/// Stops deployment `name` (its volumes stay).
+pub fn stop(name: &str) -> Result<String, String> {
+    let mut d = Deployment::existing(name)?;
+    if !d.stop()? {
+        return Ok(format!("{name}: was not running"));
+    }
+    let r = d.state.current;
+    d.record("stopped", r, "");
+    d.save()?;
+    Ok(format!("{name}: stopped"))
+}
+
+/// A deployment's running engine.
+#[derive(Debug)]
+pub struct Running {
+    /// Its management endpoint.
+    pub endpoint: String,
+    /// The deployment's directory.
+    pub dir: PathBuf,
+    /// Its log.
+    pub log: PathBuf,
+    pid: u32,
+}
+
+impl Running {
+    pub fn alive(&self) -> bool {
+        process_alive(self.pid)
+    }
+}
+
+/// The running engine of `name`.
+pub fn running(name: &str) -> Result<Running, String> {
+    let d = Deployment::existing(name)?;
+    let log = d.log_path();
+    match (d.endpoint(), d.state.pid) {
+        (Some(endpoint), Some(pid)) => Ok(Running {
+            endpoint,
+            dir: d.dir,
+            log,
+            pid,
+        }),
+        _ => Err(format!(
+            "{name}: the line ended at once:\n{}",
+            d.log_since(0)
+        )),
+    }
+}
+
+/// An empty directory next to the deployments to put a package together in.
+pub fn scratch(name: &str) -> Result<PathBuf, String> {
+    if !is_valid_id(name) {
+        return Err(format!("`{name}` is not a valid deployment name"));
+    }
+    let dir = root().join(format!(".{name}.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
 fn execute(command: DeployCommand) -> Result<String, String> {
     match command {
         DeployCommand::Apply {
@@ -818,31 +904,21 @@ fn execute(command: DeployCommand) -> Result<String, String> {
             no_start,
             run_args,
         } => {
+            let run_args = (!run_args.is_empty()).then_some(run_args);
+            if !no_start {
+                return apply(&name, &source, modules, run_args);
+            }
             let mut d = Deployment::open(&name)?;
-            let (revision, new) = d.add_revision(&source, modules)?;
-            let args_changed = !run_args.is_empty() && run_args != d.state.run_args;
-            if args_changed {
-                d.state.run_args = run_args;
+            let (revision, _) = d.add_revision(&source, modules)?;
+            if let Some(a) = run_args {
+                d.state.run_args = a;
             }
-            if no_start {
-                if d.state.current == 0 {
-                    d.state.current = revision;
-                }
-                d.record("registered", revision, "not started");
-                d.save()?;
-                return Ok(format!("{name}: revision {revision} registered"));
+            if d.state.current == 0 {
+                d.state.current = revision;
             }
-            let running = d.endpoint().is_some();
-            if !new && !args_changed && running {
-                return Ok(format!(
-                    "{name}: revision {revision} already runs, nothing changed"
-                ));
-            }
-            if args_changed && running {
-                d.stop()?;
-            }
-            d.update(revision, "applied")
-                .map(|m| format!("{name}: {m}"))
+            d.record("registered", revision, "not started");
+            d.save()?;
+            Ok(format!("{name}: revision {revision} registered"))
         }
         DeployCommand::Start { name } => {
             let mut d = Deployment::existing(&name)?;
@@ -852,16 +928,7 @@ fn execute(command: DeployCommand) -> Result<String, String> {
             d.save()?;
             Ok(format!("{name}: revision {r} is running"))
         }
-        DeployCommand::Stop { name } => {
-            let mut d = Deployment::existing(&name)?;
-            if !d.stop()? {
-                return Ok(format!("{name}: was not running"));
-            }
-            let r = d.state.current;
-            d.record("stopped", r, "");
-            d.save()?;
-            Ok(format!("{name}: stopped"))
-        }
+        DeployCommand::Stop { name } => stop(&name),
         DeployCommand::Restart { name, node } => {
             let mut d = Deployment::existing(&name)?;
             let r = d.state.current;

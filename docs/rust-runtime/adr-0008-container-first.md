@@ -35,7 +35,8 @@ Status: accepted, implemented on Linux. Windows (HCS): **BLOCKED**, see [below](
 | Import, run, update, roll back | MVF on the edge | `mvf deploy …` |
 | Create the container | the OS | `crun` or `runc`, driven by MVF |
 
-MVF does not build images, install language runtimes, or implement a container runtime.
+`mvf up` ([project.md](project.md)) does the last three rows of an integrator in one command, and runs the
+project's own build command when an image is missing. MVF itself does not build images, install language runtimes, or implement a container runtime.
 
 ## Module contract
 

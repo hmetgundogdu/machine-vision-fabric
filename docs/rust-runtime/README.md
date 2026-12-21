@@ -75,6 +75,7 @@ demo. Windows: `pwsh rust/scripts/gate-a.ps1`. Baseline against the .NET engine:
 - [adr-0006-worker-ipc-v2.md](adr-0006-worker-ipc-v2.md) — control protocol v2: transport/schema evidence and decision (#32)
 - [adr-0007-runtime-management.md](adr-0007-runtime-management.md) — runtime management: local read-only feed, remote through a separate relay (#33)
 - [adr-0008-container-first.md](adr-0008-container-first.md) — application nodes run only as containers; module catalog, bundles, deployments, CDI, Windows status (#39)
+- [project.md](project.md) — `mvf.yaml`, `mvf up` and `mvf down`: a whole line with one command
 - [adr-0009-egress.md](adr-0009-egress.md) — the live stream for external viewers: a local stream in the runtime, `mvf-egress` for the network
 - [p0-thresholds.md](p0-thresholds.md) — go/no-go thresholds fixed before the final runs
 - [competitive-landscape.md](competitive-landscape.md) — closest alternatives, pinned versions
