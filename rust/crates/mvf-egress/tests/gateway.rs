@@ -100,6 +100,7 @@ impl Line {
         Run {
             endpoint,
             hub,
+            services,
             cancel,
             thread: Some(thread),
         }
@@ -109,6 +110,7 @@ impl Line {
 struct Run {
     endpoint: String,
     hub: Arc<EgressHub>,
+    services: HostServices,
     cancel: CancellationToken,
     thread: Option<JoinHandle<RunReport>>,
 }
@@ -122,6 +124,12 @@ impl Run {
             .expect("running")
             .join()
             .expect("the run must not panic");
+        // The encoder may give its last frame back a moment after the engine wrote its report.
+        until("every arena slot comes back", || {
+            self.services
+                .arena_if_created()
+                .is_none_or(|a| a.in_use() == 0)
+        });
         (report, self.hub.stats())
     }
 
@@ -226,7 +234,7 @@ fn every_transport_carries_the_same_records_and_no_config() {
         .collect();
     let (report, stats) = run.stop();
     assert_eq!(report.end, EndReason::Cancelled);
-    assert_eq!((stats.dropped, stats.payloads_dropped), (0, 0), "{stats:?}");
+    assert_eq!(stats.dropped, 0, "{stats:?}");
 
     let common = |s: &[Record]| -> BTreeMap<u32, Record> {
         s.iter()
@@ -272,6 +280,7 @@ fn every_transport_carries_the_same_records_and_no_config() {
     assert_eq!(shape.edges.len(), 4);
 
     let mut seen = BTreeMap::new();
+    let mut left_out = 0;
     for r in first.values() {
         match read(r) {
             Decoded::Node {
@@ -297,6 +306,8 @@ fn every_transport_carries_the_same_records_and_no_config() {
                             serde_json::from_slice(&p.bytes).expect("a JSON document");
                         assert_eq!(v["count"], header.cycle + 1);
                     }
+                    // A machine too busy to encode leaves a picture out, and counts it.
+                    ("cam", None) if bytes == 192 => left_out += 1,
                     ("pass" | "secret" | "sink", None) => assert_eq!(bytes, -1),
                     other => panic!("{other:?}: only the named nodes are published"),
                 }
@@ -315,6 +326,8 @@ fn every_transport_carries_the_same_records_and_no_config() {
             Decoded::Topology { .. } => {}
         }
     }
+    assert!(left_out <= stats.payloads_dropped, "{left_out} {stats:?}");
+    assert!(left_out < seen["cam"] / 2, "{left_out} of {seen:?}");
     assert_eq!(seen.len(), 5, "every node's state: {seen:?}");
     let _ = std::fs::remove_dir_all(&line.dir);
 }
@@ -328,9 +341,19 @@ fn a_stuck_viewer_costs_the_line_and_the_others_nothing() {
     let gateway = run.gateway(&["tcp://127.0.0.1:0", "ws://127.0.0.1:0"]);
     let alone = run.hub.stats();
     assert_eq!(alone.published, 1, "nothing but the graph without a viewer");
-    let stuck: Vec<Viewer> = gateway.urls().iter().map(|u| watch(u, None)).collect();
-    until("both are seated", || gateway.stats().admitted == 2);
+    // How fast this machine is with one good viewer: the measure for everything after.
     let mut good = watch(&gateway.urls()[0], None);
+    let pace = |good: &mut Viewer, n: u32| {
+        let (mut cycles, t0) = (0, Instant::now());
+        while cycles < n {
+            let d = read(&good.next().expect("open").expect("record"));
+            cycles += u32::from(matches!(d, Decoded::Cycle { .. }));
+        }
+        t0.elapsed().as_secs_f64() * 1e3 / f64::from(n)
+    };
+    let normal = pace(&mut good, 100);
+    let stuck: Vec<Viewer> = gateway.urls().iter().map(|u| watch(u, None)).collect();
+    until("both are seated", || gateway.stats().admitted == 3);
     let t0 = Instant::now();
     while gateway.stats().dropped <= 200 {
         good.next().expect("open").expect("record");
@@ -350,10 +373,12 @@ fn a_stuck_viewer_costs_the_line_and_the_others_nothing() {
     let per_cycle = t0.elapsed().as_secs_f64() * 1e3 / 200.0;
     let (report, stats) = run.stop();
     assert!(gaps <= stats.dropped - before, "{gaps} {stats:?}");
-    assert!(per_cycle < 40.0, "{per_cycle:.1} ms per cycle");
+    // Waiting for a stuck viewer would take seconds, not a few times longer.
+    assert!(
+        per_cycle < 3.0 * normal + 10.0,
+        "{per_cycle:.1} ms per cycle, {normal:.1} without the stuck viewers"
+    );
     assert_eq!(report.end, EndReason::Cancelled);
-    let arena = report.data_plane.arena.expect("arena");
-    assert_eq!(arena.in_use, 0, "every slot came back");
     drop(stuck);
     let _ = std::fs::remove_dir_all(&line.dir);
 }
@@ -594,12 +619,11 @@ fn the_pipelined_executor_publishes_too() {
             *pictures.entry(node).or_insert(0) += 1;
         }
     }
-    let (report, _) = run.stop();
+    run.stop();
     assert!(
         pictures.get("cam").is_some_and(|n| *n > 50)
             && pictures.get("pass").is_some_and(|n| *n > 50),
         "{pictures:?}"
     );
-    assert_eq!(report.data_plane.arena.expect("arena").in_use, 0);
     let _ = std::fs::remove_dir_all(&line.dir);
 }
