@@ -114,10 +114,15 @@ soak period before switching.
   prompts: missing bindings come from the store or the environment.
 - **Live edits** come from the TUI's editable fields, an update plan (`--updates`), or
   `mvf manage command`.
-- **Realtime egress is not ported.** `--egress tcp|ws|udp` on the .NET CLI (live state and frame
-  data to external viewers) has no Rust equivalent. The management feed and previews cover
-  observation, not frame-data publishing. A line that depends on egress stays on the legacy
-  runtime for that part.
+- **Realtime egress is a separate process** ([ADR-0009](adr-0009-egress.md)). Viewers of the .NET stream
+  work unchanged over TCP and WebSocket. Instead of `--egress ws --egress-streams state,frame`:
+
+  ```bash
+  mvf run line/pipeline.yaml --manage --egress --egress-node cam   # name every node whose output may leave
+  mvf-egress serve --listen ws://127.0.0.1:8791
+  ```
+
+  UDP and the discovery beacon are not ported: a viewer needs the URL.
 - **Not available yet:** single-host OCI + GPU (#26) and the Windows OCI path (#27) are BLOCKED
   on hardware. Native and worker nodes run on Windows, Linux and macOS.
 - The full feature-by-feature comparison is in [parity-matrix.md](parity-matrix.md).

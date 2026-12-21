@@ -41,6 +41,7 @@ dependency.
   - an authenticated local management endpoint for status, events, commands and opt-in
     previews;
   - an optional mutual-TLS relay (`mvf-remote`);
+  - an optional live stream for external viewers over TCP, WebSocket and TLS (`mvf-egress`);
   - signed package upload ([#33](https://github.com/hmetgundogdu/machine-vision-fabric/issues/33)).
 - **Testable without hardware.** Simulator sources (folder sequence, synthetic camera) are built
   in.
@@ -76,6 +77,7 @@ available for Linux x64, macOS arm64 and Windows x64, and holds:
 | | |
 |---|---|
 | `mvf` | validate, run, import and manage pipelines |
+| `mvf-egress` | optional gateway: serves a run's live stream to viewers on `tcp`, `ws`, `tcps`, `wss` ([ADR-0009](docs/rust-runtime/adr-0009-egress.md)) |
 | `mvf-remote` | optional mutual-TLS relay to a runtime's management endpoint, and package signing |
 | `mvf-display-host` | optional window host for nodes that present images (Display Fabric) |
 
@@ -243,7 +245,7 @@ mvf run my-pipeline/pipeline.yaml
 ## Coming from the legacy .NET runtime
 
 The original .NET engine, CLI, in-process SDK (`MachineVisionFabric.Sdk`), in-process modules
-and egress are **archived** ([#34](https://github.com/hmetgundogdu/machine-vision-fabric/issues/34)):
+and egress sockets are **archived** ([#34](https://github.com/hmetgundogdu/machine-vision-fabric/issues/34)):
 
 - **Code:** branch [`archive/dotnet-legacy`](https://github.com/hmetgundogdu/machine-vision-fabric/tree/archive/dotnet-legacy),
   tag `dotnet-legacy-final`.

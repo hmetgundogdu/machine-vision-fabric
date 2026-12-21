@@ -160,7 +160,7 @@ on the node that just ran, and a comet along each data edge.
 | Config in the box | the config summary | not shown: management never exposes config values; editable fields are named and typed in details |
 | Editing | typed in the dashboard | the same, through `configure` / `set-value`, with the engine's verdict and the audit |
 | Worker CPU / memory, source receive split | per node | not yet in management, so not shown |
-| Egress view (`e`) | yes | no: egress is not ported |
+| Egress view (`e`) | yes | no: `mvf-egress` prints its viewers and what they missed |
 | Previews | none in the terminal | in the terminal (`p`); Display Fabric windows are separate (`mvf-display-host`) |
 
 ## Limits

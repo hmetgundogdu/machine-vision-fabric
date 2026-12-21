@@ -21,7 +21,7 @@
 | `src/cli/Mvf.Cli` | legacy CLI (TUI, egress, prompts) | **archived**. `mvf` is the CLI; the legacy binary is in v1.1.0 |
 | `src/hosting/Mvf.Hosting.Worker` | the legacy engine's worker host | **archived** |
 | `src/transports/Mvf.Transport.SharedMemory` | the legacy engine's shared memory | **archived** (Rust: `mvf-memory`; .NET workers: `Mvf.Worker`'s arena) |
-| `src/egress/*`, `clients/mvf-egress-client` | live egress and its clients | **archived**: no Rust equivalent yet (see Gaps) |
+| `src/egress/*`, `clients/mvf-egress-client` | live egress and its clients | **archived**; replaced by `mvf-egress` ([ADR-0009](adr-0009-egress.md)), same record format |
 | `src/core/Mvf.Graph`, `src/core/Mvf.Abstractions`, `src/sdk/dotnet/Mvf.Sdk` | in-process module SDK | **archived**: only the legacy engine loads in-process modules. The last packages are 1.1.0 |
 | `modules/MachineVisionFabric.Integrations.*`, `modules/dotnet-brightness-gate` | in-process modules | **archived**. Folder source and dataset writer are `mvf` builtins (byte-identical datasets); the others need a `Mvf.Worker` port |
 | `modules/py-tunable-transformer` | Python module with only a legacy `module.json` | **archived** (no `node.yaml`) |
@@ -48,8 +48,8 @@ PARITY PASS
 
 ## Gaps the archive leaves
 
-- **Realtime egress** (`--egress tcp|ws|udp`) is not ported. A line that needs it runs the
-  v1.1.0 legacy CLI until it is.
+- **Realtime egress** is back over TCP and WebSocket, now also with TLS ([ADR-0009](adr-0009-egress.md)). UDP
+  and automatic discovery are not ported.
 - **.NET in-process integrations** (Cognex camera, dark-frame filter, black-screen check,
   synthetic camera) need a `Mvf.Worker` port. `mvf import` names them.
 - **No interactive prompts.** The TUI is back as a management client (`mvf run --tui`,

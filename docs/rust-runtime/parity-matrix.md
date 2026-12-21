@@ -68,7 +68,8 @@ Updated by every slice; the stage reports carry the details.
 | Epoch checkpoint / restore / resume | `PipelineGraphExecutorCheckpointTests`, `CheckpointResumeTests`, `WorkerCheckpointTests` | `run.checkpoint`, worker `checkpoint`/`restore` | ported (#24) — atomic epochs, durable resume, worker state |
 | Node failure policy (fail / restart) | `NodeResilienceTests`, `SourceFailureTests` | `onError`, `run.onError` | ported (#24) — plus explicit `skip`; Rust default `fail` for all roles |
 | Live config (`configure`) | `LiveConfigureTests` | worker `reconfigure` over protocol `configure`, else reopen | ported (#25) |
-| Egress / TUI / web studio | `Egress*Tests`, `GlyphsAsciiTests` | — | out of scope (adapters at the edges) |
+| Egress | `Egress*Tests` | `mvf run --egress`, `mvf-egress` | ported ([ADR-0009](adr-0009-egress.md)) — record format v2 unchanged; TCP, WebSocket, and new: TLS, roles, Origin and Host checks; no UDP, no discovery |
+| TUI / web studio | `GlyphsAsciiTests` | `mvf manage tui` (#35) | TUI ported as a management client; no web studio |
 
 ## New in Gate B (no .NET equivalent)
 
@@ -79,5 +80,4 @@ Updated by every slice; the stage reports carry the details.
 | GPU compute nodes, device-resident payloads | `mvf-compute` | new — tested on Apple M4/Metal (stage 09) |
 | PLC simulator with duplicate-commit detection | `plc-sim` builtin | new — stage 10 |
 
-Still missing: worker RPC latency metrics; interactive prompt/TUI and egress are out of scope
-(adapters at the edges).
+Still missing: worker RPC latency metrics. Interactive prompts are out of scope.
