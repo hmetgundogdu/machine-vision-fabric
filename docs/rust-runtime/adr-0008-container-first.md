@@ -107,7 +107,8 @@ wheels generally expect more of Windows than Nano Server offers, so a Windows in
 planned at Server Core size until a smaller base is proven. That is a prediction, not a measurement.
 
 **WSL2 comparison (#27).** The Linux backend runs unchanged in a WSL2 distribution: real `crun`
-containers, cgroup limits, restricted networking, bind-mounted display surfaces shown through WSLg, and
+containers, cgroup limits, restricted networking, bind-mounted display surfaces (WSLg windows stay
+empty inside a Remote Desktop session), and
 the Intel GPU through `/dev/dxg`. It costs a Linux VM on the machine. It is a development path today;
 whether it is acceptable on an edge PC is the site's decision.
 
