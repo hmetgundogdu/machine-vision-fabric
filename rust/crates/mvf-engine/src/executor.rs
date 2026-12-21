@@ -370,12 +370,11 @@ impl Engine {
         let mut slots = Vec::with_capacity(graph.nodes.len());
         for node in &graph.nodes {
             // Binding pre-pass for module config: a stored edit comes back on the next run.
-            let config = crate::live::overlay_bindings(node, &services.bindings).map_err(|e| {
-                BuildError {
+            let config = crate::live::overlay_bindings(node, &node.config, &services.bindings)
+                .map_err(|e| BuildError {
                     node: node.id.clone(),
                     error: NodeError::new(NodeErrorKind::InvalidConfig, e),
-                }
-            })?;
+                })?;
             let (handle, backend) = backends
                 .instantiate(&InstantiateRequest {
                     node_id: &node.id,

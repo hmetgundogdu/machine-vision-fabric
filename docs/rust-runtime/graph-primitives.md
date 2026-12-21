@@ -77,7 +77,7 @@ list, the schema applies to each element, and errors carry a path such as
 | operation | API (`ControlHandle`) | update-plan step | effect |
 |---|---|---|---|
 | set a value | `set_value(node, v)` | `{ node, atCycle, action: set, value }` | `value` and `select` only. Type- and schema-checked. The next cycle sees it, with no restart. Persisted to the node's binding. Refused for a `select` whose criterion comes from an edge. |
-| edit a module binding | `configure(node, field, v)` | `{ node, atCycle, action: configure, field, value }` | Checked against `bindings`. Applied live when the node can take it: workers that advertise `configure` get the new config in the same process. Otherwise the node is reopened with the new config (a source restarts at frame 1). Persisted. |
+| edit a module binding | `configure(node, field, v)` | `{ node, atCycle, action: configure, field, value }` | Checked against `bindings`. Applied live when the node can take it: workers that advertise `configure` get the new config in the same process. Otherwise the node is reopened with the new config (a source restarts at frame 1). Persisted. The edit belongs to the node, not to a generation: a live replacement, its rollback and a restart all keep it, and it wins over the value in the pipeline file. |
 | pause / resume | `pause(for_ms)`, `resume()` | `{ node: <loop>, atCycle, action: pause, forMs }`, `action: resume` | Whole-graph pause, optionally with automatic resume. |
 
 Every operation is recorded in `RunReport.live`; the `loop` counters are in `RunReport.iteration`.

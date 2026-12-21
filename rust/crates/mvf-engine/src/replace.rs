@@ -598,7 +598,11 @@ impl Engine {
             .map_err(|e| ("replace.negotiation", e.to_string()))
     }
 
-    fn begin_replacement(&mut self, request: ReplacementRequest, run_cancel: &CancellationToken) {
+    fn begin_replacement(
+        &mut self,
+        mut request: ReplacementRequest,
+        run_cancel: &CancellationToken,
+    ) {
         let Some(i) = self.graph.index_of(&request.node) else {
             let node = request.node.clone();
             self.reject_unknown(&node, format!("no node `{node}`"));
@@ -606,7 +610,18 @@ impl Engine {
         };
         let generation = self.slots[i].next_generation;
         let to = Some((generation, label(&request.contract)));
-        if let Err((code, message)) = self.validate_request(i, &request) {
+        // A live edit belongs to the node, not to a generation: the candidate starts with it, as a
+        // restarted run would.
+        let checked = self.validate_request(i, &request).and_then(|()| {
+            crate::live::overlay_bindings(
+                &self.graph.nodes[i],
+                &request.config,
+                &self.services.bindings,
+            )
+            .map(|config| request.config = config)
+            .map_err(|e| ("replace.config-invalid", e))
+        });
+        if let Err((code, message)) = checked {
             let _ = self.event(
                 i,
                 ReplacementEventKind::Rejected,
@@ -698,8 +713,35 @@ impl Engine {
         cancel: &CancellationToken,
     ) {
         let t0 = Instant::now();
-        let request = pending.request;
+        let mut request = pending.request;
         let to = Some((pending.generation, label(&request.contract)));
+        // An edit made while the candidate was being prepared.
+        let current = crate::live::overlay_bindings(
+            &self.graph.nodes[i],
+            &request.config,
+            &self.services.bindings,
+        );
+        if let Ok(current) = current
+            && current != request.config
+        {
+            if !matches!(candidate.reconfigure(&current), Ok(true)) {
+                candidate.stop(&LifecycleContext {
+                    node_id: &self.slots[i].id,
+                    generation: pending.generation,
+                    budget: Duration::from_millis(request.contract.spec.lifecycle.drain_timeout_ms),
+                    cancel,
+                });
+                let _ = self.event(
+                    i,
+                    ReplacementEventKind::Rejected,
+                    to,
+                    Some("replace.config-changed"),
+                    Some("a config field was edited while the candidate was being prepared, and it cannot take the edit live; try again".into()),
+                );
+                return;
+            }
+            request.config = current;
+        }
         let stateful = request.contract.spec.lifecycle.replacement == Replacement::Stateful;
         {
             let slot = &mut self.slots[i];
@@ -856,6 +898,7 @@ impl Engine {
             preparation_ms: None,
             cutover_us: Some(u64::try_from(cutover.as_micros()).unwrap_or(u64::MAX)),
         });
+        self.catch_up_with_edits(i, &cancel);
     }
 
     fn commit(&mut self, i: usize) {
