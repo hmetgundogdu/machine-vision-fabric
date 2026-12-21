@@ -786,6 +786,13 @@ impl Observer for Tap {
         self.publish(true);
     }
 
+    fn idle(&mut self) {
+        // A reader held the lock when the pause was announced: say it now.
+        if !self.pending.is_empty() || self.status.is_some() {
+            self.publish(true);
+        }
+    }
+
     fn wants_outputs(&mut self, node: &str) -> bool {
         match &self.previews {
             Some(hub) => self.sampler.wants(hub, node),
@@ -856,6 +863,11 @@ impl<A: Observer + ?Sized, B: Observer + ?Sized> Observer for Tee<'_, A, B> {
         self.b.events(events);
     }
 
+    fn idle(&mut self) {
+        self.a.idle();
+        self.b.idle();
+    }
+
     fn wants_outputs(&mut self, node: &str) -> bool {
         let asked = [self.a.wants_outputs(node), self.b.wants_outputs(node)];
         if !asked.contains(&true) {
@@ -892,5 +904,46 @@ impl<A: Observer + ?Sized, B: Observer + ?Sized> Observer for Tee<'_, A, B> {
         if due[1] {
             self.b.outputs(cycle, node, outputs);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvf_engine::LiveEvent;
+
+    /// The announcement of a pause meets a reader that holds the lock. No cycle follows, so it must
+    /// not wait for one.
+    #[test]
+    fn a_pause_announced_while_a_reader_holds_the_lock_is_published_while_paused() {
+        let info = RuntimeInfo {
+            pipeline: "p".into(),
+            version: "t".into(),
+            mode: "serial".into(),
+        };
+        let feed = Feed::new(info, FeedConfig::default());
+        let mut tap = Tap::new(feed.clone(), ["cam".to_string()]);
+        let paused = LiveEvent {
+            cycle: 4,
+            node: None,
+            field: None,
+            kind: LiveEventKind::Paused,
+            persisted: false,
+            message: None,
+        };
+        let reader = feed.lock();
+        tap.events(&EngineEvents {
+            replacements: &[],
+            recoveries: &[],
+            live: &[paused],
+        });
+        drop(reader);
+        assert_eq!(feed.snapshot().1["status"], "starting", "deferred");
+        tap.idle();
+        let (seq, snapshot) = feed.snapshot();
+        assert_eq!(snapshot["status"], "paused");
+        assert_eq!(snapshot["recentEvents"][0]["detail"]["kind"], "paused");
+        tap.idle();
+        assert_eq!(feed.last_seq(), seq, "said once");
     }
 }

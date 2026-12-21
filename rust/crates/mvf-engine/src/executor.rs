@@ -95,6 +95,9 @@ pub trait Observer {
     fn events(&mut self, events: &EngineEvents<'_>) {
         let _ = events;
     }
+    /// The graph is paused: no cycle will call this observer until it goes on. Called every few
+    /// milliseconds, so what could not be delivered before does not wait for the resume.
+    fn idle(&mut self) {}
     /// Whether this observer wants `node`'s output values (a sampled preview, #33). The default
     /// is no, so nothing is handed out. Each `true` asks for one [`Observer::outputs`] call for
     /// `node`:

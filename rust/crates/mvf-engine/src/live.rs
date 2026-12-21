@@ -444,7 +444,7 @@ impl Engine {
                     self.handle_command(command, cancel);
                     self.flush_events(observer);
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => observer.idle(),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
