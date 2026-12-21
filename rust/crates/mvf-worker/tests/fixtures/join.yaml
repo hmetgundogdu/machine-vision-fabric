@@ -1,0 +1,12 @@
+apiVersion: mvf.dev/v1alpha1
+kind: NodeContract
+metadata: { id: t.join, version: 1.0.0 }
+spec:
+  ports:
+    inputs:
+      - { name: frame, channel: data, type: frame }
+      - { name: v, channel: data, type: json, required: false }
+    outputs:
+      - { name: out, channel: data, type: json }
+      - { name: even, channel: control, type: signal }
+  artifacts: [ { backend: worker, runtime: python, entry: join.py, protocol: 1 } ]

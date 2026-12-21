@@ -221,8 +221,28 @@ enum Command {
     },
 }
 
+/// `mvf … | head` closes our stdout early. That is not a failure, and not worth a panic message; but
+/// a running engine must not exit over it, because it has containers to clean up.
+fn quiet_on_closed_stdout() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .unwrap_or_default();
+        if message.starts_with("failed printing to stdout") {
+            std::process::exit(0);
+        }
+        default(info);
+    }));
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if !matches!(cli.command, Command::Run(_) | Command::Legacy { .. }) {
+        quiet_on_closed_stdout();
+    }
     match cli.command {
         Command::Contract { file } => contract(&file),
         Command::Validate { args } => validate(&args, ExecutionPolicy::Containers),

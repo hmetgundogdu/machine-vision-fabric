@@ -422,21 +422,59 @@ impl Deployment {
         Ok(true)
     }
 
+    /// Ends the probation of `node`, if it is in one: an operator who asks for another change has
+    /// seen enough. Returns to the previous generation, which is still warm, when `back` is set.
+    fn end_probation(&self, endpoint: &str, node: &str, back: bool) -> bool {
+        let command = if back { "rollback" } else { "commit" };
+        Client::connect(endpoint, "mvf-deploy")
+            .and_then(|mut c| {
+                c.command(
+                    &command_id(node),
+                    command,
+                    json!({ "node": node }),
+                    Some(10_000),
+                )
+            })
+            .is_ok_and(|r| r["status"] == "applied")
+    }
+
     /// Replaces `node` in the running engine with its definition in `revision`.
     fn replace(&self, endpoint: &str, revision: u64, node: &str) -> Result<String, String> {
-        let base = self.state.base.ok_or("the running revision is unknown")?;
+        match self.try_replace(endpoint, revision, node) {
+            Err((code, _)) if code == "replace.in-progress" => {
+                self.end_probation(endpoint, node, false);
+                self.try_replace(endpoint, revision, node)
+            }
+            other => other,
+        }
+        .map_err(|(_, message)| message)
+    }
+
+    fn try_replace(
+        &self,
+        endpoint: &str,
+        revision: u64,
+        node: &str,
+    ) -> Result<String, (String, String)> {
+        let plain = |m: String| (String::new(), m);
+        let base = self
+            .state
+            .base
+            .ok_or_else(|| plain("the running revision is unknown".into()))?;
         let contract = self
             .contract(revision, node)
-            .ok_or_else(|| format!("revision {revision} has no node `{node}`"))?;
+            .ok_or_else(|| plain(format!("revision {revision} has no node `{node}`")))?;
         // Candidate contracts must come from inside the running package: stage it there.
         let staged = format!(".mvf/staged/r{revision}-{}/{node}.yaml", now_ms());
         bundle::write_file(
             &self.revision_dir(base),
             &staged,
             mvf_container::package::contract_text(&contract).as_bytes(),
-        )?;
+        )
+        .map_err(plain)?;
         let config = self
-            .document(revision)?
+            .document(revision)
+            .map_err(plain)?
             .spec
             .nodes
             .into_iter()
@@ -453,7 +491,7 @@ impl Deployment {
                     Some(budget),
                 )
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| plain(e.to_string()))?;
         if reply["status"] == "applied" {
             let e = &reply["event"];
             return Ok(format!(
@@ -464,12 +502,18 @@ impl Deployment {
                 e["cutoverUs"]
             ));
         }
-        Err(format!(
-            "{node}: {}",
-            reply["event"]["message"]
+        Err((
+            reply["event"]["code"]
                 .as_str()
-                .or_else(|| reply["message"].as_str())
-                .map_or_else(|| reply.to_string(), str::to_string)
+                .unwrap_or_default()
+                .to_string(),
+            format!(
+                "{node}: {}",
+                reply["event"]["message"]
+                    .as_str()
+                    .or_else(|| reply["message"].as_str())
+                    .map_or_else(|| reply.to_string(), str::to_string)
+            ),
         ))
     }
 
@@ -480,9 +524,18 @@ impl Deployment {
         from: u64,
         target: u64,
         nodes: &[String],
+        back: bool,
     ) -> Result<String, String> {
         let mut lines = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
+            // Right after an update the previous generation is still running next to the new one:
+            // going back to it needs no new container.
+            if back && self.end_probation(endpoint, node, true) {
+                lines.push(format!(
+                    "{node}: back to the previous, still warm generation"
+                ));
+                continue;
+            }
             match self.replace(endpoint, target, node) {
                 Ok(line) => lines.push(line),
                 Err(e) => {
@@ -518,7 +571,19 @@ impl Deployment {
                     std::fs::read(self.revision_dir(r).join(format!("contracts/{node}.yaml"))).ok()
                 };
                 match plan(&old, &new, &|n: &str| read(from, n) != read(target, n)) {
-                    Plan::Live(nodes) => self.update_live(&endpoint, from, target, &nodes),
+                    Plan::Live(nodes) => {
+                        // The warm generation is the previous revision only if nothing but that
+                        // update touched the nodes since (a restart also leaves one behind).
+                        let updated_last = self
+                            .state
+                            .history
+                            .last()
+                            .is_some_and(|e| e.action == "applied" || e.action == "rollback");
+                        let back = action == "rollback"
+                            && updated_last
+                            && self.state.previous == Some(target);
+                        self.update_live(&endpoint, from, target, &nodes, back)
+                    }
                     Plan::Restart(why) => {
                         self.stop()?;
                         match self.start(target) {
