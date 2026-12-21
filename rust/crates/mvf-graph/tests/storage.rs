@@ -185,6 +185,10 @@ fn bindings_and_volumes_are_strict() {
             "graph.storage.unsafe-artifact-path",
         ),
         (
+            "    - { name: v, type: artifact, files: [ { file: a/m.bin, digest: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\" }, { file: b/m.bin, digest: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\" } ] }\n",
+            "graph.storage.invalid-volume",
+        ),
+        (
             "    - { name: v, type: artifact, file: m.onnx, digest: sha256:abc }\n",
             "graph.storage.invalid-digest",
         ),

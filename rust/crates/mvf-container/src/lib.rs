@@ -813,8 +813,7 @@ impl OciLauncher {
         #[cfg(unix)]
         if let Some(m) = userns {
             // The node must be able to write its output slots, whatever user its image runs as.
-            share(arena, m)
-                .map_err(|e| fail(format!("chown arena: {e}")))?;
+            share(arena, m).map_err(|e| fail(format!("chown arena: {e}")))?;
         }
         let id = format!(
             "mvf-{}-{}-{}",

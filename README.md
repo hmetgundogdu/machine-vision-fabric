@@ -6,6 +6,8 @@
 
 **MachineVisionFabric (MVF)** is an open-source edge runtime for **typed vision pipelines**.
 
+- **Nodes are containers:** every application node is an OCI image, in any language. MVF runs it
+  through `crun` or `runc`, without a Docker daemon, and never falls back to a host process.
 - **Graph:** a strict, directional graph of nodes, written in **Python, C++ or C#** and mixed freely
   in one pipeline.
 - **Data:** typed payloads (images, tensors, blobs, JSON) move between nodes **zero-copy** through
@@ -90,26 +92,36 @@ cd rust && cargo build --release -p mvf-cli     # → rust/target/release/mvf
 
 ## Quickstart
 
-```bash
-mvf host                                                     # builtins and backends on this machine
-mvf validate rust/examples/inspection-demo/pipeline.yaml     # YAML, contracts, typed edges, placement
-mvf run rust/examples/loop-demo/pipeline.yaml --max-cycles 50
-mvf run rust/examples/inspection-demo/pipeline.yaml --max-cycles 100 --mode pipelined
-```
-
-Watch it in the terminal dashboard ([TUI guide](docs/rust-runtime/tui.md)):
-- the live graph and the node that is running;
-- node details, logs and events;
-- live edits, pause and previews.
+Linux with `crun` or `runc`, as root (cgroup limits, restricted networking and user remapping need it).
+On Windows, use a WSL2 distribution; native Windows containers are
+[blocked](docs/rust-runtime/adr-0008-container-first.md#windows).
 
 ```bash
-mvf run rust/examples/inspection-demo/pipeline.yaml --tui                  # q stops the run
-mvf run rust/examples/inspection-demo/pipeline.yaml --manage --preview cam # or headless,
-mvf manage tui                                                             # and attach (q detaches)
-mvf manage watch                                                           # plain text / JSON for scripts
+mvf host                                            # can this machine run containers? GPU? why not?
+podman build -t acme/inspect:1.0.0 .                # any OCI builder
+podman save --format oci-archive -o inspect.tar acme/inspect:1.0.0
+mvf module publish ./inspect --image inspect.tar    # module.yaml + image -> acme.inspect@1.0.0, digest pinned
+mvf module check acme.inspect@1.0.0                 # start it, handshake, compare with its contract
+mvf validate pipeline.yaml
+mvf run pipeline.yaml --max-cycles 100 --tui
 ```
 
-### Example pipelines (hardware-free)
+Deploy, update and roll back:
+
+```bash
+mvf bundle create pipeline.yaml -o line1.mvfpkg     # everything in one file, for a machine without a network
+mvf deploy apply line1 line1.mvfpkg                 # new revision; a running one is updated node by node
+mvf deploy status line1 && mvf deploy logs line1 --node inspect
+mvf container ls                                    # containers with memory, CPU and pids
+mvf deploy rollback line1
+mvf image du                                        # what the images cost on disk, shared layers counted once
+```
+
+A complete container-only graph is in [`rust/examples/containers`](rust/examples/containers/README.md).
+Pipelines that run host processes declare `execution: { policy: legacy-native }` and only run with
+`mvf legacy run`; they are kept for migration.
+
+### Legacy-native examples (hardware-free)
 
 | `rust/examples/…` | Shows |
 |---|---|
@@ -184,8 +196,19 @@ spec:
   lifecycle: { replacement: stateless }
 ```
 
-Put it in a directory under `modules/`; `mvf` finds it by `metadata.id`. The full contract
-(config schema, lifecycle, permissions, storage, display) is in
+The contract above describes a host process, which only `mvf legacy` runs. To deploy the module, put
+the program into an image and name the image instead (`module.yaml`):
+
+```yaml
+  artifacts: [ { backend: oci, image: "acme/invert:1.0.0" } ]
+```
+
+```bash
+podman build -t acme/invert:1.0.0 . && podman save --format oci-archive -o invert.tar acme/invert:1.0.0
+mvf module publish . --image invert.tar        # -> py.invert@1.0.0, pinned by digest
+```
+
+The full contract (config schema, lifecycle, permissions, storage, display) is in
 [`docs/rust-runtime/node-contract.md`](docs/rust-runtime/node-contract.md).
 
 ### 3 · Wire it: `pipeline.yaml`
@@ -196,18 +219,19 @@ kind: Pipeline
 metadata: { name: my-pipeline }
 spec:
   nodes:
-    - { id: cam, builtin: folder-source, config: { sourceFolder: frames } }
-    - { id: invert, module: py.invert }
-    - { id: save, builtin: dataset-writer, config: { outputRoot: out } }
+    - { id: cam, module: acme.camera@1.0.0 }
+    - { id: invert, module: py.invert@1.0.0 }
+    - { id: save, module: acme.recorder@1.0.0, storage: { data: results } }
+  volumes: [ { name: results, type: persistent } ]
   edges:
     data:
       - { from: cam.frame, to: invert.frame }
       - { from: invert.frame, to: save.frame }
 ```
 
-The data graph is a strict DAG, so this runs one pass over the folder. To keep running, add a
-`loop` node (`primitive: loop`, `config: { mode: forever }`) and close the tail into it under
-`edges.loop` (`{ from: save, to: cycle }`). See
+The data graph is a strict DAG. To iterate over a finite source for ever, add a `loop` node
+(`primitive: loop`, `config: { mode: forever }`) and close the tail into it under `edges.loop`
+(`{ from: save, to: cycle }`). See
 [`docs/rust-runtime/graph-primitives.md`](docs/rust-runtime/graph-primitives.md).
 
 ### 4 · Run it

@@ -24,6 +24,7 @@ fn volume(name: &str, kind: VolumeKind) -> VolumeDecl {
         access: None,
         file: None,
         digest: None,
+        files: vec![],
     }
 }
 
@@ -115,6 +116,45 @@ fn persistent_data_is_retained_until_explicitly_deleted() {
     drop(g);
     assert_eq!(delete_volume(&root, "plant", "results").expect("delete"), 2);
     assert!(list_volumes(&root).is_empty());
+}
+
+/// An OpenVINO model is two files that must be mounted next to each other.
+#[test]
+fn a_multi_file_artifact_is_mounted_as_one_directory_and_every_file_is_verified() {
+    let root = temp("multi");
+    let package = temp("multi-pkg");
+    std::fs::create_dir_all(package.join("ir")).expect("dir");
+    std::fs::write(package.join("ir/model.xml"), b"<net/>").expect("xml");
+    std::fs::write(package.join("ir/model.bin"), b"weights").expect("bin");
+    let pinned = |bin: &[u8]| {
+        let file = |file: &str, bytes: &[u8]| mvf_contract::PinnedFile {
+            file: file.into(),
+            digest: sha256(bytes),
+        };
+        mount(
+            "model",
+            MountAccess::ReadOnly,
+            Some(VolumeDecl {
+                files: vec![file("ir/model.xml", b"<net/>"), file("ir/model.bin", bin)],
+                ..volume("ir", VolumeKind::Artifact)
+            }),
+        )
+    };
+    let s = StorageService::new(&root);
+    let provision =
+        |m: BoundMount| s.provision("v", 1, &[m], Some(&package), Scratch::HostDir, None);
+    let err = provision(pinned(b"other weights")).expect_err("a swapped weights file");
+    assert!(err.to_string().contains("digest"), "{err}");
+    let grant = provision(pinned(b"weights")).expect("both files match");
+    let view = grant.mounts[0].host_path.clone().expect("view");
+    assert_eq!(
+        std::fs::read(view.join("model.xml")).expect("xml"),
+        b"<net/>"
+    );
+    assert_eq!(
+        std::fs::read(view.join("model.bin")).expect("bin"),
+        b"weights"
+    );
 }
 
 #[test]

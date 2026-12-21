@@ -171,9 +171,12 @@ class AnalysisOutput:
 
 
 def _as_bytes(data):
-    if isinstance(data, (bytes, bytearray)):
-        return bytes(data)
-    return bytes(memoryview(data).cast("B"))
+    """A flat byte view of ``data`` without copying it: the one copy is the write into the arena slot.
+    (Only a non-contiguous array has to be packed first.)"""
+    if isinstance(data, bytes):
+        return data
+    view = memoryview(data)
+    return view.cast("B") if view.c_contiguous else view.tobytes()
 
 
 def blob(data):

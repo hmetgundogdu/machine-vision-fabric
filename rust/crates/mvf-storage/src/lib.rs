@@ -456,10 +456,28 @@ impl StorageService {
             volume: v.name.clone(),
             message,
         };
-        let (Some(file), Some(digest)) = (&v.file, &v.digest) else {
-            return Err(fail("needs `file` and `digest`".into()));
-        };
-        let digest = Digest::parse(digest).map_err(|e| fail(e.to_string()))?;
+        let files = v.pinned();
+        if files.is_empty() {
+            return Err(fail("needs `file` and `digest`, or `files`".into()));
+        }
+        fs::create_dir_all(view).map_err(io(view))?;
+        let mut digests = Vec::new();
+        for f in &files {
+            digests.push(self.pin_file(f, package_dir, view, &fail)?);
+        }
+        set_read_only(view);
+        Ok(digests.join(", "))
+    }
+
+    fn pin_file(
+        &self,
+        pinned: &mvf_contract::PinnedFile,
+        package_dir: Option<&Path>,
+        view: &Path,
+        fail: &dyn Fn(String) -> StorageError,
+    ) -> Result<String, StorageError> {
+        let file = &pinned.file;
+        let digest = Digest::parse(&pinned.digest).map_err(|e| fail(e.to_string()))?;
         let store_dir = self.root.join("artifacts");
         let store = ContentStore::open(&store_dir).map_err(|e| fail(e.to_string()))?;
         if !store.has(&digest) {
@@ -501,13 +519,11 @@ impl StorageService {
             .file_name()
             .map(|n| n.to_os_string())
             .unwrap_or_else(|| "artifact".into());
-        fs::create_dir_all(view).map_err(io(view))?;
         let link = view.join(&name);
         if fs::hard_link(&blob, &link).is_err() {
             fs::copy(&blob, &link).map_err(io(&link))?;
             set_read_only(&link);
         }
-        set_read_only(view);
         Ok(digest.to_string())
     }
 }

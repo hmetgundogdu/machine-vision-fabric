@@ -192,6 +192,33 @@ pub struct VolumeDecl {
     /// `artifact`: `sha256:<hex>` the file must match; verified when imported, never trusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
+    /// `artifact`: several files mounted together under their base names (an OpenVINO model is a
+    /// `.xml` and a `.bin`), each pinned. Instead of `file` and `digest`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PinnedFile>,
+}
+
+/// One file of a multi-file artifact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PinnedFile {
+    /// Relative path inside the pipeline package.
+    pub file: String,
+    /// `sha256:<hex>`.
+    pub digest: String,
+}
+
+impl VolumeDecl {
+    /// The pinned files of an `artifact`, whichever way they are written.
+    pub fn pinned(&self) -> Vec<PinnedFile> {
+        match (&self.file, &self.digest) {
+            (Some(file), Some(digest)) => vec![PinnedFile {
+                file: file.clone(),
+                digest: digest.clone(),
+            }],
+            _ => self.files.clone(),
+        }
+    }
 }
 
 /// Volume types.

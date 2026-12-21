@@ -92,6 +92,11 @@ its request; a reply with another generation is refused (`stale generation`).
 | 36 | 2 | camera id length |
 | 38 | 2 | content type length |
 | 40 | — | camera id bytes, then content type bytes |
+| — | — | optional JSON tail: the values on the node's other inputs, `{"<port>": value}` |
+
+The tail is sent only when the contract declares non-frame inputs, and only to a child whose `hello`
+lists the `inputs` feature. Classifications arrive as objects, control signals as booleans, and an
+absent optional input has no key. A node without a frame input gets `u64::MAX` as its input offset.
 
 **`result` body.**
 
@@ -101,7 +106,7 @@ its request; a reply with another generation is refused (`stale generation`).
 | 4 | 4 | reserved |
 | 8 | 8 | offset of the written frame |
 | 16 | 8 | a source's sequence (0 = default) |
-| 24 | — | JSON tail `{classification?, value?, cameraId?}` when flags bit 8 is set |
+| 24 | — | JSON tail `{classification?, value?, signals?, cameraId?}` when flags bit 8 is set; `signals` is `{"<control port>": bool}` |
 
 A processor's result is 24 bytes and contains no JSON.
 
