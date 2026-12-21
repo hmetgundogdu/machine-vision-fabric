@@ -101,7 +101,7 @@ jobs:
           have=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME, but rust/Cargo.toml says $have"; exit 1; }
       - name: Build (release)
-        run: cargo build --release --locked -p mvf-cli -p mvf-remote -p mvf-display-host
+        run: cargo build --release --locked -p mvf-cli -p mvf-remote -p mvf-egress -p mvf-display-host
         env:
           # Shipped binaries without debug info (the repository profile keeps it for profiling).
           CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -112,7 +112,7 @@ jobs:
           $ext = if ($IsWindows) { ".exe" } else { "" }
           $stage = "stage/mvf-${{ github.ref_name }}-${{ matrix.label }}"
           New-Item -ItemType Directory -Force $stage | Out-Null
-          foreach ($b in "mvf", "mvf-remote", "mvf-display-host") { Copy-Item "target/release/$b$ext" $stage }
+          foreach ($b in "mvf", "mvf-remote", "mvf-egress", "mvf-display-host") { Copy-Item "target/release/$b$ext" $stage }
           Copy-Item ../LICENSE $stage
           Compress-Archive -Path $stage -DestinationPath "../mvf-${{ github.ref_name }}-${{ matrix.label }}.zip"
       - uses: actions/upload-artifact@v4

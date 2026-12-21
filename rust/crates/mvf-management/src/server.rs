@@ -416,6 +416,7 @@ fn serve(
                 let features: Vec<&str> = (commands.available() && s.role == Role::Operator)
                     .then_some("commands")
                     .into_iter()
+                    .chain(feed.egress().map(|_| "egress"))
                     .collect();
                 send(
                     &mut writer,
@@ -468,6 +469,10 @@ fn serve(
             "preview" => {
                 let s = session.clone().unwrap_or_else(Session::local);
                 return preview(writer, feed, &s, &msg, options, stop, commands);
+            }
+            "egress" => {
+                let s = session.clone().unwrap_or_else(Session::local);
+                return egress(writer, feed, &s, stop, commands);
             }
             "subscribe" => {
                 let from = msg["from"].as_u64();
@@ -540,6 +545,52 @@ fn stream(
         }
     }
     Ok(())
+}
+
+/// Turns the connection into a one-way binary stream of egress records (`protocol/egress-v2.md`).
+fn egress(
+    mut w: Box<dyn Conn>,
+    feed: &Feed,
+    session: &Session,
+    stop: &AtomicBool,
+    commands: &Commands,
+) -> std::io::Result<()> {
+    use crate::egress::{Next, wire::VERSION};
+    let Some(hub) = feed.egress() else {
+        return send(
+            &mut w,
+            &error("not-enabled", "egress is off on this runtime (`--egress`)"),
+        );
+    };
+    let payloads = session.role >= Role::Previewer;
+    let nodes = if payloads {
+        hub.config().payload_nodes.clone()
+    } else {
+        Vec::new()
+    };
+    if let Some(a) = commands.audit() {
+        a.record(json!({"event": "egress-opened", "principal": session.principal, "role": session.role.as_str(), "via": session.via, "payloads": nodes}));
+    }
+    send(
+        &mut w,
+        &json!({"op": "egress", "version": VERSION, "payloads": nodes}),
+    )?;
+    let outbox = hub.attach();
+    let result = loop {
+        match outbox.next(Duration::from_millis(200)) {
+            Next::Record(r) => {
+                let r = if payloads { r } else { r.without_payload() };
+                if let Err(e) = w.write_all(r.framed()).and_then(|()| w.flush()) {
+                    break Err(e);
+                }
+            }
+            Next::Idle if stop.load(Ordering::SeqCst) => break Ok(()),
+            Next::Idle => {}
+            Next::Closed => break Ok(()),
+        }
+    };
+    hub.detach(&outbox);
+    result
 }
 
 /// Streams previews of one opted-in node, within the server's caps and the viewer's byte budget.
