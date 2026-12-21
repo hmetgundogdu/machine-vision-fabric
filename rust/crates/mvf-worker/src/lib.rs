@@ -560,38 +560,65 @@ fn unsupported(message: impl Into<String>) -> NodeError {
     NodeError::new(NodeErrorKind::Unsupported, message)
 }
 
-/// How contract ports map onto protocol v1 messages (one frame in; frame/classification/json out).
+/// The `hello` feature of a child that takes non-frame inputs and emits control signals.
+const FEATURE_INPUTS: &str = "inputs";
+
+/// How contract ports map onto protocol messages. In: at most one frame (by arena offset) plus any
+/// number of JSON-representable values and signals. Out: at most one frame, classification and
+/// json, plus any number of signals.
 #[derive(Debug, Clone)]
 struct PortMapping {
-    /// The frame input; `None` for a source.
+    /// The node has no inputs at all: it drives the graph.
+    source: bool,
+    /// The frame input, if any.
     input: Option<String>,
+    /// Whether the frame input must be present every cycle.
+    input_required: bool,
+    /// Non-frame inputs `(port, required)`, carried by value.
+    values: Vec<(String, bool)>,
     frame_out: Option<String>,
     class_out: Option<String>,
     json_out: Option<String>,
+    /// Control outputs.
+    signals: Vec<String>,
 }
 
 impl PortMapping {
     fn from_contract(contract: &mvf_contract::NodeContract) -> Result<Self, NodeError> {
         let ports = &contract.spec.ports;
-        // A source (no input) is the `source` capability; everything else takes one frame.
-        let input = match ports.inputs.as_slice() {
-            [] => None,
-            [input] if input.channel == Channel::Data && input.port_type == PortType::Frame => {
-                Some(input.name.clone())
-            }
-            _ => {
-                return Err(unsupported(
-                    "protocol v1 workers take no input (a source) or exactly one `frame` data input",
-                ));
-            }
-        };
         let mut mapping = Self {
-            input,
+            source: ports.inputs.is_empty(),
+            input: None,
+            input_required: true,
+            values: Vec::new(),
             frame_out: None,
             class_out: None,
             json_out: None,
+            signals: Vec::new(),
         };
+        for port in &ports.inputs {
+            match port.port_type {
+                PortType::Frame if mapping.input.is_none() => {
+                    mapping.input = Some(port.name.clone());
+                    mapping.input_required = port.required;
+                }
+                PortType::Frame | PortType::Tensor => {
+                    return Err(unsupported(format!(
+                        "a node process takes at most one shared-memory input; port `{}` ({}) is one too many",
+                        port.name,
+                        port.port_type.as_str()
+                    )));
+                }
+                PortType::Classification | PortType::Json | PortType::Value | PortType::Signal => {
+                    mapping.values.push((port.name.clone(), port.required));
+                }
+            }
+        }
         for port in &ports.outputs {
+            if port.port_type == PortType::Signal && port.channel == Channel::Control {
+                mapping.signals.push(port.name.clone());
+                continue;
+            }
             let slot = match port.port_type {
                 PortType::Frame => &mut mapping.frame_out,
                 PortType::Classification => &mut mapping.class_out,
@@ -621,8 +648,8 @@ impl PortMapping {
             self.class_out.is_some(),
             self.json_out.is_some(),
         );
-        let ok = match (capability, self.input.is_some()) {
-            (Capability::Source, false) => outputs == (true, false, false),
+        let ok = match (capability, !self.source) {
+            (Capability::Source, false) => outputs.0,
             (Capability::Source, true) | (_, false) => false,
             (Capability::Processor, true) => outputs == (true, false, false),
             (Capability::Classifier, true) => outputs == (false, true, false),
@@ -797,6 +824,7 @@ impl WorkerNode {
             input: None,
             out: Some((reservation.offset(), reservation.capacity())),
             deadline_us: budget_us(ctx.deadline),
+            inputs: None,
         };
         let reply = match self.process.as_mut() {
             Some(p) => p.send(&line).and_then(|_| {
@@ -813,14 +841,25 @@ impl WorkerNode {
                 ));
             }
         };
-        let (frame, camera, sequence, exhausted) = match reply {
+        let (frame, camera, sequence, exhausted, class, value, signals) = match reply {
             Ok(ChildMessage::Result {
                 frame,
                 camera_id,
                 sequence,
                 exhausted,
+                classification,
+                value,
+                signals,
                 ..
-            }) => (frame, camera_id, sequence, exhausted),
+            }) => (
+                frame,
+                camera_id,
+                sequence,
+                exhausted,
+                classification,
+                value,
+                signals,
+            ),
             Ok(ChildMessage::Error { message, .. }) => {
                 return Err(NodeError::failed(format!("worker error: {message}")));
             }
@@ -857,7 +896,7 @@ impl WorkerNode {
             .frame_out
             .clone()
             .unwrap_or_else(|| "frame".into());
-        Ok(Execution::Produced(Outputs::new().with(
+        let mut outputs = Outputs::new().with(
             port,
             Value::Frame(Frame {
                 meta: mvf_engine::FrameMeta {
@@ -866,7 +905,83 @@ impl WorkerNode {
                 },
                 payload: Payload::arena(lease),
             }),
-        )))
+        );
+        self.value_outputs(&mut outputs, class, value, signals)?;
+        Ok(Execution::Produced(outputs))
+    }
+
+    /// Classification, JSON and signal outputs of a result. A signal on an undeclared port is a
+    /// protocol violation; a declared signal the node did not mention is absent (the gate stays
+    /// closed for that cycle).
+    fn value_outputs(
+        &self,
+        outputs: &mut Outputs,
+        classification: Option<serde_json::Value>,
+        value: Option<serde_json::Value>,
+        signals: Option<serde_json::Value>,
+    ) -> Result<(), NodeError> {
+        let invalid = |m: String| NodeError::new(NodeErrorKind::InvalidOutput, m);
+        if let (Some(c), Some(port)) = (classification, self.mapping.class_out.clone()) {
+            let label = c
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| invalid("classification without a label".into()))?;
+            let text = |k: &str| c.get(k).and_then(|u| u.as_str()).map(str::to_string);
+            outputs.insert(
+                port,
+                Value::Classification(Classification {
+                    label: label.to_string(),
+                    measurement: c.get("measurement").and_then(serde_json::Value::as_f64),
+                    unit: text("unit"),
+                    details: text("details"),
+                }),
+            );
+        }
+        if let (Some(v), Some(port)) = (value, self.mapping.json_out.clone()) {
+            outputs.insert(port, Value::Json(v));
+        }
+        if let Some(serde_json::Value::Object(map)) = signals {
+            for (port, on) in map {
+                if !self.mapping.signals.contains(&port) {
+                    return Err(invalid(format!(
+                        "signal on undeclared control output `{port}`"
+                    )));
+                }
+                let on = on
+                    .as_bool()
+                    .ok_or_else(|| invalid(format!("signal `{port}` is not a boolean")))?;
+                outputs.insert(port, Value::Signal(on));
+            }
+        }
+        Ok(())
+    }
+
+    /// The JSON tail of `execute`: every present non-frame input by port name.
+    fn value_inputs(&self, inputs: &Inputs) -> Result<Option<serde_json::Value>, NodeError> {
+        if self.mapping.values.is_empty() {
+            return Ok(None);
+        }
+        let mut map = serde_json::Map::new();
+        for (port, required) in &self.mapping.values {
+            let value = match inputs.get(port) {
+                Some(Value::Json(v)) | Some(Value::Scalar(v)) => v.clone(),
+                Some(Value::Signal(b)) => serde_json::Value::Bool(*b),
+                Some(Value::Classification(c)) => serde_json::to_value(c)
+                    .map_err(|e| NodeError::failed(format!("input `{port}`: {e}")))?,
+                Some(other) => {
+                    return Err(NodeError::failed(format!(
+                        "input `{port}` carries a {} value",
+                        other.port_type().as_str()
+                    )));
+                }
+                None if *required => {
+                    return Err(NodeError::failed(format!("input `{port}` is missing")));
+                }
+                None => continue,
+            };
+            map.insert(port.clone(), value);
+        }
+        Ok(Some(serde_json::Value::Object(map)))
     }
 
     /// The node's warm pool, created (and warming) on first use; shared with later generations.
@@ -1095,6 +1210,15 @@ impl NodeHandle for WorkerNode {
             return Err(NodeError::new(NodeErrorKind::StartFailed, message));
         }
         self.features = features;
+        if (!self.mapping.values.is_empty() || !self.mapping.signals.is_empty())
+            && !self.features.iter().any(|f| f == FEATURE_INPUTS)
+        {
+            self.process.as_mut().map(WorkerProcess::kill);
+            return Err(NodeError::new(
+                NodeErrorKind::Unsupported,
+                "the contract declares value inputs or control outputs but the node process does not advertise the `inputs` feature (use the SDK's `run_node`)",
+            ));
+        }
         if !self.config.is_empty() {
             if !self.features.iter().any(|f| f == "configure") {
                 self.process.as_mut().map(WorkerProcess::kill);
@@ -1125,64 +1249,73 @@ impl NodeHandle for WorkerNode {
     }
 
     fn execute(&mut self, ctx: &ExecContext<'_>, inputs: &Inputs) -> Result<Execution, NodeError> {
-        let Some(input_port) = self.mapping.input.clone() else {
+        if self.mapping.source {
             return self.produce(ctx);
-        };
-        let frame = match inputs.get(&input_port) {
-            Some(Value::Frame(f)) => f.clone(),
-            _ => {
-                return Err(NodeError::failed(format!(
-                    "input `{input_port}` is missing"
-                )));
+        }
+        let frame = match self.mapping.input.as_deref().map(|p| (p, inputs.get(p))) {
+            Some((_, Some(Value::Frame(f)))) => Some(f.clone()),
+            Some((port, _)) if self.mapping.input_required => {
+                return Err(NodeError::failed(format!("input `{port}` is missing")));
             }
+            _ => None,
         };
+        let values = self.value_inputs(inputs)?;
         if let Some(info) = self.process.as_mut().and_then(WorkerProcess::exit) {
             return Err(info.to_error("before execute"));
         }
         let arena = self.arena()?;
         // A payload already in this arena is handed over by handle (zero copy); a heap payload is
         // copied in once (a counted transfer copy).
-        let input = match frame.payload.lease() {
-            Some(lease) if std::sync::Arc::ptr_eq(lease.arena(), &arena) => {
-                arena.note_handoff();
-                lease.clone()
-            }
-            _ => arena
-                .publish_copy(
-                    &frame.payload.descriptor,
-                    frame
-                        .payload
-                        .try_bytes()
-                        .map_err(|e| NodeError::new(NodeErrorKind::Resource, e))?,
-                )
-                .map_err(resource)?,
+        let input = match &frame {
+            None => None,
+            Some(frame) => Some(match frame.payload.lease() {
+                Some(lease) if std::sync::Arc::ptr_eq(lease.arena(), &arena) => {
+                    arena.note_handoff();
+                    lease.clone()
+                }
+                _ => arena
+                    .publish_copy(
+                        &frame.payload.descriptor,
+                        frame
+                            .payload
+                            .try_bytes()
+                            .map_err(|e| NodeError::new(NodeErrorKind::Resource, e))?,
+                    )
+                    .map_err(resource)?,
+            }),
         };
-        let fingerprint = self
-            .verify_inputs
-            .then(|| mvf_engine::fnv1a64(input.payload()));
+        let fingerprint = input
+            .as_ref()
+            .filter(|_| self.verify_inputs)
+            .map(|i| mvf_engine::fnv1a64(i.payload()));
+        // A node without a frame output needs no slot.
         let out = match self.capability {
             Capability::Classifier => None,
+            _ if self.mapping.frame_out.is_none() => None,
             Capability::Processor | Capability::Analyzer | Capability::Source => {
                 Some(arena.reserve().map_err(resource)?)
             }
         };
         let id = self.next_id;
         self.next_id += 1;
-        let content_type = match frame.payload.descriptor.media {
-            MediaType::Image => "image/raw",
-            MediaType::Json => "application/json",
-            _ => "application/octet-stream",
-        };
         let line = protocol::HostMessage::Execute {
             id,
-            input: Some((
-                frame.meta.source.clone(),
-                frame.meta.sequence,
-                content_type.to_string(),
-                input.offset(),
-            )),
+            input: frame.as_ref().zip(input.as_ref()).map(|(frame, slot)| {
+                let content_type = match frame.payload.descriptor.media {
+                    MediaType::Image => "image/raw",
+                    MediaType::Json => "application/json",
+                    _ => "application/octet-stream",
+                };
+                (
+                    frame.meta.source.clone(),
+                    frame.meta.sequence,
+                    content_type.to_string(),
+                    slot.offset(),
+                )
+            }),
             out: out.as_ref().map(|r| (r.offset(), r.capacity())),
             deadline_us: budget_us(ctx.deadline),
+            inputs: values,
         };
         let reply = match self.process.as_mut() {
             Some(p) => p.send(&line).and_then(|_| {
@@ -1199,7 +1332,7 @@ impl NodeHandle for WorkerNode {
                 ));
             }
         };
-        if let Some(before) = fingerprint
+        if let (Some(before), Some(input)) = (fingerprint, &input)
             && mvf_engine::fnv1a64(input.payload()) != before
         {
             // Detected, not prevented: workers map the arena read-write (see stage 04).
@@ -1209,13 +1342,14 @@ impl NodeHandle for WorkerNode {
             ));
         }
         drop(input);
-        let (frame_out, classification, value) = match reply {
+        let (frame_out, classification, value, signals) = match reply {
             Ok(ChildMessage::Result {
                 frame,
                 classification,
                 value,
+                signals,
                 ..
-            }) => (frame, classification, value),
+            }) => (frame, classification, value, signals),
             Ok(ChildMessage::Error { message, .. }) => {
                 return Err(NodeError::failed(format!("worker error: {message}")));
             }
@@ -1251,37 +1385,19 @@ impl NodeHandle for WorkerNode {
             outputs.insert(
                 port,
                 Value::Frame(Frame {
-                    meta: frame.meta.clone(),
+                    // A frame made from values only is identified by its producer and the cycle.
+                    meta: frame.as_ref().map_or_else(
+                        || mvf_engine::FrameMeta {
+                            source: self.node_id.clone(),
+                            sequence: ctx.cycle,
+                        },
+                        |f| f.meta.clone(),
+                    ),
                     payload,
                 }),
             );
         }
-        if let (Some(c), Some(port)) = (classification, self.mapping.class_out.clone()) {
-            let label = c
-                .get("label")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| {
-                    NodeError::new(
-                        NodeErrorKind::InvalidOutput,
-                        "classification without a label",
-                    )
-                })?;
-            outputs.insert(
-                port,
-                Value::Classification(Classification {
-                    label: label.to_string(),
-                    measurement: c.get("measurement").and_then(serde_json::Value::as_f64),
-                    unit: c.get("unit").and_then(|u| u.as_str()).map(str::to_string),
-                    details: c
-                        .get("details")
-                        .and_then(|d| d.as_str())
-                        .map(str::to_string),
-                }),
-            );
-        }
-        if let (Some(v), Some(port)) = (value, self.mapping.json_out.clone()) {
-            outputs.insert(port, Value::Json(v));
-        }
+        self.value_outputs(&mut outputs, classification, value, signals)?;
         Ok(Execution::Produced(outputs))
     }
 

@@ -16,6 +16,7 @@ mvf-graph = { path = "../mvf-graph" }
 mvf-oci = { path = "../mvf-oci" }
 mvf-storage = { path = "../mvf-storage" }
 mvf-worker = { path = "../mvf-worker" }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.154"
 
 [lints]

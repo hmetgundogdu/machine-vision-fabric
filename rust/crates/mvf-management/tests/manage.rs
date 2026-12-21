@@ -23,7 +23,7 @@ fn temp(name: &str) -> PathBuf {
 
 fn pipeline(frames: u64, interval_ms: u64) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: managed }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, intervalMs: {interval_ms} }} }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: sink, builtin: record }}\n    - {{ id: thr, primitive: value, config: {{ type: int, literal: 40 }} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: managed }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, intervalMs: {interval_ms} }} }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: sink, builtin: record }}\n    - {{ id: thr, primitive: value, config: {{ type: int, literal: 40 }} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n"
     )
 }
 

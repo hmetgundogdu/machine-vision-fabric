@@ -21,7 +21,7 @@ fn linear(source_config: &str, middle: &str, max_cycles: Option<u64>) -> String 
         .map(|n| format!("  run: {{ maxCycles: {n} }}\n"))
         .unwrap_or_default();
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {source_config} }}\n    - {{ id: mid, {middle} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: sink.frame }}\n{run}"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {source_config} }}\n    - {{ id: mid, {middle} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: sink.frame }}\n{run}"
     )
 }
 
@@ -234,7 +234,7 @@ fn start_failure_is_reported_before_any_cycle() {
 
 #[test]
 fn control_edges_gate_execution_and_absence_propagates() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: g }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 2, height: 2, frames: 40 } }\n    - { id: gate, builtin: brightness-gate, config: { threshold: 128 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: cam.frame, to: sink.frame }\n    control:\n      - { from: gate.bright, to: sink.enable }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: g }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 2, height: 2, frames: 40 } }\n    - { id: gate, builtin: brightness-gate, config: { threshold: 128 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: cam.frame, to: sink.frame }\n    control:\n      - { from: gate.bright, to: sink.enable }\n";
     let recorder = Recorder::new();
     let mut e = engine(text, &recorder);
     let report = e.run(&RunOptions::default(), &mut NullObserver);

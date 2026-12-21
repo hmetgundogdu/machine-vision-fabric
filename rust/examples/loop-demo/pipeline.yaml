@@ -11,6 +11,8 @@ metadata:
   name: loop-demo
   description: Rust twin of packages/loop-demo — the loop primitive, live value and module binding.
 spec:
+  execution:
+    policy: legacy-native
   nodes:
     - id: cycle
       primitive: loop

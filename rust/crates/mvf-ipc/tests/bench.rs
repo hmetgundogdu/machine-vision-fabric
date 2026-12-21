@@ -228,6 +228,7 @@ fn run(proto: Proto, transport: Transport, receive: Receive, child: Child) -> Ru
                     deadline_us: 0,
                     camera: "cam-1".into(),
                     content_type: "image/raw".into(),
+                    inputs: None,
                 }
                 .encode();
                 let mut b = Header {

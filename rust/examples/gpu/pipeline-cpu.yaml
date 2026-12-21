@@ -4,6 +4,8 @@ apiVersion: mvf.dev/v1alpha1
 kind: Pipeline
 metadata: { name: cpu-chain }
 spec:
+  execution:
+    policy: legacy-native
   nodes:
     - { id: cam, builtin: synthetic-source, config: { width: 640, height: 480, frames: 100 } }
     - { id: invert, builtin: invert }

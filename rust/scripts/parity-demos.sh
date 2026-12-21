@@ -78,7 +78,7 @@ PY
       > "$WORK/rust/rust/examples/$demo/pipeline.yaml"
     RUST_PIPELINE="$WORK/rust/rust/examples/$demo/pipeline.yaml"
   fi
-  "$MVF_RS" run "$RUST_PIPELINE" --modules "$REPO/modules" \
+  "$MVF_RS" legacy run "$RUST_PIPELINE" --modules "$REPO/modules" \
     --max-cycles "$CYCLES" --mode "$RUST_MODE" --json > "$WORK/rust/$demo.jsonl" 2> "$WORK/rust/$demo.err" \
     || { echo "Rust $demo failed:"; tail -5 "$WORK/rust/$demo.err"; exit 1; }
 done

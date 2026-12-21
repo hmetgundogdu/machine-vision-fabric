@@ -366,6 +366,7 @@ impl Engine {
         backends: &BackendRegistry,
         services: &HostServices,
     ) -> Result<Self, BuildError> {
+        let backends = &backends.under(graph.execution);
         let mut slots = Vec::with_capacity(graph.nodes.len());
         for node in &graph.nodes {
             // Binding pre-pass for module config: a stored edit comes back on the next run.
@@ -385,6 +386,7 @@ impl Engine {
                     services,
                     network: node.network.as_ref(),
                     storage: &node.storage,
+                    target: mvf_contract::Target::Cpu,
                 })
                 .map_err(|error| BuildError {
                     node: node.id.clone(),

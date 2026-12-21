@@ -1611,6 +1611,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+ "tar",
 ]
 
 [[package]]
@@ -1637,6 +1638,7 @@ dependencies = [
  "mvf-oci",
  "mvf-storage",
  "mvf-worker",
+ "serde",
  "serde_json",
 ]
 

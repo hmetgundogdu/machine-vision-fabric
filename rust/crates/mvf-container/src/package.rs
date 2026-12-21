@@ -96,6 +96,7 @@ pub fn oci_contract(module: &NodeContract, image: &str, digest: &str) -> NodeCon
     c.spec.artifacts = vec![Artifact::Oci {
         image: image.to_string(),
         digest: digest.to_string(),
+        args: Vec::new(),
         targets: None,
     }];
     c.spec.execution.backend = BackendPreference::Oci;

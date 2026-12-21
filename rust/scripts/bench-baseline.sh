@@ -96,7 +96,7 @@ for size in $SIZES; do
     row ".NET" "$mode" "$mb" "$dur" "$fps" "-" "$node" "$TIME_WALL" "$TIME_RSS_MB"
 
     # Rust (research runtime)
-    timed "$MVF_RS" run "packages/bench/rust-pipeline-$mode.yaml" --max-cycles "$CYCLES" --json \
+    timed "$MVF_RS" legacy run "packages/bench/rust-pipeline-$mode.yaml" --max-cycles "$CYCLES" --json \
       --arena-slot-size "$slot" --arena-slots 4
     report=$(echo "$RUN_OUT" | grep '^{"report"')
     read -r wall cyc node_us executed < <(echo "$report" | python3 -c '

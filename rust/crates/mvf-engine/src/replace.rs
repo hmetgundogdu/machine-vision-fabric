@@ -642,6 +642,7 @@ impl Engine {
                     services: &services,
                     network: network.as_ref(),
                     storage: &storage,
+                    target: mvf_contract::Target::Cpu,
                 })
                 .and_then(|(mut handle, _)| {
                     let budget =

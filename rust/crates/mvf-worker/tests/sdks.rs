@@ -135,7 +135,7 @@ fn pipeline(contract: &str, example: Example, frames: u64) -> String {
         }
     };
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: sdk }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, arena: true }} }}\n    - {{ id: n, contract: {contract} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n{edges}"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: sdk }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, arena: true }} }}\n    - {{ id: n, contract: {contract} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n{edges}"
     )
 }
 

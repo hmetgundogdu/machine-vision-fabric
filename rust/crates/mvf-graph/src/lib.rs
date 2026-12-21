@@ -24,6 +24,7 @@ pub use primitive::{
 };
 pub use values::{ElemType, Shape, ValueType};
 
+pub use mvf_contract::ExecutionPolicy;
 use mvf_contract::yaml::{self, YamlError, YamlLimits};
 use mvf_contract::{Channel, ContractError, NodeContract, Port, PortType};
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,18 @@ pub struct PipelineSpec {
     /// Volumes nodes may mount (#31): persistent, shared, host binds and pinned artifacts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<mvf_contract::VolumeDecl>,
+    /// How application nodes execute (#39). Absent = container-only.
+    #[serde(default)]
+    pub execution: ExecutionSpec,
+}
+
+/// `spec.execution`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExecutionSpec {
+    /// `containers` (default) or `legacy-native`.
+    #[serde(default)]
+    pub policy: ExecutionPolicy,
 }
 
 /// One node instance in a pipeline.
@@ -444,6 +457,9 @@ pub struct Graph {
     /// Declared volumes (live replacement may rebind a node to another of them).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<mvf_contract::VolumeDecl>,
+    /// How application nodes may execute; the engine enforces it again at build, restart and live
+    /// replacement.
+    pub execution: ExecutionPolicy,
 }
 
 /// The graph's `loop` primitive.
@@ -742,6 +758,12 @@ pub fn build_from_document(
                 None
             }
         };
+        if primitive.is_none()
+            && let Some((_, contract)) = &resolved
+            && let Some(why) = spec.execution.policy.violation(contract)
+        {
+            issue("graph.execution.native-node", path.clone(), why);
+        }
         let bindings = node.bindings.clone().unwrap_or_default();
         for (field, binding) in &bindings {
             let at = format!("{path}.bindings.{field}");
@@ -1121,6 +1143,7 @@ pub fn build_from_document(
         loop_spec,
         loop_edges,
         volumes: spec.volumes.clone(),
+        execution: spec.execution.policy,
     })
 }
 

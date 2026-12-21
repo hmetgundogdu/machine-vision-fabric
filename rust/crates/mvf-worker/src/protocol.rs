@@ -22,6 +22,8 @@ pub enum HostMessage {
         out: Option<(u64, usize)>,
         /// Budget in microseconds (0 = none).
         deadline_us: u32,
+        /// Values on the non-frame inputs, by port name.
+        inputs: Option<Value>,
     },
     /// Apply config.
     Configure {
@@ -66,6 +68,23 @@ impl HostMessage {
         Some(match self {
             Self::Execute {
                 id,
+                input,
+                out,
+                inputs: Some(inputs),
+                ..
+            } => {
+                let mut msg = json!({ "type": "execute", "id": id, "inputs": inputs });
+                if let Some((camera, sequence, content_type, offset)) = input {
+                    msg["frame"] = json!({ "cameraId": camera, "sequence": sequence,
+                        "contentType": content_type, "shm": { "offset": offset } });
+                }
+                if let Some((offset, capacity)) = out {
+                    msg["out"] = json!({ "offset": offset, "capacity": capacity });
+                }
+                msg.to_string()
+            }
+            Self::Execute {
+                id,
                 input: Some((camera, sequence, content_type, offset)),
                 out,
                 ..
@@ -100,6 +119,7 @@ impl HostMessage {
                 input,
                 out,
                 deadline_us,
+                inputs,
             } => {
                 let (camera, sequence, content_type, offset) = input
                     .clone()
@@ -112,6 +132,7 @@ impl HostMessage {
                     deadline_us: *deadline_us,
                     camera,
                     content_type,
+                    inputs: inputs.clone(),
                 }
                 .encode();
                 (Kind::Execute, *id, body)
@@ -194,6 +215,7 @@ pub fn decode_frame(header: &mvf_ipc::frame::Header, body: &[u8]) -> Result<Chil
                 },
                 classification: tail.get("classification").filter(|c| !c.is_null()).cloned(),
                 value: tail.get("value").filter(|c| !c.is_null()).cloned(),
+                signals: tail.get("signals").filter(|c| !c.is_null()).cloned(),
                 camera_id: tail
                     .get("cameraId")
                     .and_then(Value::as_str)
@@ -252,6 +274,8 @@ pub enum ChildMessage {
         classification: Option<Value>,
         /// Structured metadata output.
         value: Option<Value>,
+        /// Control outputs: `{"<port>": bool}`.
+        signals: Option<Value>,
         /// Source capability: the produced frame's camera id.
         camera_id: Option<String>,
         /// Source capability: the produced frame's sequence.
@@ -336,6 +360,7 @@ pub fn parse_line(line: &str) -> Result<ChildMessage, String> {
             },
             classification: v.get("classification").filter(|c| !c.is_null()).cloned(),
             value: v.get("value").filter(|c| !c.is_null()).cloned(),
+            signals: v.get("signals").filter(|c| !c.is_null()).cloned(),
             camera_id: v
                 .get("frame")
                 .and_then(|f| f.get("cameraId"))

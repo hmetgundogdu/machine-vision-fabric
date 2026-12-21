@@ -28,7 +28,7 @@ fn doc(nodes: &[&str], data: &[&str], control: &[&str], run: &str) -> String {
     };
     let nodes: String = nodes.iter().map(|n| format!("    - {n}\n")).collect();
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: p }}\nspec:\n  nodes:\n{nodes}  edges:\n    data:{}    control:{}  run: {{ {run} }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: p }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n{nodes}  edges:\n    data:{}    control:{}  run: {{ {run} }}\n",
         list(data),
         list(control)
     )

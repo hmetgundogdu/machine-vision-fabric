@@ -336,6 +336,9 @@ pub fn convert(
         "kind": mvf_graph::PIPELINE_KIND,
         "metadata": metadata,
         "spec": {
+            // The importer reproduces a native .NET package; it is a migration input, not a
+            // deployable pipeline.
+            "execution": {"policy": "legacy-native"},
             "nodes": nodes,
             "edges": edges,
             "run": {"onError": {"sources": "fail", "nodes": "skip"}},

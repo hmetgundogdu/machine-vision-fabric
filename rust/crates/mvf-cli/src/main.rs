@@ -6,9 +6,13 @@
 //! Output: sink records go to stdout (text or `--json` lines); node logs and the run summary go to
 //! stderr, so stdout stays machine-readable.
 
+mod bundle;
+mod container;
+mod deploy;
 mod image;
 mod import;
 mod manage;
+mod module;
 mod tui;
 mod volume;
 
@@ -21,6 +25,7 @@ use mvf_engine::{
     HostServices, LogEvent, Logs, Observer, PlannedCommand, Record, Recorder, RunOptions,
     RunReport, default_backends, parse_update_plan,
 };
+use mvf_graph::ExecutionPolicy;
 use mvf_worker::WorkerBackend;
 
 #[derive(Debug, Parser)]
@@ -54,6 +59,87 @@ struct PipelineArgs {
     bindings: Option<PathBuf>,
 }
 
+/// Arguments of `mvf run` and `mvf legacy run`.
+#[derive(Debug, Args)]
+struct RunArgs {
+    #[command(flatten)]
+    args: PipelineArgs,
+    /// Override `spec.run.maxCycles`.
+    #[arg(long)]
+    max_cycles: Option<u64>,
+    /// Emit JSON lines (`{"record":…}` per sink record, then `{"report":…}`).
+    #[arg(long)]
+    json: bool,
+    /// Live-update plan (`kind: UpdatePlan`) applied while the pipeline runs.
+    #[arg(long)]
+    updates: Option<PathBuf>,
+    /// Verify the run: normal end, every cycle delivered exactly once and in order to each
+    /// recording sink (frame sequence == cycle), no leaked arena slot. Exit code 3 on failure.
+    #[arg(long)]
+    verify: bool,
+    /// With --verify: required number of promoted replacements.
+    #[arg(long)]
+    expect_promotions: Option<usize>,
+    /// With --verify: required number of rollbacks.
+    #[arg(long)]
+    expect_rollbacks: Option<usize>,
+    /// With --verify: largest acceptable cut-over pause of any promotion or rollback.
+    #[arg(long)]
+    max_cutover_us: Option<u64>,
+    /// Fail unless this host provides the GPU compute backend.
+    #[arg(long)]
+    require_gpu: bool,
+    /// Fail unless this host provides the daemonless OCI backend.
+    #[arg(long)]
+    require_oci: bool,
+    /// Capture node state every N completed cycles (overrides `run.checkpoint.everyCycles`).
+    #[arg(long)]
+    checkpoint_every: Option<u64>,
+    /// Durable checkpoint directory; a run that finds one resumes after its last epoch.
+    #[arg(long)]
+    checkpoint_dir: Option<PathBuf>,
+    /// `serial` (one cycle at a time) or `pipelined` (stage-parallel, bounded queues).
+    #[arg(long, value_enum, default_value_t = Mode::Serial)]
+    mode: Mode,
+    /// Pipelined: depth of each inter-stage queue (default 2).
+    #[arg(long)]
+    queue: Option<usize>,
+    /// Serve live observation and commands on a local endpoint only this OS user can reach
+    /// (#33); see `mvf manage`.
+    #[arg(long)]
+    manage: bool,
+    /// Show the interactive dashboard while the pipeline runs (#35); implies --manage. `q` or
+    /// ctrl+c stops the run. To watch a runtime without owning it, use `mvf manage tui`.
+    #[arg(long)]
+    tui: bool,
+    /// With --manage: the audit log of commands (default `<pipeline dir>/.mvf/audit.jsonl`).
+    #[arg(long)]
+    audit: Option<PathBuf>,
+    /// With --manage: allow capped image previews of this node's output (repeatable). Nothing
+    /// is previewed unless named here.
+    #[arg(long = "preview")]
+    preview: Vec<String>,
+    /// With --manage: let operators upload node packages and stage them in
+    /// `<pipeline dir>/.mvf/staged` (activated with the `replace` command).
+    #[arg(long)]
+    allow_uploads: bool,
+    /// With --allow-uploads: stage only packages signed by this key (`ed25519:<hex>`, or a
+    /// `signer.pub` file; repeatable). Without it, packages are trusted for who uploaded them.
+    #[arg(long = "trust-signer")]
+    trust_signer: Vec<String>,
+}
+
+#[derive(Debug, Subcommand)]
+enum LegacyCommand {
+    /// Validate a legacy-native pipeline.
+    Validate {
+        #[command(flatten)]
+        args: PipelineArgs,
+    },
+    /// Run a legacy-native pipeline.
+    Run(Box<RunArgs>),
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Validate a node contract and show how this host would place it.
@@ -82,73 +168,13 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Run a pipeline until a limit, source exhaustion, failure or Ctrl+C.
-    Run {
-        #[command(flatten)]
-        args: PipelineArgs,
-        /// Override `spec.run.maxCycles`.
-        #[arg(long)]
-        max_cycles: Option<u64>,
-        /// Emit JSON lines (`{"record":…}` per sink record, then `{"report":…}`).
-        #[arg(long)]
-        json: bool,
-        /// Live-update plan (`kind: UpdatePlan`) applied while the pipeline runs.
-        #[arg(long)]
-        updates: Option<PathBuf>,
-        /// Verify the run: normal end, every cycle delivered exactly once and in order to each
-        /// recording sink (frame sequence == cycle), no leaked arena slot. Exit code 3 on failure.
-        #[arg(long)]
-        verify: bool,
-        /// With --verify: required number of promoted replacements.
-        #[arg(long)]
-        expect_promotions: Option<usize>,
-        /// With --verify: required number of rollbacks.
-        #[arg(long)]
-        expect_rollbacks: Option<usize>,
-        /// With --verify: largest acceptable cut-over pause of any promotion or rollback.
-        #[arg(long)]
-        max_cutover_us: Option<u64>,
-        /// Fail unless this host provides the GPU compute backend.
-        #[arg(long)]
-        require_gpu: bool,
-        /// Fail unless this host provides the daemonless OCI backend.
-        #[arg(long)]
-        require_oci: bool,
-        /// Capture node state every N completed cycles (overrides `run.checkpoint.everyCycles`).
-        #[arg(long)]
-        checkpoint_every: Option<u64>,
-        /// Durable checkpoint directory; a run that finds one resumes after its last epoch.
-        #[arg(long)]
-        checkpoint_dir: Option<PathBuf>,
-        /// `serial` (one cycle at a time) or `pipelined` (stage-parallel, bounded queues).
-        #[arg(long, value_enum, default_value_t = Mode::Serial)]
-        mode: Mode,
-        /// Pipelined: depth of each inter-stage queue (default 2).
-        #[arg(long)]
-        queue: Option<usize>,
-        /// Serve live observation and commands on a local endpoint only this OS user can reach
-        /// (#33); see `mvf manage`.
-        #[arg(long)]
-        manage: bool,
-        /// Show the interactive dashboard while the pipeline runs (#35); implies --manage. `q` or
-        /// ctrl+c stops the run. To watch a runtime without owning it, use `mvf manage tui`.
-        #[arg(long)]
-        tui: bool,
-        /// With --manage: the audit log of commands (default `<pipeline dir>/.mvf/audit.jsonl`).
-        #[arg(long)]
-        audit: Option<PathBuf>,
-        /// With --manage: allow capped image previews of this node's output (repeatable). Nothing
-        /// is previewed unless named here.
-        #[arg(long = "preview")]
-        preview: Vec<String>,
-        /// With --manage: let operators upload node packages and stage them in
-        /// `<pipeline dir>/.mvf/staged` (activated with the `replace` command).
-        #[arg(long)]
-        allow_uploads: bool,
-        /// With --allow-uploads: stage only packages signed by this key (`ed25519:<hex>`, or a
-        /// `signer.pub` file; repeatable). Without it, packages are trusted for who uploaded them.
-        #[arg(long = "trust-signer")]
-        trust_signer: Vec<String>,
+    /// Run a container-only pipeline until a limit, source exhaustion, failure or Ctrl+C.
+    Run(Box<RunArgs>),
+    /// Pipelines that execute nodes natively (`execution.policy: legacy-native`): kept for
+    /// migration and as a behavioural reference, never for deployment.
+    Legacy {
+        #[command(subcommand)]
+        command: LegacyCommand,
     },
     /// List the builtins and backends this host provides.
     Host,
@@ -159,6 +185,26 @@ enum Command {
         store: Option<PathBuf>,
         #[command(subcommand)]
         command: image::ImageCommand,
+    },
+    /// Publish, list and check modules (contract + pinned image) in the local catalog.
+    Module {
+        #[command(subcommand)]
+        command: module::ModuleCommand,
+    },
+    /// Pack a pipeline with all its images into one offline file.
+    Bundle {
+        #[command(subcommand)]
+        command: bundle::BundleCommand,
+    },
+    /// Named deployments with revisions: apply, start, stop, restart, update, rollback, logs.
+    Deploy {
+        #[command(subcommand)]
+        command: deploy::DeployCommand,
+    },
+    /// Application containers on this host: list with usage, prune, describe the GPU.
+    Container {
+        #[command(subcommand)]
+        command: container::ContainerCommand,
     },
     /// Observe a running `mvf run --manage` (#33): list, status, watch.
     Manage {
@@ -179,79 +225,23 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Contract { file } => contract(&file),
-        Command::Validate { args } => validate(&args),
+        Command::Validate { args } => validate(&args, ExecutionPolicy::Containers),
         Command::Import {
             legacy,
             out,
             modules,
             force,
         } => import_legacy(&legacy, out, modules, force),
-        Command::Run {
-            args,
-            max_cycles,
-            json,
-            updates,
-            verify,
-            expect_promotions,
-            expect_rollbacks,
-            max_cutover_us,
-            require_gpu,
-            require_oci,
-            checkpoint_every,
-            checkpoint_dir,
-            mode,
-            queue,
-            manage,
-            tui,
-            audit,
-            preview,
-            allow_uploads,
-            trust_signer,
-        } => {
-            if require_gpu && gpu_context().is_none() {
-                return fail(
-                    2,
-                    "--require-gpu: this host provides no GPU compute backend",
-                );
-            }
-            if require_oci
-                && !host_backends()
-                    .capabilities()
-                    .iter()
-                    .any(|c| c.kind == mvf_contract::BackendKind::Oci)
-            {
-                return fail(
-                    2,
-                    "--require-oci: this host provides no OCI backend (Linux + runc/crun)",
-                );
-            }
-            run(
-                &args,
-                RunOptions {
-                    max_cycles,
-                    checkpoint_every,
-                    checkpoint_dir,
-                    pipelined: mode == Mode::Pipelined,
-                    queue,
-                    ..RunOptions::default()
-                },
-                json,
-                updates.as_deref(),
-                verify.then_some(Expectations {
-                    promotions: expect_promotions,
-                    rollbacks: expect_rollbacks,
-                    max_cutover_us,
-                }),
-                (manage || tui).then_some(ManageOptions {
-                    audit,
-                    preview,
-                    uploads: allow_uploads,
-                    trusted: trust_signer,
-                    tui,
-                }),
-            )
-        }
+        Command::Run(args) => run_command(*args, ExecutionPolicy::Containers),
+        Command::Legacy { command } => match command {
+            LegacyCommand::Validate { args } => validate(&args, ExecutionPolicy::LegacyNative),
+            LegacyCommand::Run(args) => run_command(*args, ExecutionPolicy::LegacyNative),
+        },
         Command::Manage { command } => manage::run(command),
+        Command::Module { command } => module::run(host_backends, command),
+        Command::Bundle { command } => bundle::run(command),
+        Command::Deploy { command } => deploy::run(command),
+        Command::Container { command } => container::run(oci_backend(), command),
         Command::Host => host(),
         Command::Image { store, command } => {
             image::run(&store.unwrap_or_else(image::default_store), command)
@@ -262,6 +252,74 @@ fn main() -> ExitCode {
             command,
         ),
     }
+}
+
+fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
+    let RunArgs {
+        args,
+        max_cycles,
+        json,
+        updates,
+        verify,
+        expect_promotions,
+        expect_rollbacks,
+        max_cutover_us,
+        require_gpu,
+        require_oci,
+        checkpoint_every,
+        checkpoint_dir,
+        mode,
+        queue,
+        manage,
+        tui,
+        audit,
+        preview,
+        allow_uploads,
+        trust_signer,
+    } = command;
+    if require_gpu && gpu_context().is_none() {
+        return fail(
+            2,
+            "--require-gpu: this host provides no GPU compute backend",
+        );
+    }
+    if require_oci
+        && !host_backends()
+            .capabilities()
+            .iter()
+            .any(|c| c.kind == mvf_contract::BackendKind::Oci)
+    {
+        return fail(
+            2,
+            "--require-oci: this host provides no OCI backend (Linux + runc/crun)",
+        );
+    }
+    run(
+        &args,
+        policy,
+        RunOptions {
+            max_cycles,
+            checkpoint_every,
+            checkpoint_dir,
+            pipelined: mode == Mode::Pipelined,
+            queue,
+            ..RunOptions::default()
+        },
+        json,
+        updates.as_deref(),
+        verify.then_some(Expectations {
+            promotions: expect_promotions,
+            rollbacks: expect_rollbacks,
+            max_cutover_us,
+        }),
+        (manage || tui).then_some(ManageOptions {
+            audit,
+            preview,
+            uploads: allow_uploads,
+            trusted: trust_signer,
+            tui,
+        }),
+    )
 }
 
 /// The host GPU, opened once (`None` without a hardware adapter or with `MVF_DISABLE_GPU=1`).
@@ -284,6 +342,14 @@ fn host_backends() -> BackendRegistry {
     if let Some(gpu) = gpu_context() {
         registry = registry.with(mvf_compute::ComputeBackend::new(gpu));
     }
+    if let Some(oci) = oci_backend() {
+        registry = registry.with(oci);
+    }
+    registry
+}
+
+/// The container backend of this host, if it can run containers.
+fn oci_backend() -> Option<mvf_container::OciBackend> {
     let store_root = image::default_store();
     // The rootfs cache must be traversable by the user-namespace root, which `/root` is not.
     let state = std::env::var_os("MVF_OCI_STATE")
@@ -303,12 +369,8 @@ fn host_backends() -> BackendRegistry {
                 store_root.parent().unwrap_or(Path::new(".")).join("state")
             }
         });
-    if let Ok(store) = mvf_oci::ContentStore::open(&store_root)
-        && let Some(oci) = mvf_container::OciBackend::detect(store, state)
-    {
-        registry = registry.with(oci);
-    }
-    registry
+    let store = mvf_oci::ContentStore::open(&store_root).ok()?;
+    mvf_container::OciBackend::detect(store, state)
 }
 
 fn fail(code: u8, message: impl std::fmt::Display) -> ExitCode {
@@ -348,7 +410,7 @@ fn resolver(args: &PipelineArgs) -> HostResolver {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut resolver = HostResolver::new(base);
+    let mut resolver = HostResolver::new(base).with_catalog(module::default_catalog());
     let mut roots = args.modules.clone();
     if let Some(env) = std::env::var_os("MVF_MODULE_PATH") {
         roots.extend(std::env::split_paths(&env));
@@ -395,8 +457,12 @@ fn services_for(args: &PipelineArgs, base: HostServices) -> HostServices {
     services
 }
 
-fn load_engine(args: &PipelineArgs, services: &HostServices) -> Result<Engine, ExitCode> {
-    load_engine_for(args, services, None, 0)
+fn load_engine(
+    args: &PipelineArgs,
+    services: &HostServices,
+    policy: ExecutionPolicy,
+) -> Result<Engine, ExitCode> {
+    load_engine_for(args, services, policy, None, 0)
 }
 
 /// With `pipelined_queue`, the arena is sized from the graph (unless `--arena-slots` was given):
@@ -406,12 +472,15 @@ fn load_engine(args: &PipelineArgs, services: &HostServices) -> Result<Engine, E
 fn load_engine_for(
     args: &PipelineArgs,
     services: &HostServices,
+    policy: ExecutionPolicy,
     pipelined_queue: Option<usize>,
     previews: usize,
 ) -> Result<Engine, ExitCode> {
     let text = std::fs::read_to_string(&args.pipeline)
         .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
-    let graph = mvf_graph::build_graph(&text, &resolver(args)).map_err(|e| fail(2, e))?;
+    let doc = mvf_graph::parse_document(&text).map_err(|e| fail(2, e))?;
+    policy_gate(doc.spec.execution.policy, policy).map_err(|e| fail(2, e))?;
+    let graph = mvf_graph::build_from_document(&doc, &resolver(args)).map_err(|e| fail(2, e))?;
     let mut services = services.clone();
     if let Some(queue) = pipelined_queue
         && args.arena_slots.is_none()
@@ -421,7 +490,39 @@ fn load_engine_for(
             mvf_engine::pipelined::arena_slots_for(&graph, queue, services.arena_config.slot_count)
                 + preview_slots;
     }
+    if policy == ExecutionPolicy::Containers {
+        if let Some(oci) = oci_backend() {
+            // An engine that was killed could not remove its containers.
+            for id in mvf_container::host::sweep_orphans(&oci) {
+                eprintln!("mvf: removed container {id} left by an engine that died");
+            }
+        }
+        let host = mvf_container::host::diagnose();
+        if !host.available {
+            return Err(fail(
+                2,
+                format!(
+                    "this host cannot run containers and there is no native fallback:\n  - {}",
+                    host.findings.join("\n  - ")
+                ),
+            ));
+        }
+    }
     Engine::build(graph, &host_backends(), &services).map_err(|e| fail(2, e))
+}
+
+/// `mvf run` and `mvf legacy run` accept disjoint sets of pipelines: no flag, variable or missing
+/// container runtime turns one into the other.
+fn policy_gate(declared: ExecutionPolicy, command: ExecutionPolicy) -> Result<(), String> {
+    match (declared, command) {
+        (a, b) if a == b => Ok(()),
+        (ExecutionPolicy::LegacyNative, _) => Err(
+            "execution.legacy-native-refused: this pipeline declares `execution.policy: legacy-native`; `mvf run`, `mvf validate` and `mvf deploy` execute application nodes only as containers. For migration work use `mvf legacy run`".into(),
+        ),
+        (ExecutionPolicy::Containers, _) => Err(
+            "execution.containers-only: this pipeline is container-only and cannot be run natively; use `mvf run`".into(),
+        ),
+    }
 }
 
 /// Execution mode.
@@ -498,11 +599,11 @@ fn import_legacy(
         );
         return ExitCode::from(1);
     }
-    validate(&args)
+    validate(&args, ExecutionPolicy::LegacyNative)
 }
 
-fn validate(args: &PipelineArgs) -> ExitCode {
-    let engine = match load_engine(args, &services_for(args, HostServices::default())) {
+fn validate(args: &PipelineArgs, policy: ExecutionPolicy) -> ExitCode {
+    let engine = match load_engine(args, &services_for(args, HostServices::default()), policy) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -805,6 +906,7 @@ struct ManageOptions {
 
 fn run(
     args: &PipelineArgs,
+    policy: ExecutionPolicy,
     mut options: RunOptions,
     json: bool,
     updates: Option<&Path>,
@@ -856,7 +958,7 @@ fn run(
             .unwrap_or(mvf_engine::pipelined::DEFAULT_QUEUE)
     });
     let previews = manage.as_ref().map_or(0, |m| m.preview.len());
-    let mut engine = match load_engine_for(args, &services, queue, previews) {
+    let mut engine = match load_engine_for(args, &services, policy, queue, previews) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -1071,6 +1173,7 @@ fn print_metrics(report: &RunReport, cycle_ms: &mut [f64], json: bool) {
 
 fn host() -> ExitCode {
     let out = serde_json::json!({
+        "containers": mvf_container::host::diagnose(),
         "builtins": mvf_engine::builtins::builtin_names(),
         "backends": host_backends().capabilities(),
     });

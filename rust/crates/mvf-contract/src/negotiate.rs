@@ -423,7 +423,10 @@ fn evaluate(
                     .into(),
             });
         }
-        for d in &p.devices {
+        // Accelerator grants belong to the preferred target: a node that fell back to the CPU gets
+        // none of them, so their absence does not reject the fallback.
+        let fell_back = target != spec.execution.placement.target;
+        for d in p.devices.iter().filter(|_| !fell_back) {
             if !caps.grants.devices.contains(&d.path) {
                 reasons.push(reason(
                     "negotiation.device-unavailable",
@@ -434,7 +437,7 @@ fn evaluate(
                 ));
             }
         }
-        for c in &p.cdi_devices {
+        for c in p.cdi_devices.iter().filter(|_| !fell_back) {
             if !caps.grants.cdi_devices.contains(c) {
                 reasons.push(reason(
                     "negotiation.cdi-device-unavailable",

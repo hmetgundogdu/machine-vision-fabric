@@ -52,7 +52,7 @@ struct Measured {
 
 fn run(case: &Case, modules: &[PathBuf], protocol: u64, frames: u64) -> Measured {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: bench }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, channels: 1, frames: {frames}, arena: true }} }}\n    - {{ id: n, {} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: n.frame }}\n      - {{ from: n.{}, to: sink.{} }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: bench }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, channels: 1, frames: {frames}, arena: true }} }}\n    - {{ id: n, {} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: n.frame }}\n      - {{ from: n.{}, to: sink.{} }}\n",
         case.node, case.out, case.sink
     );
     let resolver = modules
