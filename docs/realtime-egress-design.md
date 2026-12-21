@@ -1,5 +1,8 @@
 # Realtime Egress — design
 
+> This is the design of the archived .NET runtime. The Rust runtime keeps its record format but not its sockets:
+> see [ADR-0009](rust-runtime/adr-0009-egress.md) and [the protocol](../protocol/egress-v2.md).
+
 > **Legacy document.** It describes the archived .NET runtime and its CLI (branch
 > `archive/dotnet-legacy`, tag `dotnet-legacy-final`, last shipped in v1.1.0). For the current
 > runtime `mvf`, see the [README](../README.md) and the

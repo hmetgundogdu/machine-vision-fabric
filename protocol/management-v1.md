@@ -39,6 +39,7 @@ One JSON object per line, UTF-8, in both directions. A request line is at most 6
 | `{"op":"hello","api":[1],"client":"name"}` (must come first) | `{"op":"hello","api":1,"runtime":{pid, version, pipeline, mode, startedAtMs, api},"principal":"local","role":"operator","features":["commands"]}` |
 | `{"op":"command","id":"k-1","command":"…","args":{…},"deadlineMs":5000}` | see [Commands](#commands) |
 | `{"op":"preview","node":"cam","fps":1}` | a stream of previews, see [Previews](#previews) |
+| `{"op":"egress"}` | with `--egress`: the run as binary records until it ends, see [egress-v2.md](egress-v2.md). `features` then lists `egress` |
 | `{"op":"upload",…}`, `{"op":"upload-status",…}` | see [Uploads](#uploads) |
 | `{"op":"snapshot"}` | `{"op":"snapshot","seq":N,"snapshot":{…}}` |
 | `{"op":"ping"}` | `{"op":"pong"}` |
