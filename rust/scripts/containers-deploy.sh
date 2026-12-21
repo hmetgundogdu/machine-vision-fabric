@@ -36,7 +36,11 @@ sleep 1; "$MVF" container ls
 if "$MVF" deploy apply lab "$T/bad.yaml" 2> "$T/bad.err"; then fail "a node that never becomes ready was accepted"; fi
 grep -q "revision 2 keeps running" "$T/bad.err" && pass "broken update refused, revision 2 keeps running" || { cat "$T/bad.err"; fail refuse; }
 "$MVF" deploy status lab | head -1 | grep -q "revision 2 — running" || fail "status after refusal"
-"$MVF" deploy rollback lab; sleep 1
+"$MVF" deploy rollback lab
+# Immediately: the update may still be on probation, which must not get in the way of going back.
+"$MVF" deploy apply lab "$T/v2.yaml" >/dev/null
+"$MVF" deploy rollback lab | head -1 | grep -q "revision 1 is running" || fail "immediate rollback"
+"$MVF" deploy apply lab "$T/v2.yaml" >/dev/null; "$MVF" deploy rollback lab --to 1 >/dev/null
 "$MVF" deploy restart lab --node analyze
 "$MVF" deploy stop lab
 read -r rows top unique versions < <(counts)
