@@ -233,24 +233,12 @@ fn validate_artifacts(spec: &NodeSpec, issues: &mut Issues) {
                 }
                 check_targets(targets.as_deref(), &path, issues);
             }
-            Artifact::Worker {
-                entry,
-                protocol,
-                targets,
-                ..
-            } => {
+            Artifact::Worker { entry, targets, .. } => {
                 if !is_safe_relative_path(entry) {
                     issues.push(
                         "contract.artifact.unsafe-path",
                         format!("{path}.entry"),
                         format!("`{entry}` must be a relative path inside the node package"),
-                    );
-                }
-                if *protocol != 1 {
-                    issues.push(
-                        "contract.artifact.unsupported-protocol",
-                        format!("{path}.protocol"),
-                        format!("worker protocol {protocol} is not supported; only 1 exists"),
                     );
                 }
                 check_targets(targets.as_deref(), &path, issues);

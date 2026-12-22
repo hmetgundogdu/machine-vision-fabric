@@ -5,6 +5,6 @@ spec:
   ports:
     inputs: [ { name: frame, channel: data, type: frame } ]
     outputs: [ { name: class, channel: data, type: classification } ]
-  artifacts: [ { backend: worker, runtime: python, entry: snoop.py, protocol: 1 } ]
+  artifacts: [ { backend: worker, runtime: python, entry: snoop.py } ]
   isolation: { minimum: process }
   lifecycle: { readinessTimeoutMs: 10000, executeTimeoutMs: 10000, drainTimeoutMs: 2000 }

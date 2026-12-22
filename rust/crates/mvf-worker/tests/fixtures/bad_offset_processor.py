@@ -1,15 +1,12 @@
 """A processor that points at a slot it does not own (offset 0)."""
-import json
-import sys
+from mvf_sdk import channel
 
-sys.stdout.write(json.dumps({"type": "hello", "protocol": 1, "moduleId": "test.bad-offset",
-                             "capability": "processor"}) + "\n")
-sys.stdout.flush()
-for line in sys.stdin:
-    msg = json.loads(line)
+wire = channel()
+wire.send({"type": "hello", "protocol": 1, "moduleId": "test.bad-offset",
+                             "capability": "processor"})
+for msg in wire.messages():
     if msg.get("type") == "shutdown":
         break
     if msg.get("type") == "execute":
-        sys.stdout.write(json.dumps({"type": "result", "id": msg["id"],
-                                     "frame": {"shm": {"offset": 0}}}) + "\n")
-        sys.stdout.flush()
+        wire.send({"type": "result", "id": msg["id"],
+                                     "frame": {"shm": {"offset": 0}}})

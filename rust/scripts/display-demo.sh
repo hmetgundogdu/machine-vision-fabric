@@ -18,7 +18,7 @@ spec:
   ports:
     inputs: [ { name: frame, channel: data, type: frame } ]
     outputs: [ { name: view, channel: data, type: json } ]
-  artifacts: [ { backend: worker, runtime: executable, entry: mvf-cube, protocol: 1 } ]
+  artifacts: [ { backend: worker, runtime: executable, entry: mvf-cube } ]
   isolation: { minimum: process }
   permissions:
     display: { mode: managed-surface, required: false, mouse: true, keyboard: true, maxWidth: 1920, maxHeight: 1080 }

@@ -10,7 +10,7 @@ spec:
     outputs:
       - { name: status, channel: data, type: json }
   artifacts:
-    - { backend: worker, runtime: python, entry: preview.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: preview.py }
   isolation:
     minimum: process
   permissions:

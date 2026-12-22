@@ -9,4 +9,4 @@ spec:
     outputs:
       - { name: out, channel: data, type: json }
       - { name: even, channel: control, type: signal }
-  artifacts: [ { backend: worker, runtime: python, entry: join.py, protocol: 1 } ]
+  artifacts: [ { backend: worker, runtime: python, entry: join.py } ]

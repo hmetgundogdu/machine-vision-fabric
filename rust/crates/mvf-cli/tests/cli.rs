@@ -297,7 +297,7 @@ fn volumes_survive_runs_and_go_only_on_an_explicit_delete() {
     .expect("py");
     std::fs::write(
         dir.join("modules/t.writer/node.yaml"),
-        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: { id: t.writer, version: 1.0.0 }\nspec:\n  ports:\n    inputs: [ { name: frame, channel: data, type: frame } ]\n    outputs: [ { name: out, channel: data, type: json } ]\n  artifacts: [ { backend: worker, runtime: python, entry: node.py, protocol: 1 } ]\n  storage:\n    mounts:\n      - { name: out, target: /out, access: read-write }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: { id: t.writer, version: 1.0.0 }\nspec:\n  ports:\n    inputs: [ { name: frame, channel: data, type: frame } ]\n    outputs: [ { name: out, channel: data, type: json } ]\n  artifacts: [ { backend: worker, runtime: python, entry: node.py } ]\n  storage:\n    mounts:\n      - { name: out, target: /out, access: read-write }\n",
     )
     .expect("yaml");
     std::fs::write(
