@@ -1,16 +1,13 @@
 """Answers execute but ignores `shutdown` and stdin EOF: only a forced kill stops it."""
-import json
-import sys
+from mvf_sdk import channel
 import time
 
-sys.stdout.write(json.dumps({"type": "hello", "protocol": 1, "moduleId": "test.stubborn",
-                             "capability": "classifier"}) + "\n")
-sys.stdout.flush()
-for line in sys.stdin:
-    msg = json.loads(line)
+wire = channel()
+wire.send({"type": "hello", "protocol": 1, "moduleId": "test.stubborn",
+                             "capability": "classifier"})
+for msg in wire.messages():
     if msg.get("type") == "execute":
-        sys.stdout.write(json.dumps({"type": "result", "id": msg["id"],
-                                     "classification": {"label": "stubborn"}}) + "\n")
-        sys.stdout.flush()
+        wire.send({"type": "result", "id": msg["id"],
+                                     "classification": {"label": "stubborn"}})
 while True:
     time.sleep(1)

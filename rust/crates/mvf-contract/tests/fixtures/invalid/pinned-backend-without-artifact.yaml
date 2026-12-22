@@ -13,4 +13,4 @@ spec:
   artifacts:
     - backend: in-process
       builtin: invert
-  execution: { backend: oci }
+  execution: { backend: wasm }

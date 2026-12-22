@@ -61,7 +61,7 @@ pub fn arena_slots_for(graph: &Graph, queue: usize, minimum: usize) -> usize {
             .spec
             .artifacts
             .iter()
-            .any(|a| matches!(a.backend(), BackendKind::Worker | BackendKind::Oci));
+            .any(|a| a.backend() == BackendKind::Worker);
         if out_of_process {
             total += queue + 3 * node.parallelism.max(1) as usize;
         } else if node.is_source()
@@ -231,7 +231,6 @@ impl Engine {
                         config: &slot.config,
                         generation: slot.generation,
                         services: &self.services,
-                        network: slot.network.as_ref(),
                         storage: &slot.storage,
                         target: mvf_contract::Target::Cpu,
                     })
@@ -1161,7 +1160,6 @@ struct SlotMeta {
     generation: u64,
     on_error: mvf_graph::FailurePolicy,
     backpressure: mvf_graph::Backpressure,
-    network: Option<mvf_contract::NetworkBinding>,
     storage: Vec<mvf_contract::BoundMount>,
 }
 
@@ -1175,7 +1173,6 @@ impl SlotMeta {
             generation: slot.generation,
             on_error: slot.on_error.clone(),
             backpressure: slot.backpressure,
-            network: slot.network.clone(),
             storage: slot.storage.clone(),
         }
     }
@@ -1340,7 +1337,6 @@ impl SlotMeta {
             config: &self.config,
             generation: self.generation,
             services,
-            network: self.network.as_ref(),
             storage: &self.storage,
             target: mvf_contract::Target::Cpu,
         })?;

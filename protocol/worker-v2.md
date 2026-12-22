@@ -1,31 +1,16 @@
 # MVF worker protocol v2 (control plane, #32)
 
-v2 replaces v1's JSON lines with length-prefixed binary frames on the same channel: the child's
-inherited stdio pipes. (On Windows the host may make the child's stdout a named pipe, so it can
-read it with overlapped I/O. For the child it is an ordinary pipe handle.) Payload bytes still never travel here, only arena offsets. v1
-([`README.md`](README.md)) stays supported: a child that does not speak v2 is served v1, and a
-host can keep every child on v1 (`MVF_PROTOCOL=1`). Reference implementations: `rust/crates/mvf-ipc`
-(framing, bodies, the fixture child) and `rust/crates/mvf-worker` (host). SDKs:
-`src/sdk/python/mvf_sdk` (Python), `src/sdk/cpp` (C++) and `src/sdk/dotnet/Mvf.Worker` (.NET).
+Length-prefixed binary frames on the child's stdio. (On Windows the child's stdout is a named pipe,
+so the host can read it with overlapped I/O. For the child it is an ordinary pipe handle.) Payload
+bytes never travel here, only arena offsets. What the messages mean is in
+[`README.md`](README.md). Reference implementations: `rust/crates/mvf-ipc` and the SDKs. A program
+that writes plain text on stdout instead of frames is refused: protocol v1 is gone.
 
-## Negotiation
+## Start
 
-1. **The host offers v2 in the child's environment.**
-   - `MVF_PROTOCOL=2`;
-   - `MVF_SESSION=<per-launch token>`;
-   - `MVF_GENERATION=<node generation>`.
-
-   For an OCI node the offer goes into the bundle's environment; the channel is the container's
-   stdio, inherited from runc.
-
-   A launch that offers only v1 says `MVF_PROTOCOL=1`, because a child inherits the host's
-   environment. An SDK takes the offer only when `MVF_SESSION` is set too. So a stray
-   `MVF_PROTOCOL=2` in a user's environment never switches a module that talks to a v1-only host.
-2. **A v2 child answers with a binary `hello` frame** that carries the token. A v1 child ignores
-   the offer and writes its JSON `hello` line. The host tells them apart by the first byte (`M`
-   or `{`).
-3. **Launch binding.** A `hello` without the launch's token is refused (`unauthorized peer`). The
-   claimed version must match the framing: a JSON hello that says 2 is refused.
+The host starts the child with `MVF_PROTOCOL=2`, `MVF_SESSION` (a token for this launch) and
+`MVF_GENERATION`. The child answers with a binary `hello` frame that carries the token; a `hello`
+without it is refused.
 
 ## Channel conventions for SDKs
 
@@ -142,18 +127,3 @@ A processor's result is 24 bytes and contains no JSON.
   - A bounded queue (4096 lines) feeds a delivery thread.
   - When the consumer is too slow, new lines are dropped and counted
     (`dropped N log line(s)`). Execution never waits for a log consumer.
-
-## Compatibility and retirement of v1
-
-- **v2 is offered by default.** `MVF_PROTOCOL=1` on the host keeps every child on v1, as a
-  rollback switch.
-- **Who speaks v2:** the Python, C++ and .NET worker SDKs and the Rust fixture. Each one still
-  speaks v1 when v2 is not offered.
-- **Who speaks only v1:** the shipping .NET engine's worker host
-  (`src/hosting/Mvf.Hosting.Worker`). It never offers v2, so the SDKs answer it in v1.
-- **Gate for retiring v1:**
-  - every shipped SDK speaks v2 (met);
-  - every e2e suite has passed on v2 on Linux, Windows and macOS for one release;
-  - no v1-only host or module is in use. The .NET engine's host is one.
-
-  Until then the host and the SDKs keep both.

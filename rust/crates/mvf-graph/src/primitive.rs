@@ -1,6 +1,5 @@
 //! Graph primitives: `fork`, `if`, `switch`, `select`, `value`, `loop` — graph semantics that need no
-//! module, with the .NET reference behaviour (`*PrimitiveNodeRunner`, `docs/value-and-select-design.md`,
-//! `docs/loop-and-running-state-design.md`).
+//! module (`docs/reference/graph-primitives.md`).
 //!
 //! A primitive gets a **synthesized** Universal Node Contract, so it is typed and validated exactly
 //! like any other node: `fork`/`switch` outputs are the ports their outgoing edges name, `select` and
@@ -66,7 +65,7 @@ pub struct ValueConfig {
     /// Machine-local binding key (`.mvf/bindings.json`, `MVF_BINDING_<KEY>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
-    /// Operator prompt text (the Rust host is unattended; kept for document parity).
+    /// Operator prompt text (the host is unattended).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     /// Fallback when nothing else resolves.
@@ -114,7 +113,7 @@ pub struct SelectConfig {
     /// Binding key for the criterion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
-    /// Operator prompt text (document parity; the Rust host never prompts).
+    /// Operator prompt text (the host never prompts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
 }

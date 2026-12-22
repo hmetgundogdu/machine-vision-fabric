@@ -73,7 +73,7 @@ const LEN: usize = 64; // 8 × 8 × 1
 /// cam (arena) → py invert → passthrough → py classifier, with the frame also recorded.
 fn pass_through_pipeline(arena_source: bool) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: zero-copy }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, arena: {arena_source} }} }}\n    - {{ id: inv, module: py.invert-transformer }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: cls, module: py.brightness-classifier }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: inv.frame }}\n      - {{ from: inv.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: cls.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n      - {{ from: cls.class, to: sink.class }}\n  run: {{ maxCycles: {N} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: zero-copy }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, arena: {arena_source} }} }}\n    - {{ id: inv, module: py.invert-transformer }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: cls, module: py.brightness-classifier }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: inv.frame }}\n      - {{ from: inv.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: cls.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n      - {{ from: cls.class, to: sink.class }}\n  run: {{ maxCycles: {N} }}\n"
     )
 }
 
@@ -124,7 +124,7 @@ fn heap_source_costs_exactly_one_counted_copy_per_frame() {
 #[test]
 fn fan_out_to_two_workers_shares_one_slot() {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: fan }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, arena: true }} }}\n    - {{ id: inv, module: py.invert-transformer }}\n    - {{ id: cls, module: py.brightness-classifier }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: inv.frame }}\n      - {{ from: cam.frame, to: cls.frame }}\n      - {{ from: inv.frame, to: sink.frame }}\n      - {{ from: cls.class, to: sink.class }}\n  run: {{ maxCycles: {N} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: fan }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, arena: true }} }}\n    - {{ id: inv, module: py.invert-transformer }}\n    - {{ id: cls, module: py.brightness-classifier }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: inv.frame }}\n      - {{ from: cam.frame, to: cls.frame }}\n      - {{ from: inv.frame, to: sink.frame }}\n      - {{ from: cls.class, to: sink.class }}\n  run: {{ maxCycles: {N} }}\n"
     );
     let s = services(3); // source slot + invert output slot, one spare
     let report = run(&text, &s);
@@ -165,7 +165,7 @@ fn full_arena_is_refused_explicitly_and_cleaned_up() {
 
 #[test]
 fn worker_crash_releases_its_input_and_output_slots() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: crash }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { arena: true } }\n    - { id: w, contract: crash-on-execute.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.class, to: sink.class }\n  run: { maxCycles: 5 }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: crash }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { arena: true } }\n    - { id: w, contract: crash-on-execute.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.class, to: sink.class }\n  run: { maxCycles: 5 }\n";
     let s = services(4);
     let report = run(text, &s);
     assert!(matches!(
@@ -177,7 +177,7 @@ fn worker_crash_releases_its_input_and_output_slots() {
 
 #[test]
 fn input_mutation_is_detected_when_verification_is_on() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: mutate }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { arena: true } }\n    - { id: w, contract: mutate-input.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.class, to: sink.class }\n  run: { maxCycles: 3 }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: mutate }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { arena: true } }\n    - { id: w, contract: mutate-input.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.class, to: sink.class }\n  run: { maxCycles: 3 }\n";
 
     // Default: not detected. Workers map the arena read-write; this is the documented limit.
     let report = run_with(text, &services(4), WorkerBackend::from_env(), &fixtures());
@@ -273,12 +273,12 @@ fn cpp_sdk_worker_shares_the_arena_with_python_workers() {
     std::fs::write(
         dir.join("cpp-invert.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: cpp.invert-transformer, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry}, protocol: 1 }} ]\n  isolation: {{ minimum: process }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: cpp.invert-transformer, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry} }} ]\n  isolation: {{ minimum: process }}\n"
         ),
     )
     .expect("contract");
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: cpp }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, arena: true }} }}\n    - {{ id: inv, contract: cpp-invert.yaml }}\n    - {{ id: cls, module: py.brightness-classifier }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: inv.frame }}\n      - {{ from: inv.frame, to: cls.frame }}\n      - {{ from: inv.frame, to: sink.frame }}\n      - {{ from: cls.class, to: sink.class }}\n  run: {{ maxCycles: {N} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: cpp }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, arena: true }} }}\n    - {{ id: inv, contract: cpp-invert.yaml }}\n    - {{ id: cls, module: py.brightness-classifier }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: inv.frame }}\n      - {{ from: inv.frame, to: cls.frame }}\n      - {{ from: inv.frame, to: sink.frame }}\n      - {{ from: cls.class, to: sink.class }}\n  run: {{ maxCycles: {N} }}\n"
     );
     let s = services(8);
     let report = run_with(&text, &s, WorkerBackend::from_env(), dir);

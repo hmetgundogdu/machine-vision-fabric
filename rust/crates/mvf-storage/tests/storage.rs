@@ -49,7 +49,7 @@ fn mount(name: &str, access: MountAccess, volume: Option<VolumeDecl>) -> BoundMo
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    mvf_oci::Digest::of(bytes).to_string()
+    mvf_storage::Digest::of(bytes).to_string()
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn artifacts_are_verified_deduplicated_and_pinned_per_generation() {
     );
     assert!(g1.mounts[0].read_only);
     // Read-only by permission (root bypasses file permissions; a sandbox adds a kernel read-only
-    // bind on top, see the OCI tests).
+    // bind on top, not covered natively).
     #[cfg(unix)]
     let root_user = unsafe { libc::geteuid() } == 0;
     #[cfg(not(unix))]

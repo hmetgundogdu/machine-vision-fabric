@@ -1,4 +1,3 @@
-# Universal Node Contract for the Rust runtime (issue #10). The .NET engine keeps using module.json.
 apiVersion: mvf.dev/v1alpha1
 kind: NodeContract
 metadata:
@@ -12,7 +11,7 @@ spec:
     outputs:
       - { name: frame, channel: data, type: frame }
   artifacts:
-    - { backend: worker, runtime: python, entry: transformer.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: transformer.py }
   isolation:
     minimum: process
   lifecycle:

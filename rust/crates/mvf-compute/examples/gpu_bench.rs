@@ -33,7 +33,7 @@ fn run(
     frames: u64,
     registry: &BackendRegistry,
 ) -> (Vec<f64>, RunReport) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/gpu");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/gpu");
     let text = std::fs::read_to_string(dir.join(file))
         .expect("pipeline")
         .replace(

@@ -233,63 +233,12 @@ fn validate_artifacts(spec: &NodeSpec, issues: &mut Issues) {
                 }
                 check_targets(targets.as_deref(), &path, issues);
             }
-            Artifact::Worker {
-                entry,
-                protocol,
-                targets,
-                ..
-            } => {
+            Artifact::Worker { entry, targets, .. } => {
                 if !is_safe_relative_path(entry) {
                     issues.push(
                         "contract.artifact.unsafe-path",
                         format!("{path}.entry"),
                         format!("`{entry}` must be a relative path inside the node package"),
-                    );
-                }
-                if *protocol != 1 {
-                    issues.push(
-                        "contract.artifact.unsupported-protocol",
-                        format!("{path}.protocol"),
-                        format!("worker protocol {protocol} is not supported; only 1 exists"),
-                    );
-                }
-                check_targets(targets.as_deref(), &path, issues);
-            }
-            Artifact::Oci {
-                image,
-                digest,
-                args,
-                targets,
-            } => {
-                if args.len() > 64 || args.iter().any(|a| a.contains('\0') || a.len() > 4096) {
-                    issues.push(
-                        "contract.artifact.invalid-args",
-                        format!("{path}.args"),
-                        "at most 64 arguments of at most 4096 characters, without NUL",
-                    );
-                }
-                // A GPU placement without a device grant could only ever run on the CPU, unseen.
-                if targets.as_ref().is_some_and(|t| t.contains(&Target::Gpu))
-                    && spec.permissions.cdi_devices.is_empty()
-                {
-                    issues.push(
-                        "contract.artifact.gpu-without-device",
-                        "spec.permissions.cdiDevices",
-                        "an OCI artifact that targets the GPU must name the CDI device it needs (e.g. `intel.com/gpu=all`)",
-                    );
-                }
-                if image.trim().is_empty() || image.len() > 512 {
-                    issues.push(
-                        "contract.artifact.invalid-image",
-                        format!("{path}.image"),
-                        "image reference must be non-empty and at most 512 characters",
-                    );
-                }
-                if !is_valid_digest(digest) {
-                    issues.push(
-                        "contract.artifact.invalid-digest",
-                        format!("{path}.digest"),
-                        format!("`{digest}` is not `sha256:<64 lower-case hex>`"),
                     );
                 }
                 check_targets(targets.as_deref(), &path, issues);
@@ -540,98 +489,7 @@ fn validate_display(spec: &NodeSpec, issues: &mut Issues) {
     }
 }
 
-fn validate_network(spec: &NodeSpec, issues: &mut Issues) {
-    use crate::{NetworkPermission, NetworkPolicy};
-    let network = &spec.permissions.network;
-    if let NetworkPermission::Rules(r) = network
-        && r.mode != NetworkPolicy::Restricted
-    {
-        issues.push(
-            "contract.permissions.network-rules-need-restricted",
-            "spec.permissions.network.mode".to_string(),
-            "inbound/outbound rules belong to `mode: restricted`",
-        );
-    }
-    if network.mode() == NetworkPolicy::Restricted
-        && spec.isolation.minimum < crate::IsolationLevel::Sandbox
-    {
-        issues.push(
-            "contract.isolation.needs-sandbox",
-            "spec.permissions.network".to_string(),
-            "restricted networking is enforced by a sandbox: set `isolation.minimum: sandbox`",
-        );
-    }
-    let ports = |path: String,
-                 port: Option<u16>,
-                 range: &Option<String>,
-                 required: bool,
-                 issues: &mut Issues| {
-        match (port, range) {
-            (Some(0), _) => issues.push(
-                "contract.permissions.invalid-port",
-                path,
-                "port 0 is not a port",
-            ),
-            (Some(_), Some(_)) => issues.push(
-                "contract.permissions.invalid-port",
-                path,
-                "give `port` or `portRange`, not both",
-            ),
-            (None, Some(r)) => {
-                if let Err(e) = crate::parse_port_range(r) {
-                    issues.push("contract.permissions.invalid-port", path, e);
-                }
-            }
-            (None, None) if required => issues.push(
-                "contract.permissions.invalid-port",
-                path,
-                "an inbound rule needs `port` or `portRange`",
-            ),
-            _ => {}
-        }
-    };
-    for (i, rule) in network.inbound().iter().enumerate() {
-        let path = format!("spec.permissions.network.inbound[{i}]");
-        ports(path.clone(), rule.port, &rule.port_range, true, issues);
-        if let Some(source) = &rule.source
-            && let Err(e) = crate::Cidr::parse(source)
-        {
-            issues.push(
-                "contract.permissions.invalid-cidr",
-                format!("{path}.source"),
-                e,
-            );
-        }
-    }
-    for (i, rule) in network.outbound().iter().enumerate() {
-        let path = format!("spec.permissions.network.outbound[{i}]");
-        ports(path.clone(), rule.port, &rule.port_range, false, issues);
-        if let Err(e) = crate::Cidr::parse(&rule.destination) {
-            issues.push(
-                "contract.permissions.invalid-cidr",
-                format!("{path}.destination"),
-                e,
-            );
-        }
-    }
-}
-
 fn validate_policy(spec: &NodeSpec, issues: &mut Issues) {
-    let sandbox = spec.isolation.minimum >= crate::IsolationLevel::Sandbox;
-    if !sandbox && spec.isolation.syscalls == crate::SyscallPolicy::Allowlist {
-        issues.push(
-            "contract.isolation.needs-sandbox",
-            "spec.isolation.syscalls".to_string(),
-            "a syscall allowlist is a sandbox feature: set `isolation.minimum: sandbox`",
-        );
-    }
-    if !sandbox && spec.isolation.lsm == crate::LsmRequirement::Required {
-        issues.push(
-            "contract.isolation.needs-sandbox",
-            "spec.isolation.lsm".to_string(),
-            "a security-module profile is a sandbox feature: set `isolation.minimum: sandbox`",
-        );
-    }
     if spec.memory.arena == crate::ArenaSharing::Private
         && spec.memory.zero_copy == crate::ZeroCopy::Required
     {
@@ -750,38 +608,8 @@ fn validate_policy(spec: &NodeSpec, issues: &mut Issues) {
         _ => {}
     }
 
-    for (i, d) in spec.permissions.devices.iter().enumerate() {
-        let ok = d.path.strip_prefix("/dev/").is_some_and(|rest| {
-            !rest.is_empty()
-                && rest
-                    .split('/')
-                    .all(|s| !s.is_empty() && s != ".." && s != ".")
-        });
-        if !ok {
-            issues.push(
-                "contract.permissions.invalid-device",
-                format!("spec.permissions.devices[{i}].path"),
-                format!("`{}` must be a path under /dev/", d.path),
-            );
-        }
-    }
-    validate_network(spec, issues);
     validate_display(spec, issues);
     validate_storage(spec, issues);
-    for (i, name) in spec.permissions.cdi_devices.iter().enumerate() {
-        let valid = name.split_once('=').is_some_and(|(kind, dev)| {
-            kind.split_once('/')
-                .is_some_and(|(vendor, class)| vendor.contains('.') && !class.is_empty())
-                && !dev.is_empty()
-        });
-        if !valid {
-            issues.push(
-                "contract.permissions.invalid-cdi-device",
-                format!("spec.permissions.cdiDevices[{i}]"),
-                format!("`{name}` is not `vendor.com/class=name`"),
-            );
-        }
-    }
 
     let resources = &spec.resources;
     for (field, value) in [

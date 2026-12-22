@@ -3,18 +3,12 @@ namespace Mvf.Worker;
 /// <summary>
 /// Runs a worker module: the engine launches the executable and drives it over stdio, with payloads
 /// in the shared-memory arena at MVF_ARENA_PATH. Speaks protocol v2 (binary frames) when the engine
-/// offers it (MVF_PROTOCOL=2) and v1 (JSON lines) otherwise, so one build works with every host.
+/// starts it: binary frames on stdio.
 /// See protocol/README.md and protocol/worker-v2.md. Local only: no network.
 /// </summary>
 public static class WorkerModule
 {
-    // An offer is MVF_PROTOCOL=2 together with its launch token (MVF_SESSION): a stray
-    // MVF_PROTOCOL=2 in the environment of a host that never offers v2 does not switch the module.
-    private static readonly Lazy<IWire> CurrentWire = new(() =>
-        Environment.GetEnvironmentVariable("MVF_PROTOCOL") == "2" &&
-        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MVF_SESSION"))
-            ? new V2Wire()
-            : new V1Wire());
+    private static readonly Lazy<IWire> CurrentWire = new(() => new V2Wire());
 
     /// <summary>
     /// Emits a diagnostic log line to the engine: under v2 a JSON line on stderr, under v1 a
@@ -63,6 +57,13 @@ public static class WorkerModule
             reply.Value = result.Value;
         });
 
+    private static string Declaration(string capability) => capability switch
+    {
+        "classifier" => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"class","type":"classification"}]}""",
+        "processor" => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"}]}""",
+        _ => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"},{"name":"class","type":"classification"},{"name":"result","type":"json"}]}""",
+    };
+
     private static void WriteFrame(Arena arena, Request request, Output output, Reply reply)
     {
         if (request.Out < 0)
@@ -78,6 +79,13 @@ public static class WorkerModule
     private static int Serve(string moduleId, string capability, bool writable, ModuleHooks hooks,
         Action<Request, Payload, Arena, Reply> execute)
     {
+        // `MVF_DESCRIBE=1`: print the node's ports for `mvf check` and exit without serving.
+        if (Environment.GetEnvironmentVariable("MVF_DESCRIBE") == "1")
+        {
+            Console.Out.WriteLine(Declaration(capability));
+            return 0;
+        }
+
         var path = Environment.GetEnvironmentVariable("MVF_ARENA_PATH");
         if (string.IsNullOrEmpty(path))
         {

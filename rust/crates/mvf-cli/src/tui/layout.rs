@@ -1,6 +1,6 @@
 //! Graph layout for the TUI (#35).
 //!
-//! It keeps the legacy dashboard's picture: nodes in layers from left to right, each node in
+//! The picture: nodes in layers from left to right, each node in
 //! the layer of its longest path from a source, boxes 22 × 5, edge columns 18 wide. Three
 //! things are improved:
 //! - **Long edges:** an edge that skips layers passes through dummy slots instead of crossing

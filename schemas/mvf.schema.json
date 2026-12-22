@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hmetgundogdu/machine-vision-fabric/main/schemas/mvf.schema.json",
+  "title": "mvf.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "nodes",
+    "flow"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*([._-][a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "description": "Semantic version of the project."
+    },
+    "nodes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Directory of the node: main.py, or a program named by `run`."
+          },
+          "run": {
+            "type": "string",
+            "description": "Executable inside `path`."
+          },
+          "builtin": {
+            "type": "string"
+          },
+          "primitive": {
+            "enum": [
+              "fork",
+              "if",
+              "switch",
+              "select",
+              "value",
+              "loop"
+            ]
+          },
+          "config": {
+            "type": "object"
+          },
+          "bindings": {
+            "type": "object"
+          },
+          "onError": {
+            "type": "object"
+          },
+          "backpressure": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "parallelism": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "storage": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "network": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "flow": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "->"
+      },
+      "description": "`a -> b -> c`; `a.port -> b.port` when more than one pair of ports fits."
+    },
+    "volumes": {
+      "type": "array"
+    },
+    "run": {
+      "type": "object",
+      "description": "Run settings: maxCycles, checkpoint, ..."
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

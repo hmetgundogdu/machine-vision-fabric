@@ -1,4 +1,3 @@
-# Universal Node Contract for the Rust runtime (issue #30). A camera preview with no UI toolkit:
 # the node writes frames into Display Fabric managed surfaces and a display host in the user's
 # session shows them. Window 1 is the live view (click to set the region of interest), window 2 a
 # detail view of that region. `required: false`: on a host that cannot provide surfaces the node
@@ -16,7 +15,7 @@ spec:
     outputs:
       - { name: status, channel: data, type: json }
   artifacts:
-    - { backend: worker, runtime: python, entry: preview.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: preview.py }
   isolation:
     minimum: process
   lifecycle:

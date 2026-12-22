@@ -1,12 +1,11 @@
 //! `mvf-native-window`: the *native UI* profile proof of concept (#30).
 //!
 //! Stands in for an existing application that owns its windows with its own toolkit (here winit +
-//! softbuffer; Qt, OpenCV `imshow` or WPF would do the same). It speaks protocol v1 as an analyzer
+//! softbuffer; Qt, OpenCV `imshow` or WPF would do the same). It speaks the worker protocol as an analyzer
 //! on a background thread and draws the latest camera frame in its own window. MVF only decides
 //! whether it may run (an interactive session) and manages its lifecycle; it does not mediate the
 //! window or its input. Closing the window does not stop the node: it keeps processing headless.
 
-use std::io::{BufRead, Write};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,9 +32,7 @@ struct Shared {
 }
 
 fn send(v: &Value) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{v}");
-    let _ = out.flush();
+    mvf_ipc::child::Channel::from_env().send(v);
 }
 
 /// The protocol side: reads frames from the arena and hands copies to the UI thread.
@@ -46,15 +43,11 @@ fn serve(proxy: EventLoopProxy<UserEvent>, shared: Arc<Shared>) {
             // SAFETY: read-only mapping of the engine's arena; descriptors are validated.
             .and_then(|f| unsafe { memmap2::Mmap::map(&f) }.ok())
     });
-    send(
-        &json!({"type": "hello", "protocol": 1, "moduleId": "rs.native-window", "capability": "analyzer"}),
-    );
+    send(&json!({"type": "hello", "moduleId": "rs.native-window", "capability": "analyzer"}));
     let mut frames = 0u64;
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
+    let channel = mvf_ipc::child::Channel::from_env();
+    let mut input = std::io::stdin().lock();
+    while let Some(msg) = channel.receive(&mut input) {
         match msg["type"].as_str() {
             Some("execute") => {}
             Some("shutdown") => break,
@@ -243,14 +236,10 @@ fn main() {
 }
 
 fn serve_headless(shared: Arc<Shared>) {
-    send(
-        &json!({"type": "hello", "protocol": 1, "moduleId": "rs.native-window", "capability": "analyzer"}),
-    );
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
+    send(&json!({"type": "hello", "moduleId": "rs.native-window", "capability": "analyzer"}));
+    let channel = mvf_ipc::child::Channel::from_env();
+    let mut input = std::io::stdin().lock();
+    while let Some(msg) = channel.receive(&mut input) {
         match msg["type"].as_str() {
             Some("execute") => send(&json!({
                 "type": "result", "id": msg["id"], "frame": null,

@@ -869,7 +869,7 @@ impl NodeHandle for PlcSim {
 struct FolderSourceConfig {
     /// Folder of frame files, relative to the pipeline package directory.
     source_folder: String,
-    /// Start over after the last file instead of reporting exhaustion (legacy; a `loop` primitive
+    /// Start over after the last file instead of reporting exhaustion (a `loop` primitive
     /// in mode `forever` owns iteration now).
     #[serde(default)]
     r#loop: bool,

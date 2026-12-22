@@ -20,7 +20,6 @@ spec:
     - backend: worker
       runtime: python
       entry: classifier.py
-      protocol: 1
   execution:
     backend: worker
   isolation:

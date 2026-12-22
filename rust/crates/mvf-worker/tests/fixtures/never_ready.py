@@ -1,10 +1,9 @@
 """Announces an asynchronous warmup and never finishes it."""
-import json
-import sys
+from mvf_sdk import channel
 import time
 
-sys.stdout.write(json.dumps({"type": "hello", "protocol": 1, "moduleId": "test.never-ready",
-                             "capability": "classifier", "ready": False}) + "\n")
-sys.stdout.flush()
+wire = channel()
+wire.send({"type": "hello", "protocol": 1, "moduleId": "test.never-ready",
+                             "capability": "classifier", "ready": False})
 while True:
     time.sleep(1)

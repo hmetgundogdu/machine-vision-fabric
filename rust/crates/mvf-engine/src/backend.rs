@@ -5,9 +5,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use mvf_contract::{
-    Artifact, BackendCapabilities, BackendKind, Cancellation, ExecutionPolicy, IsolationLevel,
-    MemoryDomain, NegotiatedPlacement, NegotiationError, NodeContract, Rejection, RejectionReason,
-    Replacement, Target,
+    Artifact, BackendCapabilities, BackendKind, Cancellation, IsolationLevel, MemoryDomain,
+    NegotiatedPlacement, NegotiationError, NodeContract, Replacement, Target,
 };
 use mvf_graph::ContractOrigin;
 
@@ -29,8 +28,6 @@ pub struct InstantiateRequest<'a> {
     pub generation: u64,
     /// Host services.
     pub services: &'a HostServices,
-    /// Deployment-time network binding of this node (published ports, advertised address).
-    pub network: Option<&'a mvf_contract::NetworkBinding>,
     /// The node's mounts, resolved against the pipeline's volumes (#31).
     pub storage: &'a [mvf_contract::BoundMount],
     /// The negotiated target. [`BackendRegistry::instantiate`] sets it; whatever a caller puts here
@@ -51,11 +48,10 @@ pub trait ExecutionBackend: Send + Sync + std::fmt::Debug {
     ) -> Result<Box<dyn NodeHandle>, NodeError>;
 }
 
-/// The backends available on this host, and the execution policy they are used under.
+/// The backends available on this host.
 #[derive(Debug, Clone, Default)]
 pub struct BackendRegistry {
     backends: Vec<Arc<dyn ExecutionBackend>>,
-    policy: ExecutionPolicy,
 }
 
 impl BackendRegistry {
@@ -70,20 +66,6 @@ impl BackendRegistry {
         self
     }
 
-    /// The same backends under `policy`. The engine binds a registry to its graph's policy once, so
-    /// start, restart, recovery and live replacement all go through the same gate.
-    pub fn under(&self, policy: ExecutionPolicy) -> Self {
-        Self {
-            backends: self.backends.clone(),
-            policy,
-        }
-    }
-
-    /// The policy in force.
-    pub fn policy(&self) -> ExecutionPolicy {
-        self.policy
-    }
-
     /// Capabilities of every registered backend.
     pub fn capabilities(&self) -> Vec<BackendCapabilities> {
         self.backends.iter().map(|b| b.capabilities()).collect()
@@ -94,27 +76,6 @@ impl BackendRegistry {
         &self,
         contract: &NodeContract,
     ) -> Result<NegotiatedPlacement, NegotiationError> {
-        if let Some(message) = self.policy.violation(contract) {
-            let rejections = contract
-                .spec
-                .artifacts
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.backend() != BackendKind::Oci)
-                .map(|(artifact_index, a)| Rejection {
-                    artifact_index,
-                    backend: a.backend(),
-                    reasons: vec![RejectionReason {
-                        code: "negotiation.native-execution-forbidden",
-                        message: message.clone(),
-                    }],
-                })
-                .collect();
-            return Err(NegotiationError {
-                node: contract.metadata.id.clone(),
-                rejections,
-            });
-        }
         mvf_contract::negotiate(contract, &self.capabilities())
     }
 
@@ -123,14 +84,9 @@ impl BackendRegistry {
         &self,
         request: &InstantiateRequest<'_>,
     ) -> Result<(Box<dyn NodeHandle>, BackendKind), NodeError> {
-        // A primitive is the engine's own routing logic, never application code.
-        let placement = match request.origin {
-            ContractOrigin::Primitive(_) => {
-                mvf_contract::negotiate(request.contract, &self.capabilities())
-            }
-            _ => self.negotiate(request.contract),
-        }
-        .map_err(|e| NodeError::new(NodeErrorKind::Unsupported, e.to_string()))?;
+        let placement = self
+            .negotiate(request.contract)
+            .map_err(|e| NodeError::new(NodeErrorKind::Unsupported, e.to_string()))?;
         let backend = self
             .backends
             .iter()
@@ -178,7 +134,6 @@ impl ExecutionBackend for InProcessBackend {
             enforces_cpu_limit: false,
             enforces_pids_limit: false,
             replacement: vec![Replacement::Stateless, Replacement::Stateful],
-            grants: Default::default(),
             private_arenas: false,
             storage: Default::default(),
             display: Default::default(),

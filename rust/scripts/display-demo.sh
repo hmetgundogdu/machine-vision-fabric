@@ -2,7 +2,7 @@
 # #30: run the Display Fabric demo on this desktop (macOS, Linux with X11/Wayland).
 #   rust/scripts/display-demo.sh [--max-cycles N]
 # Builds release binaries, packages the Rust cube node, starts mvf-display-host in this session
-# and runs rust/examples/display-demo. Ctrl+C stops both.
+# and runs examples/display-demo. Ctrl+C stops both.
 set -euo pipefail
 RUST=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$RUST"
@@ -18,7 +18,7 @@ spec:
   ports:
     inputs: [ { name: frame, channel: data, type: frame } ]
     outputs: [ { name: view, channel: data, type: json } ]
-  artifacts: [ { backend: worker, runtime: executable, entry: mvf-cube, protocol: 1 } ]
+  artifacts: [ { backend: worker, runtime: executable, entry: mvf-cube } ]
   isolation: { minimum: process }
   permissions:
     display: { mode: managed-surface, required: false, mouse: true, keyboard: true, maxWidth: 1920, maxHeight: 1080 }
@@ -28,4 +28,4 @@ target/release/mvf-display-host &
 HOST=$!
 trap 'kill $HOST 2>/dev/null || true' EXIT
 BIN=target/release/mvf
-"$BIN" legacy run examples/display-demo/pipeline.yaml --modules "$MODULES" --modules "$RUST/../modules" "$@"
+"$BIN" run examples/display-demo/pipeline.yaml --modules "$MODULES" --modules "$RUST/../modules" "$@"

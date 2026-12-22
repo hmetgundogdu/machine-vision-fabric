@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn examples() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../examples")
 }
 
 fn mvf() -> Command {
@@ -15,7 +15,7 @@ fn mvf() -> Command {
 fn validate_accepts_the_examples() {
     for example in ["basic", "gated", "python-worker"] {
         let out = mvf()
-            .args(["legacy", "validate"])
+            .args(["check"])
             .arg(examples().join(example).join("pipeline.yaml"))
             .output()
             .expect("spawn");
@@ -31,7 +31,7 @@ fn validate_accepts_the_examples() {
 #[test]
 fn run_json_emits_ordered_records_with_cycle_ids_then_a_report() {
     let out = mvf()
-        .args(["legacy", "run", "--json"])
+        .args(["run", "--json"])
         .arg(examples().join("basic/pipeline.yaml"))
         .output()
         .expect("spawn");
@@ -64,7 +64,7 @@ fn run_json_emits_ordered_records_with_cycle_ids_then_a_report() {
 #[test]
 fn max_cycles_flag_bounds_the_run() {
     let out = mvf()
-        .args(["legacy", "run", "--json", "--max-cycles", "2"])
+        .args(["run", "--json", "--max-cycles", "2"])
         .arg(examples().join("basic/pipeline.yaml"))
         .output()
         .expect("spawn");
@@ -83,14 +83,10 @@ fn invalid_pipeline_exits_with_code_2_and_names_the_problem() {
     let file = dir.join("pipeline.yaml");
     std::fs::write(
         &file,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bad }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: gate, builtin: brightness-gate }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: gate.class, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bad }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: gate, builtin: brightness-gate }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: gate.class, to: sink.frame }\n",
     )
     .expect("write");
-    let out = mvf()
-        .args(["legacy", "validate"])
-        .arg(&file)
-        .output()
-        .expect("spawn");
+    let out = mvf().args(["check"]).arg(&file).output().expect("spawn");
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("graph.edge.type-mismatch"));
     let _ = std::fs::remove_dir_all(dir);
@@ -103,11 +99,11 @@ fn node_failure_exits_with_code_1() {
     let file = dir.join("pipeline.yaml");
     std::fs::write(
         &file,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: f }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: f, builtin: fault, config: { failAtCycle: 2 } }\n  edges:\n    data:\n      - { from: cam.frame, to: f.frame }\n  run: { maxCycles: 5 }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: f }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: f, builtin: fault, config: { failAtCycle: 2 } }\n  edges:\n    data:\n      - { from: cam.frame, to: f.frame }\n  run: { maxCycles: 5 }\n",
     )
     .expect("write");
     let out = mvf()
-        .args(["legacy", "run", "--json"])
+        .args(["run", "--json"])
         .arg(&file)
         .output()
         .expect("spawn");
@@ -126,7 +122,6 @@ fn node_failure_exits_with_code_1() {
 fn gate_a_demo_verifies_ordered_output_replacement_and_rollback() {
     let out = mvf()
         .args([
-            "legacy",
             "run",
             "--json",
             "--verify",
@@ -189,14 +184,7 @@ fn gate_a_demo_verifies_ordered_output_replacement_and_rollback() {
 #[test]
 fn verify_fails_with_exit_code_3_when_expectations_are_not_met() {
     let out = mvf()
-        .args([
-            "legacy",
-            "run",
-            "--json",
-            "--verify",
-            "--expect-rollbacks",
-            "1",
-        ])
+        .args(["run", "--json", "--verify", "--expect-rollbacks", "1"])
         .arg(examples().join("basic/pipeline.yaml"))
         .output()
         .expect("spawn");
@@ -220,13 +208,12 @@ fn killed_engine_resumes_from_its_durable_checkpoint() {
     let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
         &pipeline,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: crash }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 120, intervalMs: 5 } }\n    - { id: count, builtin: counter }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: count.frame }\n      - { from: count.count, to: sink.json }\n      - { from: cam.frame, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: crash }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 120, intervalMs: 5 } }\n    - { id: count, builtin: counter }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: count.frame }\n      - { from: count.count, to: sink.json }\n      - { from: cam.frame, to: sink.frame }\n",
     )
     .expect("pipeline");
     let ckpt = dir.join("ckpt");
     let args = |cmd: &mut Command| {
         cmd.args([
-            "legacy",
             "run",
             "--json",
             "--checkpoint-every",
@@ -310,19 +297,19 @@ fn volumes_survive_runs_and_go_only_on_an_explicit_delete() {
     .expect("py");
     std::fs::write(
         dir.join("modules/t.writer/node.yaml"),
-        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: { id: t.writer, version: 1.0.0 }\nspec:\n  ports:\n    inputs: [ { name: frame, channel: data, type: frame } ]\n    outputs: [ { name: out, channel: data, type: json } ]\n  artifacts: [ { backend: worker, runtime: python, entry: node.py, protocol: 1 } ]\n  storage:\n    mounts:\n      - { name: out, target: /out, access: read-write }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: { id: t.writer, version: 1.0.0 }\nspec:\n  ports:\n    inputs: [ { name: frame, channel: data, type: frame } ]\n    outputs: [ { name: out, channel: data, type: json } ]\n  artifacts: [ { backend: worker, runtime: python, entry: node.py } ]\n  storage:\n    mounts:\n      - { name: out, target: /out, access: read-write }\n",
     )
     .expect("yaml");
     std::fs::write(
         dir.join("pipeline.yaml"),
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: cli-plant }\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - { name: results, type: persistent }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 5 } }\n    - { id: w, module: t.writer, storage: { out: results } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.out, to: sink.json }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: cli-plant }\nspec:\n  volumes:\n    - { name: results, type: persistent }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 5 } }\n    - { id: w, module: t.writer, storage: { out: results } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.out, to: sink.json }\n",
     )
     .expect("pipeline");
     let storage = dir.join("storage");
     let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/sdk/python");
     for _ in 0..2 {
         let out = mvf()
-            .args(["legacy", "run"])
+            .args(["run"])
             .arg(dir.join("pipeline.yaml"))
             .arg("--modules")
             .arg(dir.join("modules"))
@@ -377,12 +364,12 @@ fn a_managed_run_is_listed_watched_and_reports_its_final_status() {
     let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
         &pipeline,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: watched }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 400, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: watched }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 400, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
     )
     .expect("pipeline");
     let runtime = dir.join("run");
     let mut run = mvf()
-        .args(["legacy", "run", "--manage"])
+        .args(["run", "--manage"])
         .arg(&pipeline)
         .env("MVF_RUNTIME_DIR", &runtime)
         .stdout(std::process::Stdio::null())
@@ -453,13 +440,13 @@ fn a_managed_run_stops_on_a_command_and_audits_it() {
     let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
         &pipeline,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: stoppable }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 1000000, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: stoppable }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 1000000, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
     )
     .expect("pipeline");
     let runtime = dir.join("run");
     let audit = dir.join("audit.jsonl");
     let mut run = mvf()
-        .args(["legacy", "run", "--manage", "--audit"])
+        .args(["run", "--manage", "--audit"])
         .arg(&audit)
         .arg(&pipeline)
         .env("MVF_RUNTIME_DIR", &runtime)
@@ -511,7 +498,7 @@ fn a_managed_run_serves_previews_and_activates_an_uploaded_package() {
     let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
         &pipeline,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: part3 }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 320, height: 240, channels: 3, frames: 1000000, intervalMs: 5 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: part3 }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 320, height: 240, channels: 3, frames: 1000000, intervalMs: 5 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n",
     )
     .expect("pipeline");
     let contract = std::fs::read_to_string(
@@ -524,14 +511,7 @@ fn a_managed_run_serves_previews_and_activates_an_uploaded_package() {
     std::fs::write(dir.join("pkg/weights.bin"), vec![7u8; 700_000]).expect("weights");
     let runtime = dir.join("run");
     let mut run = mvf()
-        .args([
-            "legacy",
-            "run",
-            "--manage",
-            "--preview",
-            "cam",
-            "--allow-uploads",
-        ])
+        .args(["run", "--manage", "--preview", "cam", "--allow-uploads"])
         .arg(&pipeline)
         .env("MVF_RUNTIME_DIR", &runtime)
         .stdout(std::process::Stdio::null())
@@ -641,7 +621,7 @@ fn a_runtime_that_trusts_a_signer_stages_only_its_packages() {
     let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
         &pipeline,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: signed }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 1000000, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: signed }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 1000000, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
     )
     .expect("pipeline");
     std::fs::write(dir.join("pkg/node.yaml"), "x").expect("file");
@@ -650,7 +630,7 @@ fn a_runtime_that_trusts_a_signer_stages_only_its_packages() {
     std::fs::write(dir.join("signer.pub"), format!("{signer}\n")).expect("pub");
     // The flag alone is refused.
     let out = mvf()
-        .args(["legacy", "run", "--manage", "--trust-signer"])
+        .args(["run", "--manage", "--trust-signer"])
         .arg(dir.join("signer.pub"))
         .arg(&pipeline)
         .output()
@@ -663,13 +643,7 @@ fn a_runtime_that_trusts_a_signer_stages_only_its_packages() {
     );
     let runtime = dir.join("run");
     let mut run = mvf()
-        .args([
-            "legacy",
-            "run",
-            "--manage",
-            "--allow-uploads",
-            "--trust-signer",
-        ])
+        .args(["run", "--manage", "--allow-uploads", "--trust-signer"])
         .arg(dir.join("signer.pub"))
         .arg(&pipeline)
         .env("MVF_RUNTIME_DIR", &runtime)
@@ -775,13 +749,12 @@ fn a_pipelined_managed_run_serves_previews_of_a_mid_graph_node() {
     let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
         &pipeline,
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: pipelined }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 320, height: 240, channels: 3, frames: 1000000, intervalMs: 5 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: pipelined }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 320, height: 240, channels: 3, frames: 1000000, intervalMs: 5 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n",
     )
     .expect("pipeline");
     let runtime = dir.join("run");
     let mut run = mvf()
         .args([
-            "legacy",
             "run",
             "--mode",
             "pipelined",
@@ -848,150 +821,7 @@ fn a_pipelined_managed_run_serves_previews_of_a_mid_graph_node() {
     assert!(run.wait().expect("wait").success());
 }
 
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).expect("dir");
-    for entry in std::fs::read_dir(from).expect("read").flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            if entry.file_name() != "out" && entry.file_name() != ".mvf" {
-                copy_dir(&entry.path(), &target);
-            }
-        } else {
-            std::fs::copy(entry.path(), &target).expect("copy");
-        }
-    }
-}
-
-/// `mvf import` (#34): a legacy .NET package becomes a valid Rust pipeline next to it, the
-/// converted pipeline runs, and what cannot be carried over is refused or named.
-#[test]
-fn import_converts_a_legacy_package_and_names_what_it_cannot_carry_over() {
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let modules = repo.join("modules");
-    let root = std::env::temp_dir().join(format!("mvf-cli-import-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for demo in [
-        "inspection-demo",
-        "loop-demo",
-        "multilang-demo",
-        "py-invert-demo",
-    ] {
-        copy_dir(
-            &repo.join("packages").join(demo),
-            &root.join("packages").join(demo),
-        );
-    }
-    let import = |args: &[&std::ffi::OsStr]| {
-        mvf()
-            .arg("import")
-            .args(args)
-            .arg("--modules")
-            .arg(&modules)
-            .output()
-            .expect("import")
-    };
-    let text = |o: &std::process::Output| {
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        )
-    };
-
-    // A 13-node package: ids renamed, modules mapped to builtins, Python modules kept, valid.
-    let inspection = root.join("packages/inspection-demo");
-    let out = import(&[inspection.as_os_str()]);
-    assert!(out.status.success(), "{}", text(&out));
-    let said = text(&out);
-    for line in [
-        "id      saveInverted -> save-inverted",
-        "builtin cam: mvf.folder-source -> folder-source",
-        "13 nodes, 12 data edges, 0 control edges — valid",
-        "py.brightness-classifier@1.0.0",
-    ] {
-        assert!(said.contains(line), "missing `{line}` in:\n{said}");
-    }
-    let yaml = std::fs::read_to_string(inspection.join("pipeline.yaml")).expect("pipeline.yaml");
-    assert!(
-        yaml.contains("onError: { sources: \"fail\", nodes: \"skip\" }"),
-        "{yaml}"
-    );
-    assert!(
-        yaml.contains("# save-inverted: "),
-        "display names kept as comments"
-    );
-    // Not overwritten without --force.
-    let again = import(&[inspection.as_os_str()]);
-    assert_eq!(again.status.code(), Some(2), "{}", text(&again));
-    assert!(text(&again).contains("--force"));
-
-    // The converted loop demo runs (folder source rewound by the loop, frames written).
-    let looped = root.join("packages/loop-demo");
-    assert!(import(&[looped.as_os_str()]).status.success());
-    let run = mvf()
-        .args(["legacy", "run", "--max-cycles", "6", "--json"])
-        .arg(looped.join("pipeline.yaml"))
-        .arg("--modules")
-        .arg(&modules)
-        .env("MVF_BINDING_CAM_INTERVAL", "0")
-        .output()
-        .expect("run");
-    assert!(run.status.success(), "{}", text(&run));
-    assert!(
-        String::from_utf8_lossy(&run.stdout).contains("\"cycle-limit\""),
-        "{}",
-        text(&run)
-    );
-    assert!(
-        looped.join("out").is_dir(),
-        "the dataset writer wrote frames"
-    );
-
-    // A .NET in-process camera has no contract here: written, named, exit 1.
-    let cognex = root.join("packages/py-invert-demo");
-    let out = import(&[cognex.as_os_str()]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(
-        text(&out).contains("MISSING camera1: module `mvf.realworld-cognex-camera`"),
-        "{}",
-        text(&out)
-    );
-
-    // Refused outright, nothing written.
-    for (doc, expect) in [
-        (
-            r#"{"name":"x","nodes":[{"id":"a","module":"mvf.folder-source","lifecycle":"resident"}],"edges":[]}"#,
-            "field `lifecycle`",
-        ),
-        (
-            r#"{"name":"x","nodes":[{"id":"a","module":"mvf.folder-source"},{"id":"b","module":"mvf.dataset-writer"}],"edges":[{"from":"a","to":"b"}]}"#,
-            "must close into a `loop`",
-        ),
-        (
-            r#"{"name":"x","nodes":[{"id":"saveOk","module":"mvf.dataset-writer"},{"id":"save-ok","module":"mvf.dataset-writer"}],"edges":[]}"#,
-            "already uses",
-        ),
-        (
-            r#"{"name":"x","nodes":[{"id":"a","primitive":"while"}],"edges":[]}"#,
-            "unknown primitive",
-        ),
-    ] {
-        let dir = root.join("bad");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        std::fs::write(dir.join("pipeline.json"), doc).expect("json");
-        let out = import(&[dir.as_os_str()]);
-        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
-        assert!(
-            text(&out).contains(expect),
-            "missing `{expect}` in {}",
-            text(&out)
-        );
-        assert!(!dir.join("pipeline.yaml").exists());
-    }
-}
-
-const TUI_PIPELINE: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: tui-smoke }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cycle, primitive: loop, config: { mode: forever } }\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 50, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n    loop:\n      - { from: sink, to: cycle }\n";
+const TUI_PIPELINE: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: tui-smoke }\nspec:\n  nodes:\n    - { id: cycle, primitive: loop, config: { mode: forever } }\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 50, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n    loop:\n      - { from: sink, to: cycle }\n";
 
 /// `mvf manage tui` and `mvf run --tui` without a terminal (#35): refused, never a broken screen.
 #[test]
@@ -1000,10 +830,7 @@ fn the_tui_refuses_a_terminal_that_is_not_interactive() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     std::fs::write(dir.join("p.yaml"), TUI_PIPELINE).expect("pipeline");
-    for args in [
-        vec!["manage", "tui"],
-        vec!["legacy", "run", "--tui", "p.yaml"],
-    ] {
+    for args in [vec!["manage", "tui"], vec!["run", "--tui", "p.yaml"]] {
         let out = mvf()
             .args(&args)
             .current_dir(&dir)
@@ -1088,7 +915,7 @@ fn the_tui_draws_in_a_real_terminal_and_detaches_without_touching_the_runtime() 
     let runtime = dir.join("run");
     let mvf_path = env!("CARGO_BIN_EXE_mvf");
     let mut run = mvf()
-        .args(["legacy", "run", "--manage", "p.yaml"])
+        .args(["run", "--manage", "p.yaml"])
         .current_dir(&dir)
         .env("MVF_RUNTIME_DIR", &runtime)
         .stdout(std::process::Stdio::null())
@@ -1168,10 +995,7 @@ fn the_tui_draws_in_a_real_terminal_and_detaches_without_touching_the_runtime() 
 
     // `run --tui`: q stops the run; the report comes after the restored screen.
     let (exit, screen) = in_terminal(
-        &format!(
-            "'{mvf_path}' legacy run --tui '{}'",
-            dir.join("p.yaml").display()
-        ),
+        &format!("'{mvf_path}' run --tui '{}'", dir.join("p.yaml").display()),
         &[(2000, "q")],
         &dir.join("run2"),
         &dir.join("run.out"),
@@ -1199,7 +1023,7 @@ fn manage_tui_print_renders_a_running_pipeline_without_a_terminal() {
     std::fs::write(dir.join("p.yaml"), TUI_PIPELINE).expect("pipeline");
     let runtime = dir.join("run");
     let mut run = mvf()
-        .args(["legacy", "run", "--manage", "p.yaml"])
+        .args(["run", "--manage", "p.yaml"])
         .current_dir(&dir)
         .env("MVF_RUNTIME_DIR", &runtime)
         .stdout(std::process::Stdio::null())

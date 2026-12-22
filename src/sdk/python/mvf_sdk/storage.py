@@ -3,7 +3,7 @@
 A node declares logical mounts in its contract (``spec.storage.mounts``); the deployment binds them
 to volumes. The node reads and writes them with ordinary file APIs (``open``, ``pathlib``, OpenCV).
 MVF only tells it where they are: ``MVF_VOLUME_<NAME>`` holds the path, which is a host directory
-for a worker and the mount target (``/models``) inside an OCI sandbox.
+for a worker and the mount target (``/models``) for a node.
 """
 import os
 import pathlib

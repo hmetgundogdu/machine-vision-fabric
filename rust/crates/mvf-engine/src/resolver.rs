@@ -20,18 +20,6 @@ pub const MODULE_CONTRACT_FILE: &str = "node.yaml";
 pub struct HostResolver {
     base_dir: PathBuf,
     module_roots: Vec<PathBuf>,
-    catalog: Option<PathBuf>,
-}
-
-/// Orders semantic versions; a pre-release sorts before its release.
-fn version_key(v: &str) -> (Vec<u64>, bool, String) {
-    let v = v.split('+').next().unwrap_or(v);
-    let (core, pre) = v.split_once('-').map_or((v, ""), |(c, p)| (c, p));
-    (
-        core.split('.').map(|p| p.parse().unwrap_or(0)).collect(),
-        pre.is_empty(),
-        pre.to_string(),
-    )
 }
 
 fn unreadable(code: &'static str, path: &str, message: String) -> ContractError {
@@ -48,58 +36,7 @@ impl HostResolver {
         Self {
             base_dir: base_dir.into(),
             module_roots: Vec::new(),
-            catalog: None,
         }
-    }
-
-    /// Resolves published modules from `catalog` (`<catalog>/<id>/<version>/node.yaml`): `id@version`
-    /// exactly, or a bare `id` that no module root provides as its newest version.
-    pub fn with_catalog(mut self, catalog: impl Into<PathBuf>) -> Self {
-        self.catalog = Some(catalog.into());
-        self
-    }
-
-    /// The published versions of `id`, oldest first.
-    pub fn published(catalog: &Path, id: &str) -> Vec<String> {
-        let mut versions: Vec<String> = std::fs::read_dir(catalog.join(id))
-            .map(|e| {
-                e.flatten()
-                    .filter(|d| d.path().join(MODULE_CONTRACT_FILE).is_file())
-                    .map(|d| d.file_name().to_string_lossy().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        versions.sort_by_key(|v| version_key(v));
-        versions
-    }
-
-    fn published_contract(
-        &self,
-        id: &str,
-        version: Option<&str>,
-    ) -> Option<Result<(String, NodeContract), ContractError>> {
-        let catalog = self.catalog.as_ref()?;
-        if !mvf_contract::validate::is_valid_id(id) {
-            return None;
-        }
-        let versions = Self::published(catalog, id);
-        let version = match version {
-            Some(v) => versions.into_iter().find(|x| x == v)?,
-            None => versions.into_iter().next_back()?,
-        };
-        let file = catalog.join(id).join(version).join(MODULE_CONTRACT_FILE);
-        Some(
-            std::fs::read_to_string(&file)
-                .map_err(|e| {
-                    unreadable(
-                        "contract.file.unreadable",
-                        id,
-                        format!("{}: {e}", file.display()),
-                    )
-                })
-                .and_then(|t| parse_contract(&t))
-                .map(|c| (file.display().to_string(), c)),
-        )
     }
 
     /// Adds a module root searched for `<dir>/node.yaml`.
@@ -165,18 +102,6 @@ impl ContractResolver for HostResolver {
     }
 
     fn module(&self, id: &str) -> Result<(String, NodeContract), ContractError> {
-        if let Some((name, version)) = id.split_once('@') {
-            return self.published_contract(name, Some(version)).unwrap_or_else(|| {
-                Err(unreadable(
-                    "graph.module.not-published",
-                    id,
-                    format!(
-                        "`{name}` version `{version}` is not in the module catalog {:?} (publish it with `mvf module publish`)",
-                        self.catalog
-                    ),
-                ))
-            });
-        }
         for root in &self.module_roots {
             let Ok(entries) = std::fs::read_dir(root) else {
                 continue;
@@ -197,9 +122,6 @@ impl ContractResolver for HostResolver {
                     Err(_) => {}
                 }
             }
-        }
-        if let Some(found) = self.published_contract(id, None) {
-            return found;
         }
         Err(unreadable(
             "graph.module.not-found",

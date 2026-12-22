@@ -563,7 +563,7 @@ pub fn upload_dir(
     upload_dir_signed(request, package, dir, chunk, None)
 }
 
-/// [`upload_dir`] with a signature for the stage step (`{key, sig}`, from `mvf-remote sign`).
+/// [`upload_dir`] with a signature for the stage step (`{key, sig}`).
 pub fn upload_dir_signed(
     request: &mut dyn FnMut(&Value) -> std::io::Result<Value>,
     package: &str,

@@ -300,7 +300,7 @@ mod tests {
     };
     use std::sync::Mutex;
 
-    const PIPELINE: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: tui }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cycle, primitive: loop, config: { mode: forever } }\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 50 } }\n    - { id: slow, builtin: fault, config: { delayMs: 25 } }\n    - { id: sink, builtin: record }\n    - { id: thr, primitive: value, config: { type: int, literal: 40, schema: { type: integer, minimum: 0, maximum: 255 } } }\n  edges:\n    data:\n      - { from: cam.frame, to: slow.frame }\n      - { from: slow.frame, to: sink.frame }\n    loop:\n      - { from: sink, to: cycle }\n";
+    const PIPELINE: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: tui }\nspec:\n  nodes:\n    - { id: cycle, primitive: loop, config: { mode: forever } }\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 8, frames: 50 } }\n    - { id: slow, builtin: fault, config: { delayMs: 25 } }\n    - { id: sink, builtin: record }\n    - { id: thr, primitive: value, config: { type: int, literal: 40, schema: { type: integer, minimum: 0, maximum: 255 } } }\n  edges:\n    data:\n      - { from: cam.frame, to: slow.frame }\n      - { from: slow.frame, to: sink.frame }\n    loop:\n      - { from: sink, to: cycle }\n";
 
     fn drain(rx: &Receiver<Msg>, app: &mut App, for_ms: u64, mut each: impl FnMut(&App)) {
         let until = Instant::now() + Duration::from_millis(for_ms);

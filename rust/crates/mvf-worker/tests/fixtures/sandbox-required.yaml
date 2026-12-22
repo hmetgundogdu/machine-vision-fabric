@@ -5,5 +5,5 @@ spec:
   ports:
     inputs: [ { name: frame, channel: data, type: frame } ]
     outputs: [ { name: class, channel: data, type: classification } ]
-  artifacts: [ { backend: worker, runtime: python, entry: pid_classifier.py, protocol: 1 } ]
+  artifacts: [ { backend: worker, runtime: python, entry: pid_classifier.py } ]
   isolation: { minimum: sandbox }

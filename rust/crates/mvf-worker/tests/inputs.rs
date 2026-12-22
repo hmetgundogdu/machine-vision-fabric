@@ -1,5 +1,5 @@
 //! Node processes with more than one frame in (#39): joins, values by port name and control outputs,
-//! which a container-only graph needs because it has no host builtins to do them.
+//! which a graph of programs needs without host builtins.
 
 use std::path::Path;
 
@@ -9,7 +9,7 @@ use mvf_worker::WorkerBackend;
 
 fn run(contract: &str, config: &str) -> (Result<RunReport, String>, HostServices) {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: j }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 4, height: 2 }} }}\n    - {{ id: count, builtin: counter }}\n    - {{ id: j, contract: {contract}{config} }}\n    - {{ id: all, builtin: record }}\n    - {{ id: gated, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: count.frame }}\n      - {{ from: cam.frame, to: j.frame }}\n      - {{ from: count.count, to: j.v }}\n      - {{ from: j.out, to: all.json }}\n      - {{ from: j.out, to: gated.json }}\n    control:\n      - {{ from: j.even, to: gated.enable }}\n  run: {{ maxCycles: 6 }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: j }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 4, height: 2 }} }}\n    - {{ id: count, builtin: counter }}\n    - {{ id: j, contract: {contract}{config} }}\n    - {{ id: all, builtin: record }}\n    - {{ id: gated, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: count.frame }}\n      - {{ from: cam.frame, to: j.frame }}\n      - {{ from: count.count, to: j.v }}\n      - {{ from: j.out, to: all.json }}\n      - {{ from: j.out, to: gated.json }}\n    control:\n      - {{ from: j.even, to: gated.enable }}\n  run: {{ maxCycles: 6 }}\n"
     );
     let resolver = HostResolver::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"));
     let services = HostServices::default();

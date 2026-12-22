@@ -1,4 +1,4 @@
-//! A supervised child process speaking the worker protocol (v1 JSON lines or v2 binary frames over
+//! A supervised child process speaking the worker protocol (binary frames over
 //! its stdio): bounded waits, enforceable termination, exit classification and guaranteed reaping
 //! (no orphan in supported cases).
 //!
@@ -9,7 +9,7 @@
 //!   deadline. On Unix that is the stdout pipe with `poll`. On Windows, where anonymous pipes can be
 //!   neither polled nor read with a timeout, the child's stdout is a named pipe read with
 //!   overlapped I/O.
-//! - **v1, and v2 with `MVF_WORKER_RECEIVE=thread`** (or [`set_receive_path`]): a reader thread
+//! - **with `MVF_WORKER_RECEIVE=thread`** (or [`set_receive_path`]): a reader thread
 //!   hands messages over a channel. The thread path stays as a rollback switch and for comparison.
 //!
 //! Logs never share the control path: they go through a bounded queue to a delivery thread, so a
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use mvf_engine::{CancellationToken, LogEvent, Logs, NodeError, NodeErrorKind, StopOutcome};
 
-use crate::protocol::{ChildMessage, HostMessage, decode_frame, parse_line};
+use crate::protocol::{ChildMessage, HostMessage, decode_frame};
 
 /// Upper bound on one stdout/stderr line; longer lines are discarded with a warning.
 pub const MAX_LINE: usize = 1024 * 1024;
@@ -384,41 +384,8 @@ fn check_session(offer: Option<&Offer>, body: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads v1 lines (detector already consumed `prefix`).
-fn v1_reader(
-    reader: impl Read + Send + 'static,
-    tx: mpsc::Sender<Event>,
-    sink: LogSink,
-    node: String,
-    generation: Arc<AtomicU64>,
-) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        let log = |level: &str, message: String| {
-            sink.push(LogEvent {
-                node: node.clone(),
-                generation: generation.load(Ordering::Relaxed),
-                level: level.into(),
-                message,
-            })
-        };
-        let _ = tx.send(Event::Version(1));
-        read_lines(BufReader::new(reader), |line| match line {
-            Err(n) => log(
-                "warn",
-                format!("discarded an overlong stdout line ({n} bytes)"),
-            ),
-            Ok(line) if line.trim().is_empty() => {}
-            Ok(line) => match parse_line(&line) {
-                Ok(ChildMessage::Log { level, message }) => log(&level, message),
-                Ok(message) => {
-                    let _ = tx.send(Event::Message(message));
-                }
-                Err(raw) => log("warn", format!("non-protocol stdout: {raw}")),
-            },
-        });
-        let _ = tx.send(Event::Eof);
-    })
-}
+/// What a child that does not frame its messages is told.
+const NOT_FRAMED: &str = "the program wrote plain text on stdout instead of protocol frames; worker protocol v1 is not supported: rebuild it with this release's SDK";
 
 /// Reads v2 frames on a thread (`ReceivePath::Thread`).
 fn v2_reader(
@@ -476,32 +443,28 @@ fn classify(h: &mvf_ipc::Header, body: &[u8], offer: Option<&Offer>, generation:
     }
 }
 
-/// Detects the child's protocol from its first stdout byte on a thread, then reads on
+/// Checks the child's first stdout byte on a thread, then reads its frames
 /// (`ReceivePath::Thread`).
 fn detecting_reader(
     mut stdout: ChildStdout,
     tx: mpsc::Sender<Event>,
-    sink: LogSink,
-    node: String,
     offer: Option<Offer>,
     generation: Arc<AtomicU64>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let mut first = [0u8; 1];
         match stdout.read(&mut first) {
-            Ok(1) => {}
+            Ok(1) if first[0] == mvf_ipc::MAGIC[0] => {
+                let chained = std::io::Cursor::new(first.to_vec()).chain(stdout);
+                let _ = v2_reader(chained, tx, offer, generation).join();
+            }
+            Ok(1) => {
+                let _ = tx.send(Event::Violation(NOT_FRAMED.into()));
+            }
             _ => {
                 let _ = tx.send(Event::Eof);
-                return;
             }
         }
-        let chained = std::io::Cursor::new(first.to_vec()).chain(stdout);
-        let inner = if first[0] == mvf_ipc::MAGIC[0] {
-            v2_reader(chained, tx, offer, generation)
-        } else {
-            v1_reader(chained, tx, sink, node, generation)
-        };
-        let _ = inner.join();
     })
 }
 
@@ -570,23 +533,12 @@ impl WorkerProcess {
         let rx = match stdout {
             Some(stdout) => {
                 let (tx, rx) = mpsc::channel();
-                readers.push(match &offer {
-                    None => v1_reader(
-                        stdout,
-                        tx,
-                        sink.clone(),
-                        node.to_string(),
-                        Arc::clone(&shared_generation),
-                    ),
-                    Some(o) => detecting_reader(
-                        stdout,
-                        tx,
-                        sink.clone(),
-                        node.to_string(),
-                        Some(o.clone()),
-                        Arc::clone(&shared_generation),
-                    ),
-                });
+                readers.push(detecting_reader(
+                    stdout,
+                    tx,
+                    offer.clone(),
+                    Arc::clone(&shared_generation),
+                ));
                 Rx::Thread(rx)
             }
             #[cfg(any(unix, windows))]
@@ -668,20 +620,9 @@ impl WorkerProcess {
         self.exit
     }
 
-    /// Sends one message in the child's protocol. A broken pipe means the child is gone.
-    /// v2-only messages (`ping`, `cancel`) are no-ops for a v1 child.
+    /// Sends one message. A broken pipe means the child is gone.
     pub fn send(&mut self, message: &HostMessage) -> Result<(), WaitError> {
-        let bytes = if self.protocol == 2 {
-            message.to_frame(self.generation.load(Ordering::Relaxed) as u32)
-        } else {
-            match message.to_line() {
-                Some(mut l) => {
-                    l.push('\n');
-                    l.into_bytes()
-                }
-                None => return Ok(()),
-            }
-        };
+        let bytes = message.to_frame(self.generation.load(Ordering::Relaxed) as u32);
         let Some(stdin) = self.stdin.as_mut() else {
             return Err(WaitError::Exited(self.reap()));
         };
@@ -725,18 +666,7 @@ impl WorkerProcess {
                         self.protocol = 2;
                         continue;
                     }
-                    direct::Detected::V1(rest) => {
-                        let (tx, rx) = mpsc::channel();
-                        self.readers.push(v1_reader(
-                            rest,
-                            tx,
-                            self.sink.clone(),
-                            self.node.clone(),
-                            Arc::clone(&self.generation),
-                        ));
-                        self.rx = Rx::Thread(rx);
-                        continue;
-                    }
+                    direct::Detected::Unframed => Event::Violation(NOT_FRAMED.into()),
                 },
                 #[cfg(any(unix, windows))]
                 Rx::Direct(reader) => match reader.next(wait) {
@@ -874,7 +804,6 @@ impl Drop for WorkerProcess {
 ///   I/O and a bounded wait on its event.
 #[cfg(any(unix, windows))]
 mod direct {
-    use std::io::Read;
     use std::time::Duration;
 
     use mvf_ipc::frame::{HEADER, Header};
@@ -887,7 +816,8 @@ mod direct {
         NotYet,
         Eof,
         V2(Reader),
-        V1(Box<dyn Read + Send>),
+        /// Text on stdout: not the protocol.
+        Unframed,
     }
 
     pub(super) enum ReadError {
@@ -911,14 +841,13 @@ mod direct {
             Ok(Some(_)) => {}
             Ok(None) | Err(_) => return Detected::NotYet,
         }
-        let Some(mut source) = slot.take() else {
+        let Some(source) = slot.take() else {
             return Detected::Eof;
         };
         if buf[0] == mvf_ipc::MAGIC[0] {
             Detected::V2(Reader { source, buf })
         } else {
-            sys::blocking(&mut source);
-            Detected::V1(Box::new(std::io::Cursor::new(buf).chain(source)))
+            Detected::Unframed
         }
     }
 
@@ -988,11 +917,6 @@ mod direct {
         /// Makes reads non-blocking (the bounded wait is `poll`).
         pub(super) fn prepare(source: &mut Source) {
             set_nonblocking(source.as_raw_fd(), true);
-        }
-
-        /// Back to blocking reads, for a v1 reader thread.
-        pub(super) fn blocking(source: &mut Source) {
-            set_nonblocking(source.as_raw_fd(), false);
         }
 
         /// Waits up to `wait` for data and appends what is available. `Ok(None)`: nothing within
@@ -1165,8 +1089,6 @@ mod direct {
         }
 
         pub(super) fn prepare(_: &mut Source) {}
-
-        pub(super) fn blocking(_: &mut Source) {}
 
         /// Waits up to `wait` for data and appends what is available. `Ok(None)`: nothing within
         /// `wait` (the read stays outstanding for the next call); `Ok(Some(0))`: end of stream.

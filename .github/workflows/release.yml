@@ -19,8 +19,7 @@ jobs:
       - name: Pack
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          # C# nodes run under `mvf` as workers built with this SDK (#32). The in-process SDK of the
-          # legacy runtime (Mvf.Sdk, Mvf.Graph, Mvf.Abstractions) is archived; its last packages are 1.1.0.
+          # C# nodes are worker programs built with this SDK.
           dotnet pack src/sdk/dotnet/Mvf.Worker/Mvf.Worker.csproj -c Release -p:Version="$VERSION" -o dist
       - uses: actions/upload-artifact@v4
         with:
@@ -49,6 +48,8 @@ jobs:
   cpp-sdk:
     name: C++ SDK (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # GitHub often has no macOS runner to give: the release goes out without that file then.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,13 +76,14 @@ jobs:
           name: cpp-${{ matrix.label }}
           path: mvf-sdk-cpp-${{ github.ref_name }}-${{ matrix.label }}.zip
 
-  # The CLI (#10, #34): `mvf` (validate, run, import, manage), the mvf-remote relay and signer, and
-  # mvf-display-host. No .NET or Docker needed to run them.
+  # The CLI: `mvf` (and the agent inside it) and mvf-display-host.
   # Linux is built on the oldest system it has to run on: a binary needs at least the C library it was
   # built with, and `ubuntu-latest` moves on by itself.
   cli:
     name: CLI (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    # GitHub often has no macOS runner to give: the release goes out without that file then.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +105,7 @@ jobs:
           have=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME, but rust/Cargo.toml says $have"; exit 1; }
       - name: Build (release)
-        run: cargo build --release --locked -p mvf-cli -p mvf-remote -p mvf-egress -p mvf-display-host
+        run: cargo build --release --locked -p mvf-cli -p mvf-display-host
         env:
           # Shipped binaries without debug info (the repository profile keeps it for profiling).
           CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -111,7 +113,7 @@ jobs:
       - name: The Linux binaries start on Ubuntu 24.04 (glibc 2.39)
         if: runner.os == 'Linux'
         run: |
-          for b in mvf mvf-remote mvf-egress mvf-display-host; do
+          for b in mvf mvf-display-host; do
             need=$(grep -aoE 'GLIBC_2\.[0-9]+' "target/release/$b" | sort -Vu | tail -1)
             echo "$b needs $need"
             [ "$(printf '%s\nGLIBC_2.39\n' "$need" | sort -V | tail -1)" = GLIBC_2.39 ] || exit 1
@@ -123,7 +125,7 @@ jobs:
           $ext = if ($IsWindows) { ".exe" } else { "" }
           $stage = "stage/mvf-${{ github.ref_name }}-${{ matrix.label }}"
           New-Item -ItemType Directory -Force $stage | Out-Null
-          foreach ($b in "mvf", "mvf-remote", "mvf-egress", "mvf-display-host") { Copy-Item "target/release/$b$ext" $stage }
+          foreach ($b in "mvf", "mvf-display-host") { Copy-Item "target/release/$b$ext" $stage }
           Copy-Item ../LICENSE $stage
           Compress-Archive -Path $stage -DestinationPath "../mvf-${{ github.ref_name }}-${{ matrix.label }}.zip"
       - uses: actions/upload-artifact@v4
@@ -143,4 +145,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

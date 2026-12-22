@@ -12,9 +12,6 @@ nothing in the API is Rust-specific.
     python3 mvf_manage.py --endpoint PATH command NAME --id ID [--args JSON]
 
 Without --endpoint it uses the single runtime registered in the per-user runtime directory.
-Through an `mvf-remote` relay, over mutual TLS 1.3:
-
-    python3 mvf_manage.py --remote HOST:PORT --ca ca.pem --cert me.pem --key me.key status
 """
 
 import argparse
@@ -22,7 +19,6 @@ import glob
 import json
 import os
 import socket
-import ssl
 import sys
 
 API = 1
@@ -52,18 +48,8 @@ def registered():
 class Connection:
     """One connection: line-oriented JSON both ways."""
 
-    def __init__(self, endpoint, remote=None):
-        if remote is not None:
-            host, port = remote["address"].rsplit(":", 1)
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            context.minimum_version = ssl.TLSVersion.TLSv1_3
-            context.load_verify_locations(remote["ca"])
-            context.load_cert_chain(remote["cert"], remote["key"])
-            raw = socket.create_connection((host, int(port)))
-            self._sock = context.wrap_socket(raw, server_hostname=host)
-            self._read = self._sock.recv
-            self._write = self._sock.sendall
-        elif os.name == "nt":
+    def __init__(self, endpoint):
+        if os.name == "nt":
             self._file = open(endpoint, "r+b", buffering=0)
             self._read = self._file.read
             self._write = self._file.write
@@ -91,8 +77,8 @@ class Connection:
         return self.receive()
 
 
-def connect(endpoint, remote=None):
-    conn = Connection(endpoint, remote)
+def connect(endpoint):
+    conn = Connection(endpoint)
     reply = conn.request({"op": "hello", "api": [API], "client": "mvf-manage-py"})
     if not reply or reply.get("op") != "hello":
         raise SystemExit("refused: %s" % json.dumps(reply))
@@ -121,10 +107,6 @@ def show_status(snapshot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--endpoint")
-    parser.add_argument("--remote", help="an mvf-remote relay, HOST:PORT")
-    parser.add_argument("--ca")
-    parser.add_argument("--cert")
-    parser.add_argument("--key")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")
     status = sub.add_parser("status")
@@ -145,10 +127,7 @@ def main():
             print("%-8s %-24s %s" % (r["pid"], r["pipeline"], r["endpoint"]))
         return 0
 
-    if args.remote:
-        conn = connect(None, {"address": args.remote, "ca": args.ca, "cert": args.cert, "key": args.key})
-    else:
-        conn = connect(pick_endpoint(args))
+    conn = connect(pick_endpoint(args))
     if args.command == "command":
         request = {"op": "command", "id": args.id, "command": args.name, "args": json.loads(args.args)}
         if args.deadline_ms is not None:
@@ -185,7 +164,10 @@ def main():
                 print("[%s] %s" % (msg["seq"], json.dumps(entry)), flush=True)
         elif msg["op"] in ("gap", "snapshot"):
             print("%s %s" % (msg["op"], json.dumps({k: v for k, v in msg.items() if k != "snapshot"})), flush=True)
-        if args.until_stopped and msg.get("op") == "entry" and msg["entry"].get("status") == "stopped":
+        # A watcher that arrives after the end gets it in the snapshot; no entry will follow.
+        if args.until_stopped and (
+                (msg.get("op") == "entry" and msg["entry"].get("status") == "stopped")
+                or (msg.get("op") == "snapshot" and msg["snapshot"].get("status") == "stopped")):
             return 0
 
 

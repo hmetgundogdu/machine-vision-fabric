@@ -1,4 +1,4 @@
-//! Failure policy, backpressure and epoch checkpoints — parity with the .NET engine's
+//! Failure policy, backpressure and epoch checkpoints:
 //! `NodeFailurePolicy`, `BackpressurePolicy` and `CheckpointCoordinator`/`FileCheckpointStore`.
 //!
 //! - **Failure policy** (`onError`): `fail` ends the run; `skip` drops the node's outputs for the
@@ -319,7 +319,6 @@ pub(crate) fn restart_slot(
         config: &slot.config,
         generation,
         services: ctx.services,
-        network: slot.network.as_ref(),
         storage: &slot.storage,
         target: mvf_contract::Target::Cpu,
     })?;

@@ -1,10 +1,9 @@
-# Universal Node Contract for the Rust runtime (issue #10). The .NET engine keeps using module.json.
 apiVersion: mvf.dev/v1alpha1
 kind: NodeContract
 metadata:
   id: py.bench-numpy
   version: 1.0.0
-  description: Data-plane benchmark module (same module the .NET bench rig uses).
+  description: Data-plane benchmark module.
 spec:
   ports:
     inputs:
@@ -12,8 +11,8 @@ spec:
     outputs:
       - { name: class, channel: data, type: classification }
   artifacts:
-    - { backend: worker, runtime: python, entry: classifier.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: classifier.py }
   isolation:
     minimum: process
   execution:
-    maxParallelism: 4   # as module.json: computes a mean per frame, keeps no state
+    maxParallelism: 4   # computes a mean per frame, keeps no state

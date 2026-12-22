@@ -1,5 +1,5 @@
 //! Typed values the graph cannot compute (`value`, `select`): element types, shapes, and the JSON
-//! Schema subset the .NET engine enforces (`ControlValueType`, `JsonSchemaCheck`).
+//! Schema subset values are checked against (`ControlValueType`, `JsonSchemaCheck`).
 //!
 //! A value has an **element type** (`string | int | number | bool | json`) and a **shape**
 //! (`one | list`). Its port type in the contract is derived from both: scalars travel on `value`

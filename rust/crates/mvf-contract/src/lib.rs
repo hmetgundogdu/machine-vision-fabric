@@ -10,7 +10,7 @@
 //! - [`validate`] — semantic validation with stable error codes and field paths;
 //! - [`negotiate`] — backend capability negotiation (reject, never silently weaken).
 //!
-//! See `docs/rust-runtime/node-contract.md` for the specification.
+//! See `docs/reference/node-contract.md` for the specification.
 
 pub mod model;
 pub mod negotiate;
@@ -19,8 +19,8 @@ pub mod yaml;
 
 pub use model::*;
 pub use negotiate::{
-    BackendCapabilities, Cancellation, DisplaySupport, GrantSupport, NegotiatedPlacement,
-    NegotiationError, PlacementNote, Rejection, RejectionReason, StorageSupport, negotiate,
+    BackendCapabilities, Cancellation, DisplaySupport, NegotiatedPlacement, NegotiationError,
+    PlacementNote, Rejection, RejectionReason, StorageSupport, negotiate,
 };
 pub use validate::{
     ContractIssue, is_safe_mount_target, is_safe_relative_path, is_valid_digest, validate,
@@ -48,8 +48,29 @@ impl ContractError {
 }
 
 /// Parses and validates a node contract from YAML text with default limits.
+/// Where the last container runtime lives: said by every error about a container document.
+pub const CONTAINERS_REMOVED: &str = "MVF runs nodes as native processes. The last container runtime is on the branch `archive/container-runtime` of the MVF repository";
+
+/// Whether a contract names a container artifact.
+fn names_a_container(input: &str) -> bool {
+    yaml::parse_value(input, &yaml::YamlLimits::default())
+        .ok()
+        .and_then(|v| v["spec"]["artifacts"].as_array().cloned())
+        .is_some_and(|a| a.iter().any(|a| a["backend"] == "oci"))
+}
+
 pub fn parse_contract(input: &str) -> Result<NodeContract, ContractError> {
-    let contract: NodeContract = yaml::from_str(input, &yaml::YamlLimits::default())?;
+    let contract: NodeContract = match yaml::from_str(input, &yaml::YamlLimits::default()) {
+        Ok(contract) => contract,
+        Err(_) if names_a_container(input) => {
+            return Err(ContractError::Invalid(vec![ContractIssue {
+                code: "contract.containers-removed",
+                path: "spec.artifacts".into(),
+                message: format!("`backend: oci` is not supported: {CONTAINERS_REMOVED}"),
+            }]));
+        }
+        Err(e) => return Err(e.into()),
+    };
     let issues = validate(&contract);
     if issues.is_empty() {
         Ok(contract)

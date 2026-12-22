@@ -1,4 +1,3 @@
-# Universal Node Contract for the Rust runtime (issue #31). A model-driven inspection node that uses
 # only ordinary file I/O: it reads its model from the `model` mount (bind it to a digest-pinned
 # artifact), writes one inspection record per frame to `results` (a persistent volume) with an
 # atomic rename, and uses `tmp` scratch space. Where the mounts come from is the pipeline's choice.
@@ -15,7 +14,7 @@ spec:
     outputs:
       - { name: result, channel: data, type: json }
   artifacts:
-    - { backend: worker, runtime: python, entry: inspector.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: inspector.py }
   isolation:
     minimum: process
   lifecycle:
