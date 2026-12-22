@@ -37,7 +37,7 @@ fn package(dir: &Path, id: &str, binary: &str, display: &str) -> PathBuf {
     std::fs::write(
         pkg.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: view, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe}, protocol: 1 }} ]\n  isolation: {{ minimum: process }}\n  permissions:\n    display: {display}\n  presentation: {{ title: {id}, width: 320, height: 240 }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: view, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe} }} ]\n  isolation: {{ minimum: process }}\n  permissions:\n    display: {display}\n  presentation: {{ title: {id}, width: 320, height: 240 }}\n"
         ),
     )
     .expect("contract");
@@ -50,7 +50,7 @@ fn pipeline(contract: &Path, frames: u64, interval_ms: u64) -> (String, PathBuf)
     let id = pkg.file_name().expect("id").to_string_lossy().to_string();
     (
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: display }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 3, frames: {frames}, intervalMs: {interval_ms} }} }}\n    - {{ id: view, module: {id} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: view.frame }}\n      - {{ from: view.view, to: sink.json }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: display }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 3, frames: {frames}, intervalMs: {interval_ms} }} }}\n    - {{ id: view, module: {id} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: view.frame }}\n      - {{ from: view.view, to: sink.json }}\n"
         ),
         pkg.parent().expect("module root").to_path_buf(),
     )
@@ -254,7 +254,7 @@ fn a_display_host_crash_never_stops_the_pipeline_and_a_new_host_reattaches() {
         display: Arc::new(DisplayRegistry::new(&root)),
         ..HostServices::default()
     };
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: crash }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 48, channels: 3, frames: 300, intervalMs: 10 } }\n    - { id: preview, module: py.camera-preview }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: preview.frame }\n      - { from: preview.status, to: sink.json }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: crash }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 48, channels: 3, frames: 300, intervalMs: 10 } }\n    - { id: preview, module: py.camera-preview }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: preview.frame }\n      - { from: preview.status, to: sink.json }\n";
     let mut e = engine(
         &(text.to_string(), repo().join("modules")),
         &s,

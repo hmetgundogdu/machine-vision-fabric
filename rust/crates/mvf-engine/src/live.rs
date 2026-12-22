@@ -360,7 +360,6 @@ impl Engine {
                 config: &config,
                 generation,
                 services: &self.services,
-                network: slot.network.as_ref(),
                 storage: &slot.storage,
                 target: mvf_contract::Target::Cpu,
             })?

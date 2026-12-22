@@ -1594,29 +1594,31 @@ dependencies = [
 
 [[package]]
 name = "mvf-cli"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "clap",
  "ctrlc",
  "ed25519-dalek",
+ "flate2",
  "mvf-compute",
- "mvf-container",
  "mvf-contract",
  "mvf-engine",
  "mvf-graph",
  "mvf-management",
- "mvf-oci",
+ "mvf-remote",
  "mvf-storage",
  "mvf-worker",
  "ratatui",
+ "rustls",
  "serde",
  "serde_json",
  "tar",
+ "windows-service",
 ]
 
 [[package]]
 name = "mvf-compute"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-contract",
  "mvf-engine",
@@ -1628,23 +1630,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "mvf-container"
-version = "3.0.1"
-dependencies = [
- "mvf-contract",
- "mvf-display",
- "mvf-engine",
- "mvf-graph",
- "mvf-oci",
- "mvf-storage",
- "mvf-worker",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mvf-contract"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "saphyr-parser",
  "semver",
@@ -1656,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-display"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "crc32fast",
  "libc",
@@ -1669,13 +1656,14 @@ dependencies = [
 
 [[package]]
 name = "mvf-display-host"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "memmap2",
  "mvf-contract",
  "mvf-display",
  "mvf-engine",
  "mvf-graph",
+ "mvf-ipc",
  "mvf-memory",
  "mvf-worker",
  "serde_json",
@@ -1684,22 +1672,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "mvf-egress"
-version = "3.0.1"
-dependencies = [
- "clap",
- "mvf-engine",
- "mvf-graph",
- "mvf-management",
- "mvf-remote",
- "ring",
- "rustls",
- "serde_json",
-]
-
-[[package]]
 name = "mvf-engine"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-contract",
  "mvf-display",
@@ -1714,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-graph"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-contract",
  "regex",
@@ -1725,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-ipc"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "libc",
  "mvf-engine",
@@ -1738,13 +1712,14 @@ dependencies = [
 
 [[package]]
 name = "mvf-management"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "ed25519-dalek",
  "libc",
  "mvf-contract",
  "mvf-engine",
  "mvf-graph",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.11.2",
@@ -1753,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-memory"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "memmap2",
  "serde",
@@ -1761,25 +1736,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "mvf-oci"
-version = "3.0.1"
-dependencies = [
- "flate2",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tar",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "mvf-remote"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
- "clap",
- "libc",
- "mvf-engine",
- "mvf-graph",
  "mvf-management",
  "rcgen",
  "ring",
@@ -1791,20 +1750,20 @@ dependencies = [
 
 [[package]]
 name = "mvf-storage"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "libc",
  "mvf-contract",
- "mvf-oci",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "mvf-worker"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "libc",
  "mvf-contract",
@@ -1813,7 +1772,6 @@ dependencies = [
  "mvf-graph",
  "mvf-ipc",
  "mvf-memory",
- "mvf-oci",
  "mvf-storage",
  "serde",
  "serde_json",
@@ -4177,6 +4135,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4297,6 +4261,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

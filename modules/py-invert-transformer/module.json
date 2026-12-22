@@ -1,8 +1,0 @@
-{
-  "id": "py.invert-transformer",
-  "name": "Invert Transformer (Python)",
-  "version": "1.0.0",
-  "kind": "processor",
-  "runtime": "python",
-  "entry": "transformer.py"
-}

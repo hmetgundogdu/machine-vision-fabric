@@ -1,0 +1,95 @@
+---
+name: mvf
+description: Create, check and deploy a machine vision line with MVF (`mvf.yaml`, nodes in Python, C++ or C#). Use when asked to build or change an MVF project, bundle it, or manage lines on edge PCs.
+---
+
+# MVF projects
+
+**Never deploy to, stop or change a line on a real production PC without the user's explicit
+approval for that action.** That covers `mvf agent` with `--host`, and every `mvf fleet` command
+except `status`. Building, checking, running locally with a simulated camera and bundling are safe.
+
+## Make a line
+
+1. `mvf new <name>` creates a project that already runs.
+2. Edit `mvf.yaml` and one directory per node under `nodes/`.
+3. `mvf check --json` until `ok` is true. Each error has `file`, `line`, `code`, `message`.
+4. `mvf run --max-cycles 20 --json` and read the records.
+5. `mvf bundle --json` makes the file for the edge PC.
+
+Read the user docs instead of guessing: [mvf.yaml](../../docs/project.md),
+[write a node](../../docs/nodes.md), [bundle and deploy](../../docs/deploy.md),
+[agent](../../docs/agent.md), [JSON Schema](../../schemas/mvf.schema.json).
+
+## A three-node line
+
+Each block's first line names its file.
+
+```yaml
+# mvf.yaml
+name: part-check
+version: 1.0.0
+nodes:
+  camera:  { path: nodes/camera }
+  inspect: { path: nodes/inspect, config: { threshold: 0.5 } }
+  plc:     { path: nodes/plc }
+flow:
+  - camera -> inspect -> plc
+```
+
+```python
+# nodes/camera/main.py
+import time
+
+from mvf_sdk import node, Image
+
+
+@node
+def camera(fps: float = 5.0):
+    number = 0
+    while True:
+        value = 220 if number % 2 == 0 else 30
+        yield Image(bytes([value]) * (64 * 48), width=64, height=48)
+        number += 1
+        time.sleep(1 / fps)
+```
+
+```python
+# nodes/inspect/main.py
+from mvf_sdk import node, Image, Result
+
+
+@node
+def inspect(image: Image, threshold: float = 0.8) -> Result:
+    score = image.mean() / 255
+    return Result(ok=score > threshold, score=score)
+```
+
+```python
+# nodes/plc/main.py
+from mvf_sdk import node, log, Result
+
+
+@node
+def plc(result: Result) -> None:
+    log("OK" if result.ok else "REJECT")
+```
+
+A node that needs packages has a `pyproject.toml` next to `main.py`; `requirements.lock` is written
+for it. Keep preprocessing, inference and postprocessing in one node.
+
+## Error codes
+
+| Code | Meaning |
+|---|---|
+| `project.missing`, `project.yaml` | no `mvf.yaml`, or it is not valid |
+| `project.node-missing`, `project.file-missing`, `project.path-outside`, `project.node-kind` | a node's directory or program |
+| `project.declaration` | the node's signature cannot be read |
+| `python.environment` | interpreter or packages |
+| `config.unknown`, `config.type`, `config.required` | a node's config |
+| `flow.syntax`, `flow.unknown-node`, `flow.port`, `flow.no-fit`, `flow.ambiguous` | a connection |
+| `site.invalid` | the device's site file |
+| `graph.*` | the typed graph refused the result |
+| `bundle.failed` | packing |
+
+`mvf agent status --json` lists each line's `state`, `version`, camera and result rate.

@@ -21,7 +21,7 @@ fn linear(source_config: &str, middle: &str, max_cycles: Option<u64>) -> String 
         .map(|n| format!("  run: {{ maxCycles: {n} }}\n"))
         .unwrap_or_default();
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {source_config} }}\n    - {{ id: mid, {middle} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: sink.frame }}\n{run}"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {source_config} }}\n    - {{ id: mid, {middle} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: sink.frame }}\n{run}"
     )
 }
 
@@ -234,7 +234,7 @@ fn start_failure_is_reported_before_any_cycle() {
 
 #[test]
 fn control_edges_gate_execution_and_absence_propagates() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: g }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 2, height: 2, frames: 40 } }\n    - { id: gate, builtin: brightness-gate, config: { threshold: 128 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: cam.frame, to: sink.frame }\n    control:\n      - { from: gate.bright, to: sink.enable }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: g }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 2, height: 2, frames: 40 } }\n    - { id: gate, builtin: brightness-gate, config: { threshold: 128 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: cam.frame, to: sink.frame }\n    control:\n      - { from: gate.bright, to: sink.enable }\n";
     let recorder = Recorder::new();
     let mut e = engine(text, &recorder);
     let report = e.run(&RunOptions::default(), &mut NullObserver);
@@ -328,20 +328,20 @@ fn outputs_are_revalidated_against_the_declared_port_type() {
 
 #[test]
 fn unsupported_backend_fails_closed_at_build() {
-    let dir = std::env::temp_dir().join(format!("mvf-oci-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mvf-wasm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     std::fs::write(
-        dir.join("oci.yaml"),
-        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: { id: det, version: 1.0.0 }\nspec:\n  ports:\n    inputs: [ { name: frame, channel: data, type: frame } ]\n    outputs: [ { name: frame, channel: data, type: frame } ]\n  artifacts: [ { backend: oci, image: det:1, digest: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\" } ]\n  isolation: { minimum: sandbox }\n",
+        dir.join("wasm.yaml"),
+        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: { id: det, version: 1.0.0 }\nspec:\n  ports:\n    inputs: [ { name: frame, channel: data, type: frame } ]\n    outputs: [ { name: frame, channel: data, type: frame } ]\n  artifacts: [ { backend: wasm, module: det.wasm, digest: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\" } ]\n",
     )
     .expect("write");
     let graph = build_graph(
-        &linear("{}", "contract: oci.yaml", Some(1)),
+        &linear("{}", "contract: wasm.yaml", Some(1)),
         &HostResolver::new(&dir),
     )
     .expect("graph");
     let err = Engine::build(graph, &default_backends(), &HostServices::default())
-        .expect_err("no OCI backend");
+        .expect_err("no Wasm backend");
     assert_eq!(err.error.kind, NodeErrorKind::Unsupported);
     assert!(
         err.error

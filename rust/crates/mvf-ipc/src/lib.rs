@@ -17,6 +17,7 @@
 //! A v2 child answers with a binary `hello` frame carrying the token; a v1 child, which ignores the
 //! offer, answers with its JSON line. The engine tells them apart by the first byte.
 
+pub mod child;
 pub mod frame;
 pub mod msg;
 

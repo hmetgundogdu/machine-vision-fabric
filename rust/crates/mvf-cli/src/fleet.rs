@@ -1,0 +1,706 @@
+//! `mvf fleet`: every PC from one place.
+//!
+//! The server only keeps what each line of each PC should be. A PC's agent connects out to it,
+//! reports what is, and applies what differs; lines start, run and recover without the server, and
+//! it is never part of a production decision.
+//!
+//! ```text
+//! <dir>/fleet.json    devices, desired state, the last report of each, rollouts
+//! <dir>/bundles/      the versions to hand out, by digest
+//! <dir>/pki/          certificates and roles
+//! <dir>/audit.jsonl   who asked for what
+//! ```
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use clap::Subcommand;
+use mvf_management::preview::{base64, unbase64};
+use mvf_management::{Audit, Role};
+use mvf_remote::{AccessList, pki};
+use mvf_storage::Digest;
+use rustls::{ServerConnection, StreamOwned};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::line::now_ms;
+use super::remote::Remote;
+
+const PORT: u16 = 7444;
+const CHUNK: usize = 1024 * 1024;
+/// A PC not heard from for this long is offline.
+const OFFLINE: u64 = 30_000;
+/// How long a line must stay running on the new version before a rollout goes on.
+const SETTLE: u64 = 20_000;
+
+/// What one line of one PC should be.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Desired {
+    /// Counts changes; a PC applies each once.
+    pub revision: u64,
+    /// The bundle, by digest.
+    pub bundle: Option<String>,
+    pub previous: Option<String>,
+    pub running: bool,
+    /// The site config, when the server sets it.
+    pub site: Option<String>,
+}
+
+/// What a PC says about one line.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Reported {
+    pub state: String,
+    pub version: Option<String>,
+    pub config_version: usize,
+    /// The last revision it applied, and why that failed, if it did.
+    pub revision: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Device {
+    pub site: String,
+    pub os: String,
+    pub seen_ms: u64,
+    pub desired: BTreeMap<String, Desired>,
+    pub reported: BTreeMap<String, Reported>,
+}
+
+/// One PC at a time, the first alone: the next only after the one before is healthy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rollout {
+    pub line: String,
+    pub bundle: String,
+    pub waiting: Vec<String>,
+    pub done: Vec<String>,
+    pub current: Option<String>,
+    pub healthy_since_ms: Option<u64>,
+    pub stopped: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fleet {
+    pub devices: BTreeMap<String, Device>,
+    pub rollout: Option<Rollout>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FleetCommand {
+    /// Make the server's directory: certificate authority and server certificate.
+    Init {
+        dir: PathBuf,
+        #[arg(long = "name", required = true)]
+        names: Vec<String>,
+    },
+    /// Admit a PC and make its certificate (copy `ca.pem` and `clients/<device>.*` to it).
+    Enrol {
+        dir: PathBuf,
+        device: String,
+        #[arg(long, default_value = "")]
+        site: String,
+    },
+    /// Admit a person as `observer` or `operator`.
+    User {
+        dir: PathBuf,
+        name: String,
+        #[arg(long, value_parser = ["observer", "operator"])]
+        role: String,
+    },
+    /// Refuse a PC or a person from now on.
+    Revoke { dir: PathBuf, name: String },
+    /// Run the server.
+    Serve {
+        dir: PathBuf,
+        #[arg(long, default_value = "0.0.0.0:7444")]
+        listen: String,
+    },
+    /// Every PC and line: desired against actual.
+    Status(Where),
+    /// Start a line.
+    Start {
+        device: String,
+        line: String,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Stop a line.
+    Stop {
+        device: String,
+        line: String,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Set a line's site config from a file.
+    Config {
+        device: String,
+        line: String,
+        site: PathBuf,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Put a bundle on PCs, one first; stops by itself when health fails.
+    Rollout {
+        bundle: PathBuf,
+        #[arg(long = "to", required = true, value_delimiter = ',')]
+        devices: Vec<String>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Back to the version before, on one PC.
+    Rollback {
+        device: String,
+        line: String,
+        #[command(flatten)]
+        at: Where,
+    },
+}
+
+/// Which server a command is for.
+#[derive(Debug, clap::Args)]
+pub struct Where {
+    /// The fleet server (`host[:port]`).
+    #[arg(long)]
+    server: String,
+    /// Certificates (`ca.pem`, `clients/`).
+    #[arg(long)]
+    pki: PathBuf,
+    /// The client certificate to show.
+    #[arg(long = "as", default_value = "operator")]
+    identity: String,
+}
+
+fn load(dir: &Path) -> Result<Fleet, String> {
+    let file = dir.join("fleet.json");
+    match std::fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Fleet::default()),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
+}
+
+fn save(dir: &Path, fleet: &Fleet) -> Result<(), String> {
+    let file = dir.join("fleet.json");
+    let partial = dir.join("fleet.json.part");
+    let bytes = serde_json::to_vec_pretty(fleet).map_err(|e| e.to_string())?;
+    std::fs::write(&partial, bytes)
+        .and_then(|()| std::fs::rename(&partial, &file))
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Moves a rollout on, or stops it, from what the PCs report.
+pub fn advance(fleet: &mut Fleet, now: u64) {
+    let Some(mut rollout) = fleet.rollout.take() else {
+        return;
+    };
+    if rollout.stopped.is_none() {
+        if let Some(name) = rollout.current.clone() {
+            let device = fleet.devices.get(&name);
+            let desired = device.and_then(|d| d.desired.get(&rollout.line));
+            let reported = device.and_then(|d| d.reported.get(&rollout.line));
+            if let (Some(desired), Some(reported)) = (desired, reported)
+                && reported.revision >= desired.revision
+            {
+                if let Some(error) = &reported.error {
+                    rollout.stopped = Some(format!("{name}: {error}"));
+                } else if reported.state != "running" {
+                    // It applied and then fell over.
+                    if rollout.healthy_since_ms.is_some() {
+                        rollout.stopped =
+                            Some(format!("{name}: {} after the update", reported.state));
+                    }
+                } else {
+                    let since = *rollout.healthy_since_ms.get_or_insert(now);
+                    if now.saturating_sub(since) >= SETTLE {
+                        rollout.done.push(name);
+                        rollout.current = None;
+                        rollout.healthy_since_ms = None;
+                    }
+                }
+            }
+        }
+        if rollout.current.is_none() && rollout.stopped.is_none() && !rollout.waiting.is_empty() {
+            let name = rollout.waiting.remove(0);
+            if let Some(device) = fleet.devices.get_mut(&name) {
+                let line = device.desired.entry(rollout.line.clone()).or_default();
+                line.previous = line.bundle.replace(rollout.bundle.clone());
+                line.running = true;
+                line.revision += 1;
+                rollout.current = Some(name);
+            }
+        }
+    }
+    fleet.rollout = Some(rollout);
+}
+
+fn status_text(fleet: &Fleet, now: u64) -> String {
+    let mut out = format!(
+        "{:<16} {:<10} {:<8} {:<16} {:<10} {:<10} {:<7} {}",
+        "DEVICE", "SITE", "CONTACT", "LINE", "STATE", "VERSION", "CONFIG", "DESIRED"
+    );
+    for (name, device) in &fleet.devices {
+        let contact = if device.seen_ms == 0 {
+            "never".to_string()
+        } else if now.saturating_sub(device.seen_ms) > OFFLINE {
+            "offline".into()
+        } else {
+            "online".into()
+        };
+        let lines: std::collections::BTreeSet<&String> = device
+            .desired
+            .keys()
+            .chain(device.reported.keys())
+            .collect();
+        if lines.is_empty() {
+            out.push_str(&format!("\n{name:<16} {:<10} {contact:<8} -", device.site));
+        }
+        for line in lines {
+            let reported = device.reported.get(line).cloned().unwrap_or_default();
+            let desired = match device.desired.get(line) {
+                None => "-".to_string(),
+                Some(d) if reported.revision < d.revision => "pending".into(),
+                Some(_) if reported.error.is_some() => {
+                    format!(
+                        "failed: {}",
+                        reported
+                            .error
+                            .as_deref()
+                            .unwrap_or_default()
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                    )
+                }
+                Some(d) if d.running != (reported.state == "running") => {
+                    format!(
+                        "should be {}",
+                        if d.running { "running" } else { "stopped" }
+                    )
+                }
+                Some(_) => "as asked".into(),
+            };
+            out.push_str(&format!(
+                "\n{name:<16} {:<10} {contact:<8} {line:<16} {:<10} {:<10} {:<7} {desired}",
+                device.site,
+                reported.state,
+                reported.version.as_deref().unwrap_or("-"),
+                reported.config_version,
+            ));
+        }
+    }
+    if let Some(r) = &fleet.rollout {
+        out.push_str(&format!(
+            "\nrollout of {}: {} done, on {}, {} waiting{}",
+            r.line,
+            r.done.len(),
+            r.current.as_deref().unwrap_or("none"),
+            r.waiting.len(),
+            r.stopped
+                .as_ref()
+                .map(|s| format!("; STOPPED: {s}"))
+                .unwrap_or_default()
+        ));
+    }
+    out
+}
+
+struct Server {
+    dir: PathBuf,
+    fleet: Mutex<Fleet>,
+    audit: Audit,
+}
+
+impl Server {
+    fn bundle_path(&self, digest: &str) -> Result<PathBuf, String> {
+        let digest = Digest::parse(digest)?;
+        Ok(self.dir.join("bundles").join(digest.hex()))
+    }
+
+    /// A PC's report; the reply is what its lines should be.
+    fn report(&self, device: &str, request: &Value) -> Result<Value, String> {
+        let mut fleet = self.fleet.lock().map_err(|e| e.to_string())?;
+        let known = fleet
+            .devices
+            .get_mut(device)
+            .ok_or_else(|| format!("`{device}` is not enrolled as a PC"))?;
+        known.seen_ms = now_ms();
+        known.os = request["os"].as_str().unwrap_or_default().into();
+        known.reported =
+            serde_json::from_value(request["lines"].clone()).map_err(|e| e.to_string())?;
+        let desired = known.desired.clone();
+        advance(&mut fleet, now_ms());
+        save(&self.dir, &fleet)?;
+        Ok(json!({"ok": true, "desired": desired}))
+    }
+
+    fn handle(&self, who: &str, role: Role, request: &Value) -> Result<Value, String> {
+        let op = request["op"].as_str().unwrap_or_default();
+        match op {
+            "report" => return self.report(who, request),
+            "fetch" => {
+                let path = self.bundle_path(request["bundle"].as_str().unwrap_or_default())?;
+                let offset = request["offset"].as_u64().unwrap_or(0);
+                let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset))
+                    .map_err(|e| e.to_string())?;
+                let mut chunk = Vec::new();
+                file.take(CHUNK as u64)
+                    .read_to_end(&mut chunk)
+                    .map_err(|e| e.to_string())?;
+                let signature = std::fs::read_to_string(super::bundle::signature_of(&path)).ok();
+                return Ok(json!({"ok": true, "data": base64(&chunk), "signature": signature}));
+            }
+            _ => {}
+        }
+        let text = |s: String| Ok(json!({"ok": true, "text": s}));
+        if op == "status" {
+            let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
+            return text(status_text(&fleet, now_ms()));
+        }
+        if role < Role::Operator {
+            return Err(format!("`{op}` needs the operator role"));
+        }
+        // A person, never a PC, changes what PCs should be.
+        let mut fleet = self.fleet.lock().map_err(|e| e.to_string())?;
+        if fleet.devices.contains_key(who) {
+            return Err("a PC's certificate cannot give orders".into());
+        }
+        let field = |k: &str| request[k].as_str().unwrap_or_default().to_string();
+        if op == "upload" {
+            let path = self.bundle_path(&field("bundle"))?;
+            std::fs::create_dir_all(self.dir.join("bundles")).map_err(|e| e.to_string())?;
+            let bytes = unbase64(&field("data")).ok_or("data is not base64")?;
+            let offset = request["offset"].as_u64().unwrap_or(0);
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(offset == 0)
+                .open(&path)
+                .map_err(|e| e.to_string())?;
+            std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset))
+                .and_then(|_| file.write_all(&bytes))
+                .map_err(|e| e.to_string())?;
+            if let Some(signature) = request["signature"].as_str() {
+                std::fs::write(super::bundle::signature_of(&path), signature)
+                    .map_err(|e| e.to_string())?;
+            }
+            return text("received".into());
+        }
+        let done = if op == "rollout" {
+            let path = self.bundle_path(&field("bundle"))?;
+            let manifest = super::bundle::read(&path, None)?;
+            let devices: Vec<String> =
+                serde_json::from_value(request["devices"].clone()).map_err(|e| e.to_string())?;
+            if let Some(unknown) = devices.iter().find(|d| !fleet.devices.contains_key(*d)) {
+                return Err(format!("`{unknown}` is not enrolled"));
+            }
+            fleet.rollout = Some(Rollout {
+                line: manifest.id.clone(),
+                bundle: field("bundle"),
+                waiting: devices,
+                done: Vec::new(),
+                current: None,
+                healthy_since_ms: None,
+                stopped: None,
+            });
+            advance(&mut fleet, now_ms());
+            format!("rolling out {} {}", manifest.id, manifest.version)
+        } else {
+            let (device, line) = (field("device"), field("line"));
+            let target = fleet
+                .devices
+                .get_mut(&device)
+                .ok_or_else(|| format!("`{device}` is not enrolled"))?
+                .desired
+                .entry(line.clone())
+                .or_default();
+            match op {
+                "start" => target.running = true,
+                "stop" => target.running = false,
+                "config" => target.site = Some(field("site")),
+                "rollback" => {
+                    let previous = target.previous.take().ok_or("no earlier version")?;
+                    target.previous = target.bundle.replace(previous);
+                }
+                other => return Err(format!("unknown request `{other}`")),
+            }
+            target.revision += 1;
+            format!("{device}/{line}: {op} asked")
+        };
+        save(&self.dir, &fleet)?;
+        self.audit
+            .record(json!({"event": "command", "who": who, "op": op, "device": field("device"), "line": field("line")}));
+        text(done)
+    }
+
+    fn serve(&self, tls: Arc<rustls::ServerConfig>, tcp: TcpStream) -> std::io::Result<()> {
+        tcp.set_read_timeout(Some(Duration::from_secs(300)))?;
+        tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
+        let connection = ServerConnection::new(tls).map_err(std::io::Error::other)?;
+        let mut stream = BufReader::new(StreamOwned::new(connection, tcp));
+        loop {
+            let mut line = String::new();
+            if (&mut stream).take(8 << 20).read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            let admitted = stream
+                .get_ref()
+                .conn
+                .peer_certificates()
+                .and_then(|c| c.first())
+                .and_then(|c| {
+                    AccessList::load(&self.dir.join("pki/access.json"))
+                        .ok()?
+                        .admit(&pki::fingerprint(c))
+                        .ok()
+                });
+            let reply = match admitted {
+                None => json!({"ok": false, "text": "this certificate is refused"}),
+                Some((who, role)) => serde_json::from_str(&line)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| self.handle(&who, role, &r))
+                    .unwrap_or_else(|e| json!({"ok": false, "text": e})),
+            };
+            let out = stream.get_mut();
+            out.write_all(format!("{reply}\n").as_bytes())?;
+            out.flush()?;
+        }
+    }
+}
+
+fn serve(dir: &Path, listen: &str) -> Result<(), String> {
+    let pki = dir.join("pki");
+    let tls = mvf_remote::tls::server(
+        &pki.join("ca.pem"),
+        &pki.join("server.pem"),
+        &pki.join("server.key"),
+    )
+    .map_err(|e| format!("{}: {e}", pki.display()))?;
+    let server = Arc::new(Server {
+        dir: dir.to_path_buf(),
+        fleet: Mutex::new(load(dir)?),
+        audit: Audit::open(&dir.join("audit.jsonl")).map_err(|e| e.to_string())?,
+    });
+    let listener = TcpListener::bind(listen).map_err(|e| format!("{listen}: {e}"))?;
+    eprintln!("fleet server on {listen}");
+    // Rollouts move on by the clock too.
+    let ticking = server.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            if let Ok(mut fleet) = ticking.fleet.lock() {
+                advance(&mut fleet, now_ms());
+                let _ = save(&ticking.dir, &fleet);
+            }
+        }
+    });
+    for tcp in listener.incoming() {
+        let Ok(tcp) = tcp else { continue };
+        let (server, tls) = (server.clone(), tls.clone());
+        std::thread::spawn(move || {
+            let _ = server.serve(tls, tcp);
+        });
+    }
+    Ok(())
+}
+
+/// The server changes only while it is not running: enrolment edits its files directly.
+fn admit(dir: &Path, name: &str, role: Role) -> Result<String, String> {
+    let (from, to) = pki::validity(397);
+    let issued =
+        pki::issue(&dir.join("pki"), name, Some(role), from, to).map_err(|e| e.to_string())?;
+    Ok(format!("{} {}", issued.cert.display(), issued.fingerprint))
+}
+
+pub fn address(server: &str) -> String {
+    if server
+        .rsplit_once(':')
+        .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
+    {
+        server.to_string()
+    } else {
+        format!("{server}:{PORT}")
+    }
+}
+
+/// Asks the server and returns its text.
+fn ask(at: &Where, request: &Value) -> Result<String, String> {
+    let remote = Remote::connect(&address(&at.server), &at.pki, &at.identity)?;
+    say(&remote, request)
+}
+
+fn say(remote: &Remote, request: &Value) -> Result<String, String> {
+    let reply = remote.call(request)?;
+    let text = reply["text"].as_str().unwrap_or_default().to_string();
+    if reply["ok"] == true {
+        Ok(text)
+    } else {
+        Err(text)
+    }
+}
+
+fn run_command(command: FleetCommand) -> Result<String, String> {
+    let line_op = |at: &Where, op: &str, device: String, line: String| {
+        ask(at, &json!({"op": op, "device": device, "line": line}))
+    };
+    match command {
+        FleetCommand::Init { dir, names } => {
+            pki::init(&dir.join("pki"), &names).map_err(|e| e.to_string())?;
+            Ok(format!("{}: ready for `mvf fleet enrol`", dir.display()))
+        }
+        FleetCommand::Enrol { dir, device, site } => {
+            let mut fleet = load(&dir)?;
+            fleet.devices.entry(device.clone()).or_default().site = site;
+            save(&dir, &fleet)?;
+            admit(&dir, &device, Role::Observer)
+        }
+        FleetCommand::User { dir, name, role } => {
+            admit(&dir, &name, Role::parse(&role).ok_or("unknown role")?)
+        }
+        FleetCommand::Revoke { dir, name } => {
+            let file = dir.join("pki/access.json");
+            let mut list = AccessList::load(&file).map_err(|e| e.to_string())?;
+            let n = list.revoke(&name);
+            list.save(&file).map_err(|e| e.to_string())?;
+            Ok(format!("{n} certificate(s) revoked"))
+        }
+        FleetCommand::Serve { dir, listen } => serve(&dir, &listen).map(|()| String::new()),
+        FleetCommand::Status(at) => ask(&at, &json!({"op": "status"})),
+        FleetCommand::Start { device, line, at } => line_op(&at, "start", device, line),
+        FleetCommand::Stop { device, line, at } => line_op(&at, "stop", device, line),
+        FleetCommand::Rollback { device, line, at } => line_op(&at, "rollback", device, line),
+        FleetCommand::Config {
+            device,
+            line,
+            site,
+            at,
+        } => {
+            let text =
+                std::fs::read_to_string(&site).map_err(|e| format!("{}: {e}", site.display()))?;
+            ask(
+                &at,
+                &json!({"op": "config", "device": device, "line": line, "site": text}),
+            )
+        }
+        FleetCommand::Rollout {
+            bundle,
+            devices,
+            at,
+        } => {
+            let bytes = std::fs::read(&bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+            let digest = Digest::of(&bytes).to_string();
+            let signature = std::fs::read_to_string(super::bundle::signature_of(&bundle)).ok();
+            let remote = Remote::connect(&address(&at.server), &at.pki, &at.identity)?;
+            for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
+                say(
+                    &remote,
+                    &json!({"op": "upload", "bundle": digest, "offset": i * CHUNK, "data": base64(chunk), "signature": signature}),
+                )?;
+            }
+            say(
+                &remote,
+                &json!({"op": "rollout", "bundle": digest, "devices": devices}),
+            )
+        }
+    }
+}
+
+pub fn run(command: FleetCommand) -> ExitCode {
+    match run_command(command) {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => super::fail(1, e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fleet_of(n: usize) -> Fleet {
+        let mut fleet = Fleet::default();
+        let names: Vec<String> = (1..=n).map(|i| format!("pc-{i}")).collect();
+        for name in &names {
+            fleet.devices.insert(name.clone(), Device::default());
+        }
+        fleet.rollout = Some(Rollout {
+            line: "line".into(),
+            bundle: "sha256:new".into(),
+            waiting: names,
+            done: Vec::new(),
+            current: None,
+            healthy_since_ms: None,
+            stopped: None,
+        });
+        fleet
+    }
+
+    fn report(fleet: &mut Fleet, device: &str, state: &str, error: Option<&str>) {
+        let d = fleet.devices.get_mut(device).expect("device");
+        let revision = d.desired["line"].revision;
+        d.reported.insert(
+            "line".into(),
+            Reported {
+                state: state.into(),
+                revision,
+                error: error.map(str::to_string),
+                ..Reported::default()
+            },
+        );
+    }
+
+    #[test]
+    fn a_bad_version_stops_at_the_first_pc() {
+        let mut fleet = fleet_of(5);
+        advance(&mut fleet, 0);
+        report(&mut fleet, "pc-1", "running", Some("rolled back"));
+        advance(&mut fleet, 1);
+        advance(&mut fleet, 1_000_000);
+        let rollout = fleet.rollout.as_ref().expect("rollout");
+        assert!(
+            rollout
+                .stopped
+                .as_deref()
+                .is_some_and(|s| s.contains("pc-1"))
+        );
+        assert_eq!(rollout.waiting.len(), 4);
+        let touched = fleet
+            .devices
+            .values()
+            .filter(|d| !d.desired.is_empty())
+            .count();
+        assert_eq!(touched, 1);
+    }
+
+    #[test]
+    fn a_healthy_version_reaches_every_pc_one_after_another() {
+        let mut fleet = fleet_of(5);
+        let mut now = 0;
+        advance(&mut fleet, now);
+        for i in 1..=5 {
+            let name = format!("pc-{i}");
+            assert_eq!(
+                fleet.rollout.as_ref().and_then(|r| r.current.clone()),
+                Some(name.clone())
+            );
+            report(&mut fleet, &name, "running", None);
+            advance(&mut fleet, now);
+            now += SETTLE;
+            advance(&mut fleet, now);
+        }
+        let rollout = fleet.rollout.as_ref().expect("rollout");
+        assert_eq!(rollout.done.len(), 5);
+        assert!(rollout.stopped.is_none() && rollout.current.is_none());
+    }
+}

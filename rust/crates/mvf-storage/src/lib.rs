@@ -3,7 +3,7 @@
 //! MVF owns the declaration, binding, authorization, provisioning, lifecycle and accounting of a
 //! node's filesystem; the operating system does every read and write. There is no file proxy and
 //! no file API: a node opens `MVF_VOLUME_<NAME>` (a worker, a host path) or its mount target (an
-//! OCI node, a kernel bind or tmpfs) with `open()`, `pathlib`, `std::fs` or OpenCV.
+//! node) with `open()`, `pathlib`, `std::fs` or OpenCV.
 //!
 //! ```text
 //! <root>/volumes/<pipeline>/<volume>/data/        persistent and shared volumes (retained)
@@ -17,12 +17,15 @@
 //! Persistent data is never removed by a node stopping, being replaced or the engine exiting; only
 //! an explicit [`delete_volume`] removes it.
 
+mod blobs;
+
+pub use blobs::{Blobs, Digest};
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use mvf_contract::{BoundMount, MountAccess, MountKind, VolumeKind};
-use mvf_oci::{ContentStore, Digest};
 use serde::Serialize;
 
 /// Storage errors. Every one fails the node's start closed.
@@ -479,8 +482,8 @@ impl StorageService {
         let file = &pinned.file;
         let digest = Digest::parse(&pinned.digest).map_err(|e| fail(e.to_string()))?;
         let store_dir = self.root.join("artifacts");
-        let store = ContentStore::open(&store_dir).map_err(|e| fail(e.to_string()))?;
-        if !store.has(&digest) {
+        let store = Blobs::open(&store_dir).map_err(|e| fail(e.to_string()))?;
+        if !store.path(&digest).is_file() {
             let package = package_dir.ok_or_else(|| {
                 fail("artifact files resolve against the pipeline package; none is known".into())
             })?;
@@ -504,16 +507,14 @@ impl StorageService {
             }
             let reader = fs::File::open(&src).map_err(io(&src))?;
             store
-                .put_verified(&digest, Some(meta.len()), reader)
+                .put(&digest, reader)
                 .map_err(|e| fail(e.to_string()))?;
         } else if std::env::var_os("MVF_STORAGE_VERIFY").is_some_and(|v| v == "always") {
             // Verified once on import (the blob is read-only and content-addressed); re-hashing on
             // every start is opt-in because it costs a full read of the model.
-            store
-                .verify_blob(&digest)
-                .map_err(|e| fail(e.to_string()))?;
+            store.verify(&digest).map_err(|e| fail(e.to_string()))?;
         }
-        let blob = store.blob_path(&digest);
+        let blob = store.path(&digest);
         set_read_only(&blob);
         let name = Path::new(file)
             .file_name()

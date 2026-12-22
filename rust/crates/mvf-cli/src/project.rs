@@ -1,539 +1,849 @@
-//! `mvf up` / `mvf down`: a whole line from one file, `mvf.yaml`.
+//! A project: the one `mvf.yaml` a user writes, compiled to the typed pipeline the engine runs.
 //!
-//! The file names what a line needs besides its pipeline: images, module contracts, the files behind
-//! artifact volumes, and who may watch. `up` does the steps an integrator would type one by one —
-//! import what is new, pin digests, deploy, serve the stream — through the same code as
-//! `mvf image`, `mvf module` and `mvf deploy`, so it adds no second way of running anything.
+//! Nothing here runs a graph. The nodes declare their own ports and config (the SDK prints them,
+//! `node.yaml` overrides), `flow` is turned into typed edges, and the result goes through the same
+//! validation as any other pipeline.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, Seek, SeekFrom};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
 
-use mvf_contract::VolumeKind;
-use mvf_graph::PipelineDocument;
-use mvf_oci::{ContentStore, Digest, ImageRecord, Platform};
+use mvf_contract::{Channel, ContractError, NodeContract, parse_contract, yaml};
+use mvf_engine::HostResolver;
+use mvf_graph::{ContractResolver, PipelineDocument};
+use mvf_worker::NodeEnv;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
-use super::{bundle, deploy, module};
+use super::pyenv;
 
-/// The project file `mvf up` looks for.
+/// The project file.
 pub const PROJECT_FILE: &str = "mvf.yaml";
 
-#[derive(Debug, Clone, Deserialize)]
+/// A node's Python file.
+const PYTHON_ENTRY: &str = "main.py";
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Project {
-    /// The deployment's name (`mvf deploy …` knows it by this).
+struct File {
     name: String,
-    /// The pipeline, relative to this file like every path here.
-    pipeline: PathBuf,
-    /// Image name -> OCI layout or archive.
+    version: String,
+    nodes: BTreeMap<String, Map<String, Value>>,
+    flow: Vec<String>,
     #[serde(default)]
-    images: BTreeMap<String, PathBuf>,
-    /// The project's own command that produces `images` (any OCI builder). MVF does not build images.
+    volumes: Vec<Value>,
+    /// Run settings, as in a pipeline (`maxCycles`, `checkpoint`, …).
     #[serde(default)]
-    build: Vec<String>,
-    /// Module contracts, or directories of them. They go before published modules.
-    #[serde(default)]
-    modules: Vec<PathBuf>,
-    /// File in an artifact volume -> where it is here. Its digest is pinned by `up`.
-    #[serde(default)]
-    files: BTreeMap<String, PathBuf>,
-    /// Node -> config fields that differ from the pipeline's.
-    #[serde(default)]
-    config: BTreeMap<String, Map<String, Value>>,
-    /// More `mvf run` arguments, such as `--mode pipelined`.
-    #[serde(default)]
-    run: Vec<String>,
+    run: Option<Value>,
     /// Who may watch. Nothing is published without it.
     #[serde(default)]
     egress: Option<Egress>,
+    /// What the host must have (driver, …); written into the bundle.
+    #[serde(default)]
+    requires: BTreeMap<String, String>,
 }
 
+/// A device's own config, outside the bundle: `nodes.<node>.config`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Site {
+    #[serde(default)]
+    nodes: BTreeMap<String, SiteNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteNode {
+    #[serde(default)]
+    config: Map<String, Value>,
+}
+
+/// The `egress` section: which outputs a run may publish on its local endpoint.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Egress {
+pub struct Egress {
     /// Nodes whose outputs may leave the runtime; every node's state does.
     #[serde(default)]
-    nodes: Vec<String>,
-    /// `tcp://`, `ws://`, `tcps://` or `wss://` addresses for `mvf-egress`.
-    listen: Vec<String>,
-    /// More `mvf-egress serve` arguments, such as `--pki DIR`.
-    #[serde(default)]
-    args: Vec<String>,
+    pub nodes: Vec<String>,
 }
 
-fn load(file: &Path) -> Result<(Project, PathBuf), String> {
-    let text = std::fs::read_to_string(file).map_err(|e| {
+/// Contracts the project's nodes declared, in front of the host's builtins.
+#[derive(Debug)]
+pub struct ProjectResolver {
+    contracts: BTreeMap<String, (String, NodeContract)>,
+    host: HostResolver,
+}
+
+impl ContractResolver for ProjectResolver {
+    fn builtin(&self, name: &str) -> Option<NodeContract> {
+        self.host.builtin(name)
+    }
+
+    fn file(&self, path: &str) -> Result<(String, NodeContract), ContractError> {
+        self.host.file(path)
+    }
+
+    fn module(&self, id: &str) -> Result<(String, NodeContract), ContractError> {
+        match self.contracts.get(id) {
+            Some(found) => Ok(found.clone()),
+            None => self.host.module(id),
+        }
+    }
+}
+
+/// A compiled project.
+#[derive(Debug)]
+pub struct Compiled {
+    /// The pipeline document.
+    pub pipeline: PipelineDocument,
+    /// Resolves the pipeline's nodes.
+    pub resolver: ProjectResolver,
+    /// The environment of every node that is a program.
+    pub node_env: BTreeMap<String, NodeEnv>,
+    /// The `egress` section.
+    pub egress: Option<Egress>,
+    /// The project's version.
+    pub version: String,
+    /// The `requires` section.
+    pub requires: BTreeMap<String, String>,
+    /// Entry point of every node with a `path`, relative to the project.
+    pub entries: BTreeMap<String, String>,
+    /// How long the line may take to become ready.
+    pub ready_seconds: u64,
+}
+
+/// Whether `path` names a project (a directory, or an `mvf.yaml`) rather than a pipeline file.
+pub fn file_of(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        return Some(path.join(PROJECT_FILE));
+    }
+    (path.file_name()? == PROJECT_FILE).then(|| path.to_path_buf())
+}
+
+/// One mistake: where it is, a stable code, and what to do.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Diagnostic {
+    pub file: String,
+    pub line: usize,
+    pub code: String,
+    pub message: String,
+}
+
+/// Every mistake found, printed as `file:line: what; how to fix it [code]`.
+#[derive(Debug)]
+pub struct Diagnostics(pub Vec<Diagnostic>);
+
+impl std::fmt::Display for Diagnostics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lines: Vec<String> = self
+            .0
+            .iter()
+            .map(|d| format!("{}:{}: {} [{}]", d.file, d.line, d.message, d.code))
+            .collect();
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl From<Diagnostics> for String {
+    fn from(d: Diagnostics) -> String {
+        d.to_string()
+    }
+}
+
+/// A mistake that is not at a place inside the file.
+fn whole(file: &Path, code: &str, message: impl std::fmt::Display) -> Diagnostics {
+    Diagnostics(vec![Diagnostic {
+        file: file.display().to_string(),
+        line: 1,
+        code: code.into(),
+        message: message.to_string(),
+    }])
+}
+
+struct Report<'a> {
+    file: &'a Path,
+    text: &'a str,
+    errors: Vec<Diagnostic>,
+}
+
+impl Report<'_> {
+    fn at(&mut self, path: &[&str], code: &str, message: impl std::fmt::Display) {
+        // The value itself may be what is missing: fall back to the closest line that exists.
+        let line = (0..=path.len())
+            .rev()
+            .find_map(|n| yaml::line_of(self.text, &path[..n]))
+            .unwrap_or(1);
+        self.errors.push(Diagnostic {
+            file: self.file.display().to_string(),
+            line,
+            code: code.into(),
+            message: message.to_string(),
+        });
+    }
+
+    fn done(&mut self) -> Result<(), Diagnostics> {
+        if self.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Diagnostics(std::mem::take(&mut self.errors)))
+        }
+    }
+}
+
+/// What a node says about itself (`mvf_sdk`, or a program answering `MVF_DESCRIBE=1`).
+#[derive(Debug, Deserialize)]
+struct Declaration {
+    #[serde(default)]
+    inputs: Vec<Port>,
+    #[serde(default)]
+    outputs: Vec<Port>,
+    /// Absent: the program declares no config, so it is passed through unchecked.
+    config: Option<BTreeMap<String, Field>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Port {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default = "yes")]
+    required: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct Field {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    required: bool,
+}
+
+impl Field {
+    fn accepts(&self, value: &Value) -> bool {
+        match self.kind.as_str() {
+            "number" => value.is_number(),
+            "integer" => value.is_i64() || value.is_u64(),
+            "string" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            _ => true,
+        }
+    }
+}
+
+/// Asks the node program for its declaration.
+fn declaration(mut command: Command) -> Result<Declaration, String> {
+    let out = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let tail = || {
+        let lines: Vec<&str> = stderr.lines().collect();
+        lines[lines.len().saturating_sub(12)..].join("\n")
+    };
+    if !out.status.success() {
+        return Err(format!("it failed ({}):\n{}", out.status, tail()));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(text.lines().last().unwrap_or_default()).map_err(|e| {
         format!(
-            "{}: {e}\n`mvf up` starts the project of the current directory; name another with --file",
-            file.display()
+            "it did not print a declaration ({e}); add `node.yaml`\n{}",
+            tail()
+        )
+    })
+}
+
+fn contract_of(id: &str, version: &str, d: &Declaration, runtime: &str, entry: &str) -> Value {
+    let port = |p: &Port, input: bool| {
+        let mut v = json!({ "name": p.name, "channel": "data", "type": p.kind });
+        if input && !p.required {
+            v["required"] = json!(false);
+        }
+        v
+    };
+    let mut ports = Map::new();
+    if !d.inputs.is_empty() {
+        ports.insert(
+            "inputs".into(),
+            d.inputs.iter().map(|p| port(p, true)).collect(),
+        );
+    }
+    if !d.outputs.is_empty() {
+        ports.insert(
+            "outputs".into(),
+            d.outputs.iter().map(|p| port(p, false)).collect(),
+        );
+    }
+    json!({
+        "apiVersion": "mvf.dev/v1alpha1",
+        "kind": "NodeContract",
+        "metadata": { "id": id, "version": version },
+        "spec": {
+            "ports": ports,
+            "artifacts": [ { "backend": "worker", "runtime": runtime, "entry": entry } ],
+            "lifecycle": { "readinessTimeoutMs": 60000 },
+        },
+    })
+}
+
+/// One node of the project, resolved.
+struct Node {
+    /// `None` for a primitive: its ports depend on the edges.
+    contract: Option<NodeContract>,
+    loops: bool,
+}
+
+struct Builder<'a> {
+    dir: PathBuf,
+    file: &'a File,
+    report: Report<'a>,
+    contracts: BTreeMap<String, (String, NodeContract)>,
+    node_env: BTreeMap<String, NodeEnv>,
+    entries: BTreeMap<String, String>,
+    /// The interpreter and SDK, looked for once.
+    python: Option<Result<(OsString, PathBuf), String>>,
+}
+
+impl Builder<'_> {
+    fn python(&mut self) -> Result<(OsString, PathBuf), String> {
+        let dir = &self.dir;
+        self.python
+            .get_or_insert_with(|| Ok((pyenv::interpreter(dir)?, pyenv::sdk(dir)?)))
+            .clone()
+    }
+
+    /// The contract and environment of a node with a `path`.
+    fn program(
+        &mut self,
+        id: &str,
+        path: &str,
+        run: Option<&str>,
+        config: &Map<String, Value>,
+    ) -> Option<NodeContract> {
+        let at = ["nodes", id, "path"];
+        if !mvf_contract::validate::is_safe_relative_path(path) {
+            self.report.at(
+                &at,
+                "project.path-outside",
+                format!("`{path}` leaves the project; use a relative path inside it"),
+            );
+            return None;
+        }
+        let home = self.dir.join(path);
+        if !home.is_dir() {
+            self.report.at(
+                &at,
+                "project.node-missing",
+                format!("node `{id}`: there is no directory `{path}`; create it or correct `path`"),
+            );
+            return None;
+        }
+        let entry = match run {
+            Some(run) => {
+                let with_suffix = format!("{run}{}", std::env::consts::EXE_SUFFIX);
+                if home.join(run).is_file() {
+                    run.to_string()
+                } else if home.join(&with_suffix).is_file() {
+                    with_suffix
+                } else {
+                    self.report.at(
+                        &["nodes", id, "run"],
+                        "project.file-missing",
+                        format!("node `{id}`: there is no file `{path}/{run}`; build it first or correct `run`"),
+                    );
+                    return None;
+                }
+            }
+            None if home.join(PYTHON_ENTRY).is_file() => PYTHON_ENTRY.to_string(),
+            None => {
+                self.report.at(
+                    &at,
+                    "project.file-missing",
+                    format!("node `{id}`: `{path}` has no `{PYTHON_ENTRY}`; add it, or name the program with `run`"),
+                );
+                return None;
+            }
+        };
+        let python = entry.ends_with(".py");
+        let mut env = NodeEnv {
+            env: vec![("MVF_PROJECT_DIR".into(), self.dir.clone().into())],
+            ..NodeEnv::default()
+        };
+        if python {
+            let prepared = self.python().and_then(|(interpreter, sdk)| {
+                let venv = self.dir.join(".mvf").join("env").join(id);
+                let site = pyenv::prepare(&interpreter, &home, &venv)?;
+                Ok((interpreter, sdk, site))
+            });
+            match prepared {
+                Ok((interpreter, sdk, site)) => {
+                    env.python = Some(interpreter);
+                    env.python_path = site.into_iter().chain([sdk]).collect();
+                }
+                Err(e) => {
+                    self.report
+                        .at(&at, "python.environment", format!("node `{id}`: {e}"));
+                    return None;
+                }
+            }
+        }
+        // The virtual file the engine resolves `entry` against.
+        let source = home.join("mvf.node").display().to_string();
+        let written = home.join("node.yaml");
+        let contract = if written.is_file() {
+            std::fs::read_to_string(&written)
+                .map_err(|e| e.to_string())
+                .and_then(|t| parse_contract(&t).map_err(|e| e.to_string()))
+                .map(|mut c| {
+                    c.metadata.id = id.to_string();
+                    c
+                })
+                .map_err(|e| format!("{}: {e}", written.display()))
+        } else {
+            let command = if python {
+                let mut c = Command::new(env.python.clone().unwrap_or_default());
+                c.args(["-m", "mvf_sdk.host"])
+                    .arg(home.join(&entry))
+                    .arg("--describe")
+                    .env(
+                        "PYTHONPATH",
+                        std::env::join_paths(&env.python_path).unwrap_or_default(),
+                    );
+                c
+            } else {
+                let mut c = Command::new(home.join(&entry));
+                c.env("MVF_DESCRIBE", "1");
+                c
+            };
+            declaration(command).and_then(|d| {
+                self.check_config(id, &d, config);
+                let runtime = if python { "python-node" } else { "executable" };
+                let contract = contract_of(id, &self.file.version, &d, runtime, &entry);
+                parse_contract(&contract.to_string()).map_err(|e| e.to_string())
+            })
+        };
+        match contract {
+            Ok(contract) => {
+                self.contracts
+                    .insert(id.to_string(), (source, contract.clone()));
+                self.node_env.insert(id.to_string(), env);
+                self.entries
+                    .insert(id.to_string(), format!("{path}/{entry}"));
+                Some(contract)
+            }
+            Err(e) => {
+                self.report
+                    .at(&at, "project.declaration", format!("node `{id}`: {e}"));
+                None
+            }
+        }
+    }
+
+    fn check_config(&mut self, id: &str, d: &Declaration, config: &Map<String, Value>) {
+        let Some(fields) = &d.config else { return };
+        for (key, value) in config {
+            let at = ["nodes", id, "config", key.as_str()];
+            match fields.get(key) {
+                None => {
+                    let known: Vec<&str> = fields.keys().map(String::as_str).collect();
+                    self.report.at(
+                        &at,
+                        "config.unknown",
+                        format!(
+                            "node `{id}` has no config `{key}`; it takes: {}",
+                            if known.is_empty() {
+                                "nothing".into()
+                            } else {
+                                known.join(", ")
+                            }
+                        ),
+                    );
+                }
+                Some(field) if !field.accepts(value) => self.report.at(
+                    &at,
+                    "config.type",
+                    format!("node `{id}`: `{key}` must be a {}, not {value}", field.kind),
+                ),
+                Some(_) => {}
+            }
+        }
+        for (key, field) in fields {
+            if field.required && !config.contains_key(key) {
+                self.report.at(
+                    &["nodes", id, "config"],
+                    "config.required",
+                    format!("node `{id}` needs `config: {{ {key}: <{}> }}`", field.kind),
+                );
+            }
+        }
+    }
+
+    /// Resolves every node and returns its pipeline form.
+    fn nodes(&mut self) -> (Vec<Value>, BTreeMap<String, Node>) {
+        let mut specs = Vec::new();
+        let mut nodes = BTreeMap::new();
+        for (id, spec) in &self.file.nodes {
+            let mut spec = spec.clone();
+            let path = spec.remove("path");
+            let run = spec.remove("run");
+            let primitive = spec.get("primitive").and_then(Value::as_str);
+            let loops = primitive == Some("loop");
+            let contract = match (path.as_ref().and_then(Value::as_str), primitive) {
+                (Some(path), _) => {
+                    let config = spec
+                        .get("config")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    let run = run.as_ref().and_then(Value::as_str);
+                    let contract = self.program(id, path, run, &config);
+                    spec.insert("module".into(), json!(id));
+                    contract
+                }
+                (None, Some(_)) => None,
+                (None, None) => match spec.get("builtin").and_then(Value::as_str) {
+                    Some(name) => HostResolver::new(&self.dir).builtin(name),
+                    None => {
+                        self.report.at(
+                            &["nodes", id],
+                            "project.node-kind",
+                            format!("node `{id}` needs `path`, `builtin` or `primitive`"),
+                        );
+                        None
+                    }
+                },
+            };
+            spec.insert("id".into(), json!(id));
+            specs.push(Value::Object(spec));
+            nodes.insert(id.clone(), Node { contract, loops });
+        }
+        (specs, nodes)
+    }
+}
+
+/// The ports on one side of a connection: `(name, channel, type)`.
+fn ports(node: &Node, output: bool) -> Option<Vec<(String, Channel, String)>> {
+    let contract = node.contract.as_ref()?;
+    let list = if output {
+        &contract.spec.ports.outputs
+    } else {
+        &contract.spec.ports.inputs
+    };
+    Some(
+        list.iter()
+            .map(|p| {
+                let kind = serde_json::to_value(p.port_type)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                (p.name.clone(), p.channel, kind)
+            })
+            .collect(),
+    )
+}
+
+fn describe_ports(list: &[(String, Channel, String)]) -> String {
+    if list.is_empty() {
+        return "none".into();
+    }
+    list.iter()
+        .map(|(name, _, kind)| format!("{name} ({kind})"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+enum Edge {
+    Data(String, String),
+    Control(String, String),
+    Loop(String, String),
+}
+
+/// One `from -> to` of the flow. Never guesses: the pair of ports must be the only one that fits.
+fn connect(
+    nodes: &BTreeMap<String, Node>,
+    from: &str,
+    to: &str,
+) -> Result<Edge, (&'static str, String)> {
+    let split = |end: &str| match end.split_once('.') {
+        Some((node, port)) => (node.to_string(), Some(port.to_string())),
+        None => (end.to_string(), None),
+    };
+    let ((a, out), (b, input)) = (split(from), split(to));
+    let find = |id: &str| {
+        nodes.get(id).ok_or_else(|| {
+            let known: Vec<&str> = nodes.keys().map(String::as_str).collect();
+            (
+                "flow.unknown-node",
+                format!(
+                    "there is no node `{id}`; the nodes are: {}",
+                    known.join(", ")
+                ),
+            )
+        })
+    };
+    let (source, target) = (find(&a)?, find(&b)?);
+    if target.loops {
+        return Ok(Edge::Loop(a, b));
+    }
+    let (outputs, inputs) = (ports(source, true), ports(target, false));
+    // A primitive names its ports after its edges, so they have to be written out.
+    let named = |port: &Option<String>, node: &str| {
+        port.clone().ok_or_else(|| {
+            (
+                "flow.port",
+                format!("write the port of `{node}`, as in `{node}.<port>`"),
+            )
+        })
+    };
+    let pick =
+        |list: &[(String, Channel, String)], port: &Option<String>, node: &str, side: &str| {
+            match port {
+                Some(p) => {
+                    let found: Vec<_> = list.iter().filter(|x| &x.0 == p).cloned().collect();
+                    if found.is_empty() {
+                        Err((
+                            "flow.port",
+                            format!(
+                                "`{node}` has no {side} `{p}`; it has: {}",
+                                describe_ports(list)
+                            ),
+                        ))
+                    } else {
+                        Ok(found)
+                    }
+                }
+                None => Ok(list.to_vec()),
+            }
+        };
+    let (from_port, to_port, channel) = match (outputs, inputs) {
+        (Some(outputs), Some(inputs)) => {
+            let outs = pick(&outputs, &out, &a, "output")?;
+            let ins = pick(&inputs, &input, &b, "input")?;
+            let fits: Vec<_> = outs
+                .iter()
+                .flat_map(|o| ins.iter().map(move |i| (o, i)))
+                .filter(|(o, i)| o.1 == i.1 && o.2 == i.2)
+                .collect();
+            match fits.as_slice() {
+                [(o, i)] => (o.0.clone(), i.0.clone(), o.1),
+                [] => {
+                    return Err((
+                        "flow.no-fit",
+                        format!(
+                            "no output of `{a}` fits an input of `{b}`: `{a}` gives {}; `{b}` takes {}",
+                            describe_ports(&outs),
+                            describe_ports(&ins)
+                        ),
+                    ));
+                }
+                many => {
+                    let list: Vec<String> = many
+                        .iter()
+                        .map(|(o, i)| format!("`{a}.{} -> {b}.{}`", o.0, i.0))
+                        .collect();
+                    return Err((
+                        "flow.ambiguous",
+                        format!(
+                            "`{a} -> {b}` is ambiguous; write one of {}",
+                            list.join(", ")
+                        ),
+                    ));
+                }
+            }
+        }
+        (Some(outputs), None) => {
+            let outs = pick(&outputs, &out, &a, "output")?;
+            let [o] = outs.as_slice() else {
+                return Err((
+                    "flow.port",
+                    format!("write which output of `{a}`: {}", describe_ports(&outs)),
+                ));
+            };
+            (o.0.clone(), named(&input, &b)?, o.1)
+        }
+        (None, Some(inputs)) => {
+            let ins = pick(&inputs, &input, &b, "input")?;
+            let [i] = ins.as_slice() else {
+                return Err((
+                    "flow.port",
+                    format!("write which input of `{b}`: {}", describe_ports(&ins)),
+                ));
+            };
+            (named(&out, &a)?, i.0.clone(), i.1)
+        }
+        (None, None) => (named(&out, &a)?, named(&input, &b)?, Channel::Data),
+    };
+    let (from, to) = (format!("{a}.{from_port}"), format!("{b}.{to_port}"));
+    Ok(match channel {
+        Channel::Control => Edge::Control(from, to),
+        Channel::Data => Edge::Data(from, to),
+    })
+}
+
+/// Puts the device's config over the project's. The result is checked like any config.
+fn overlay(project: &mut File, site: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(site).map_err(|e| format!("{}: {e}", site.display()))?;
+    let parsed: Site = yaml::from_str(&text, &yaml::YamlLimits::default())
+        .map_err(|e| format!("{}: {e}", site.display()))?;
+    let known = project.nodes.keys().cloned().collect::<Vec<_>>().join(", ");
+    for (id, node) in parsed.nodes {
+        let spec = project.nodes.get_mut(&id).ok_or_else(|| {
+            let line = yaml::line_of(&text, &["nodes", &id]).unwrap_or(1);
+            format!(
+                "{}:{line}: the project has no node `{id}`; the nodes are: {known}",
+                site.display()
+            )
+        })?;
+        if let Value::Object(config) = spec.entry("config").or_insert_with(|| json!({})) {
+            config.extend(node.config);
+        }
+    }
+    Ok(())
+}
+
+/// Reads, prepares and validates the project of `file`.
+pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics> {
+    let text = std::fs::read_to_string(file).map_err(|e| {
+        whole(
+            file,
+            "project.missing",
+            format!("{e}; run this in a project directory, or make one with `mvf new <name>`"),
         )
     })?;
-    let project = mvf_contract::yaml::from_str(&text, &mvf_contract::yaml::YamlLimits::default())
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    let dir = file
+    let mut parsed: File = yaml::from_str(&text, &yaml::YamlLimits::default())
+        .map_err(|e| whole(file, "project.yaml", e))?;
+    if let Some(site) = site {
+        overlay(&mut parsed, site).map_err(|e| whole(site, "site.invalid", e))?;
+    }
+    let parent = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Ok((project, dir))
-}
-
-/// Whether the store already holds what the layout at `path` offers. An archive is always read.
-fn unchanged(path: &Path, record: &ImageRecord) -> bool {
-    std::fs::read_to_string(path.join("index.json"))
-        .is_ok_and(|index| index.contains(record.manifest.digest.as_str()))
-}
-
-fn images(p: &Project, dir: &Path, store: &ContentStore, build: bool) -> Result<(), String> {
-    let missing = |p: &Project| -> Vec<String> {
-        p.images
-            .iter()
-            .filter(|(name, path)| !dir.join(path).exists() && store.record(name).is_err())
-            .map(|(name, _)| name.clone())
-            .collect()
+    // Not `canonicalize`: Python does not take Windows' `\\?\` paths.
+    let dir = std::path::absolute(parent).map_err(|e| whole(file, "project.missing", e))?;
+    let mut builder = Builder {
+        dir: dir.clone(),
+        file: &parsed,
+        report: Report {
+            file,
+            text: &text,
+            errors: Vec::new(),
+        },
+        contracts: BTreeMap::new(),
+        node_env: BTreeMap::new(),
+        entries: BTreeMap::new(),
+        python: None,
     };
-    if build && p.build.is_empty() {
-        return Err("--build: the project names no `build` command".into());
-    }
-    if let Some((program, args)) = p.build.split_first()
-        && (build || !missing(p).is_empty())
-    {
-        println!("building images: {}", p.build.join(" "));
-        let status = Command::new(program)
-            .args(args)
-            .current_dir(dir)
-            .status()
-            .map_err(|e| format!("{program}: {e}"))?;
-        if !status.success() {
-            return Err(format!("`{}` failed ({status})", p.build.join(" ")));
-        }
-    }
-    if let Some(name) = missing(p).first() {
-        return Err(format!(
-            "image {name}: neither in the store nor at {}",
-            dir.join(&p.images[name]).display()
-        ));
-    }
-    for (name, path) in &p.images {
-        let path = dir.join(path);
-        if !path.exists() || store.record(name).is_ok_and(|r| unchanged(&path, &r)) {
+    let (specs, nodes) = builder.nodes();
+    // Ports of a node that did not resolve would only produce follow-up errors.
+    builder.report.done()?;
+
+    let (mut data, mut control, mut loops) = (Vec::new(), Vec::new(), Vec::new());
+    // The flow line of each edge, to point graph errors at it.
+    let (mut data_lines, mut control_lines) = (Vec::new(), Vec::new());
+    for (line, chain) in parsed.flow.iter().enumerate() {
+        let index = line.to_string();
+        let ends: Vec<&str> = chain.split("->").map(str::trim).collect();
+        if ends.len() < 2 || ends.iter().any(|e| e.is_empty()) {
+            builder.report.at(
+                &["flow", &index],
+                "flow.syntax",
+                format!("`{chain}` is not a connection; write `a -> b`"),
+            );
             continue;
         }
-        let r = mvf_oci::import(store, &path, &Platform::host_linux(), Some(name))
-            .map_err(|e| format!("image {name}: {e}"))?;
-        println!("image {name} {}", &r.manifest.digest.as_str()[..19]);
-    }
-    Ok(())
-}
-
-/// The project's contracts by `id@version` and, for the only version of an id, by `id`.
-fn contracts(
-    p: &Project,
-    dir: &Path,
-    store: &ContentStore,
-) -> Result<BTreeMap<String, String>, String> {
-    let mut found = BTreeMap::new();
-    let mut versions: BTreeMap<String, u32> = BTreeMap::new();
-    for entry in &p.modules {
-        let path = dir.join(entry);
-        let mut files = Vec::new();
-        if path.is_dir() {
-            for e in std::fs::read_dir(&path)
-                .map_err(|e| format!("{}: {e}", path.display()))?
-                .flatten()
-            {
-                let e = e.path();
-                if e.join("module.yaml").is_file() {
-                    files.push(e.join("module.yaml"));
-                } else if e.extension().is_some_and(|x| x == "yaml") {
-                    files.push(e);
-                }
-            }
-            files.sort();
-        } else {
-            files.push(path);
-        }
-        for f in files {
-            let (contract, _) = module::pin(store, &f, None)?;
-            let m = &contract.metadata;
-            let text = mvf_container::package::contract_text(&contract);
-            *versions.entry(m.id.clone()).or_default() += 1;
-            let label = format!("{}@{}", m.id, m.version);
-            if found.insert(label.clone(), text.clone()).is_some() {
-                return Err(format!("{label} is defined twice"));
-            }
-            found.insert(m.id.clone(), text);
-        }
-    }
-    // A bare id with two versions is ambiguous: such a pipeline has to name one.
-    found.retain(|k, _| k.contains('@') || versions.get(k) == Some(&1));
-    Ok(found)
-}
-
-/// Writes the pipeline with the project's contracts, config and pinned files to `out`.
-fn stage(
-    p: &Project,
-    dir: &Path,
-    contracts: &BTreeMap<String, String>,
-    out: &Path,
-) -> Result<PathBuf, String> {
-    let source = dir.join(&p.pipeline);
-    let text =
-        std::fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-    let mut doc: PipelineDocument =
-        mvf_graph::parse_document(&text).map_err(|e| format!("{}: {e}", source.display()))?;
-    let base = source.parent().unwrap_or(dir);
-    for (node, fields) in &p.config {
-        let n = doc
-            .spec
-            .nodes
-            .iter_mut()
-            .find(|n| &n.id == node)
-            .ok_or_else(|| format!("config: the pipeline has no node `{node}`"))?;
-        n.config
-            .get_or_insert_default()
-            .extend(fields.iter().map(|(k, v)| (k.clone(), v.clone())));
-    }
-    for (i, n) in doc.spec.nodes.iter_mut().enumerate() {
-        if let Some(text) = n.module.as_ref().and_then(|m| contracts.get(m)) {
-            let name = format!("project/{i}.yaml");
-            bundle::write_file(out, &name, text.as_bytes())?;
-            (n.module, n.contract) = (None, Some(name));
-        } else if let Some(c) = &n.contract {
-            let from = base.join(c);
-            let bytes = std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
-            bundle::write_file(out, c, &bytes)?;
-        }
-    }
-    let mut used = Vec::new();
-    let mut pin = |file: &str, digest: &mut String| -> Result<(), String> {
-        if !mvf_contract::validate::is_safe_relative_path(file) {
-            return Err(format!("artifact file `{file}` leaves the package"));
-        }
-        let from = match p.files.get(file) {
-            Some(f) => dir.join(f),
-            None => base.join(file),
-        };
-        used.push(file.to_string());
-        let bytes = std::fs::read(&from).map_err(|e| format!("{file}: {}: {e}", from.display()))?;
-        // A digest that is written out stays what it is: the engine refuses a file that differs.
-        if !digest.starts_with("sha256:") {
-            *digest = Digest::of(&bytes).to_string();
-        }
-        bundle::write_file(out, file, &bytes)
-    };
-    for v in &mut doc.spec.volumes {
-        if v.kind != VolumeKind::Artifact {
+        if ends[1..ends.len() - 1].iter().any(|e| e.contains('.')) {
+            builder.report.at(
+                &["flow", &index],
+                "flow.syntax",
+                "a port in the middle of a chain could mean its input or its output; split the line",
+            );
             continue;
         }
-        if let Some(file) = &v.file {
-            pin(file, v.digest.get_or_insert_default())?;
-        }
-        for f in &mut v.files {
-            pin(&f.file, &mut f.digest)?;
-        }
-    }
-    if let Some(stray) = p.files.keys().find(|f| !used.contains(f)) {
-        return Err(format!("files: no artifact volume holds `{stray}`"));
-    }
-    let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
-    bundle::write_file(out, "pipeline.yaml", &bytes)?;
-    Ok(out.join("pipeline.yaml"))
-}
-
-/// The arguments the engine is started with.
-fn run_args(p: &Project) -> Vec<String> {
-    let mut args = p.run.clone();
-    if let Some(e) = &p.egress {
-        args.push("--egress".into());
-        for n in &e.nodes {
-            args.extend(["--egress-node".into(), n.clone()]);
-        }
-    }
-    args
-}
-
-/// `mvf-egress`, next to this binary or on the path.
-fn gateway_program() -> PathBuf {
-    let name = format!("mvf-egress{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| Some(e.parent()?.join(&name)))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| name.into())
-}
-
-/// Starts the gateway for the engine at `endpoint`, unless one already serves it. It ends by itself
-/// when that engine does.
-fn gateway(
-    e: &Egress,
-    dir: &Path,
-    endpoint: &str,
-    state: &Path,
-    detached: bool,
-) -> Result<Option<Child>, String> {
-    let marker = state.join("egress.json");
-    let mine = serde_json::json!({ "endpoint": endpoint, "listen": e.listen, "args": e.args });
-    let previous: Value = std::fs::read(&marker)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    if previous["endpoint"] == mine["endpoint"] {
-        if previous == mine && answers(&e.listen) {
-            return Ok(None);
-        }
-        if previous != mine && previous["listen"].as_array().is_some_and(|l| !l.is_empty()) {
-            return Err("`egress` changed while the line runs; `mvf down` first".into());
-        }
-    }
-    let log = state.join("egress.log");
-    let until = Instant::now() + Duration::from_secs(5);
-    loop {
-        let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-        let mut c = Command::new(gateway_program());
-        c.args(["serve", "--endpoint", endpoint, "--until-end"])
-            .args(e.listen.iter().flat_map(|u| ["--listen", u.as_str()]))
-            .args(&e.args)
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(out);
-        #[cfg(unix)]
-        if detached {
-            std::os::unix::process::CommandExt::process_group(&mut c, 0);
-        }
-        #[cfg(not(unix))]
-        let _ = detached;
-        let mut child = c
-            .spawn()
-            .map_err(|e| format!("{}: {e} (the stream needs it)", gateway_program().display()))?;
-        // It says so once every listener is open; before that it either works or exits.
-        let ready = loop {
-            let text = std::fs::read_to_string(&log).unwrap_or_default();
-            if text.matches("serving ").count() >= e.listen.len() {
-                break true;
-            }
-            if child.try_wait().ok().flatten().is_some() {
-                break false;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        if ready {
-            let _ = std::fs::write(&marker, mine.to_string());
-            return Ok(Some(child));
-        }
-        let why = std::fs::read_to_string(&log).unwrap_or_default();
-        // The gateway of the previous engine needs a moment to notice its end.
-        if !why.contains("in use") || Instant::now() > until {
-            return Err(format!("egress: {}", why.trim()));
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-}
-
-/// Whether something accepts connections on the first address.
-fn answers(listen: &[String]) -> bool {
-    use std::net::ToSocketAddrs;
-    listen
-        .first()
-        .and_then(|u| u.split_once("://"))
-        .and_then(|(_, a)| a.trim_end_matches('/').to_socket_addrs().ok()?.next())
-        .is_some_and(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_secs(1)).is_ok())
-}
-
-/// Prints the engine's log until Ctrl+C (`true`) or until the engine ends (`false`).
-fn follow(line: &deploy::Running, stop: &AtomicBool) -> bool {
-    let Ok(mut file) = std::fs::File::open(&line.log) else {
-        return false;
-    };
-    // From now on: how the nodes started is in `mvf deploy logs`.
-    let _ = file.seek(SeekFrom::End(0));
-    let mut reader = std::io::BufReader::new(file);
-    let mut text = String::new();
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            return true;
-        }
-        // A line is printed once it is whole.
-        match reader.read_line(&mut text) {
-            Ok(n) if n > 0 => {
-                if text.ends_with('\n') {
-                    print!("{text}");
-                    text.clear();
+        for pair in ends.windows(2) {
+            match connect(&nodes, pair[0], pair[1]) {
+                Ok(Edge::Data(from, to)) => {
+                    data.push(json!({ "from": from, "to": to }));
+                    data_lines.push(line);
                 }
+                Ok(Edge::Control(from, to)) => {
+                    control.push(json!({ "from": from, "to": to }));
+                    control_lines.push(line);
+                }
+                Ok(Edge::Loop(from, to)) => loops.push(json!({ "from": from, "to": to })),
+                Err((code, e)) => builder.report.at(&["flow", &index], code, e),
             }
-            _ if !line.alive() => return false,
-            _ => std::thread::sleep(Duration::from_millis(100)),
         }
     }
-}
+    builder.report.done()?;
 
-/// `mvf up`.
-pub fn up(file: &Path, detach: bool, tui: bool, build: bool) -> ExitCode {
-    if tui && let Err(e) = super::tui::interactive() {
-        return super::fail(2, format!("--tui: {e}"));
+    let mut spec = json!({
+        "nodes": specs,
+        "edges": { "data": data, "control": control, "loop": loops },
+    });
+    if !parsed.volumes.is_empty() {
+        spec["volumes"] = json!(parsed.volumes);
     }
-    match run_up(file, detach, tui, build) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => super::fail(1, e),
+    if let Some(run) = &parsed.run {
+        spec["run"] = run.clone();
     }
-}
-
-fn run_up(file: &Path, detach: bool, tui: bool, build: bool) -> Result<(), String> {
-    let (p, dir) = load(file)?;
-    let store = ContentStore::open(super::image::default_store()).map_err(|e| e.to_string())?;
-    images(&p, &dir, &store, build)?;
-    let contracts = contracts(&p, &dir, &store)?;
-    let staged = deploy::scratch(&p.name)?;
-    let applied = stage(&p, &dir, &contracts, &staged)
-        .and_then(|pipeline| deploy::apply(&p.name, &pipeline, Vec::new(), Some(run_args(&p))));
-    let _ = std::fs::remove_dir_all(&staged);
-    println!("{}", applied?);
-    let line = deploy::running(&p.name)?;
-    let mut watcher = None;
-    if let Some(e) = &p.egress {
-        match gateway(e, &dir, &line.endpoint, &line.dir, detach) {
-            Ok(child) => watcher = child,
-            // The line is what matters; it goes on without viewers.
-            Err(why) => eprintln!("warning: {why}"),
-        }
-        println!("live stream: {}", e.listen.join("  "));
-    }
-    if detach {
-        println!("running in the background; `mvf manage tui` shows it, `mvf down` stops it");
-        return Ok(());
-    }
-    if tui {
-        let endpoint = line.endpoint.clone();
-        super::tui::run(Arc::new(move || Ok(endpoint.clone())), None)?;
-    } else {
-        println!("Ctrl+C stops the line");
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let _ = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst));
-        if !follow(&line, &stop) {
-            println!("the line ended");
-        }
-    }
-    println!("stopping...");
-    let stopped = deploy::stop(&p.name);
-    if let Some(mut child) = watcher {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    println!("{}", stopped?);
-    Ok(())
-}
-
-/// `mvf down`. The gateway sees the engine end and follows.
-pub fn down(file: &Path) -> ExitCode {
-    match load(file).and_then(|(p, _)| deploy::stop(&p.name)) {
-        Ok(t) => {
-            println!("{t}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => super::fail(1, e),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mvf-project-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("sub")).expect("dir");
-        d
-    }
-
-    fn project(yaml: &str) -> Result<Project, String> {
-        mvf_contract::yaml::from_str(yaml, &mvf_contract::yaml::YamlLimits::default())
-            .map_err(|e| e.to_string())
-    }
-
-    const PIPELINE: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: p }\nspec:\n  volumes:\n    - { name: m, type: artifact, files: [ { file: a/x.bin, digest: \"@sha256\" } ] }\n    - { name: c, type: artifact, file: c.json, digest: \"sha256:00\" }\n  nodes:\n    - { id: cam, module: acme.cam@1.0.0, config: { rate: 5, keep: 1 } }\n    - { id: other, module: acme.other@2.0.0 }\n";
-
-    #[test]
-    fn staging_pins_files_overrides_config_and_uses_the_projects_contracts() {
-        let d = temp("stage");
-        std::fs::write(d.join("sub/p.yaml"), PIPELINE).expect("write");
-        std::fs::write(d.join("x-here.bin"), b"weights").expect("write");
-        std::fs::write(d.join("sub/c.json"), b"{}").expect("write");
-        let p = project("name: demo\npipeline: sub/p.yaml\nfiles: { a/x.bin: x-here.bin }\nconfig: { cam: { rate: 9 } }\n").expect("project");
-        let contracts = BTreeMap::from([("acme.cam@1.0.0".to_string(), "contract".to_string())]);
-        let out = d.join("out");
-        let staged = stage(&p, &d, &contracts, &out).expect("stage");
-        let doc = mvf_graph::parse_document(&std::fs::read_to_string(staged).expect("read"))
-            .expect("doc");
-        let pinned = Digest::of(b"weights").to_string();
-        assert_eq!(doc.spec.volumes[0].files[0].digest, pinned);
-        assert_eq!(
-            std::fs::read(out.join("a/x.bin")).expect("copy"),
-            b"weights"
-        );
-        assert_eq!(
-            doc.spec.volumes[1].digest.as_deref(),
-            Some("sha256:00"),
-            "a written digest is not replaced"
-        );
-        let cam = &doc.spec.nodes[0];
-        let config = Value::Object(cam.config.clone().expect("config"));
-        assert_eq!(config, serde_json::json!({"rate": 9, "keep": 1}));
-        assert_eq!(cam.module, None);
-        let contract = cam.contract.as_ref().expect("contract");
-        assert_eq!(std::fs::read(out.join(contract)).expect("c"), b"contract");
-        assert_eq!(
-            doc.spec.nodes[1].module.as_deref(),
-            Some("acme.other@2.0.0")
-        );
-
-        for (extra, why) in [
-            ("config: { nobody: { a: 1 } }", "no node `nobody`"),
-            ("files: { y.bin: x-here.bin }", "a/x.bin"),
-            (
-                "files: { a/x.bin: x-here.bin, y.bin: x-here.bin }",
-                "no artifact volume holds `y.bin`",
-            ),
-        ] {
-            let p = project(&format!("name: demo\npipeline: sub/p.yaml\n{extra}\n")).expect("p");
-            let e = stage(&p, &d, &contracts, &d.join("bad")).expect_err(extra);
-            assert!(e.contains(why), "{e}");
-        }
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn a_mistyped_key_is_an_error_and_egress_becomes_run_arguments() {
-        assert!(project("name: a\npipeline: p\negres: {}\n").is_err());
-        let p = project("name: a\npipeline: p\nrun: [--mode, pipelined]\negress: { nodes: [cam], listen: [\"ws://127.0.0.1:1\"] }\n").expect("p");
-        assert_eq!(
-            run_args(&p),
-            ["--mode", "pipelined", "--egress", "--egress-node", "cam"]
-        );
-        assert!(run_args(&project("name: a\npipeline: p\n").expect("p")).is_empty());
-    }
-
-    #[test]
-    fn a_missing_image_is_named_and_a_failed_build_stops() {
-        let d = temp("images");
-        let store = ContentStore::open(d.join("store")).expect("store");
-        let p = project("name: a\npipeline: p\nimages: { x:1: out/x }\n").expect("p");
-        let e = images(&p, &d, &store, false).expect_err("missing");
-        assert!(e.contains("image x:1"), "{e}");
-        assert!(images(&p, &d, &store, true).is_err_and(|e| e.contains("--build")));
-        let broken = Project {
-            build: vec!["no-such-builder-here".into()],
-            ..p
+    let document = json!({
+        "apiVersion": "mvf.dev/v1alpha1",
+        "kind": "Pipeline",
+        "metadata": { "name": parsed.name },
+        "spec": spec,
+    });
+    let pipeline = mvf_graph::parse_document(&document.to_string())
+        .map_err(|e| whole(file, "project.yaml", e))?;
+    let resolver = ProjectResolver {
+        contracts: builder.contracts,
+        host: HostResolver::new(&dir),
+    };
+    if let Err(error) = mvf_graph::build_from_document(&pipeline, &resolver) {
+        let mvf_graph::GraphError::Invalid(issues) = &error else {
+            return Err(whole(file, "graph.invalid", &error));
         };
-        let e = images(&broken, &d, &store, false).expect_err("no builder");
-        assert!(e.contains("no-such-builder-here"), "{e}");
-        let _ = std::fs::remove_dir_all(&d);
+        let ids: Vec<&String> = parsed.nodes.keys().collect();
+        for issue in issues {
+            let index = |prefix: &str| -> Option<usize> {
+                let rest = issue.path.strip_prefix(prefix)?;
+                rest.split(']').next()?.parse().ok()
+            };
+            let flow = index("spec.edges.data[")
+                .and_then(|i| data_lines.get(i))
+                .or_else(|| index("spec.edges.control[").and_then(|i| control_lines.get(i)));
+            let message = issue.message.clone();
+            if let Some(line) = flow {
+                builder
+                    .report
+                    .at(&["flow", &line.to_string()], issue.code, message);
+            } else if let Some(id) = index("spec.nodes[").and_then(|i| ids.get(i)) {
+                builder.report.at(&["nodes", id], issue.code, message);
+            } else {
+                builder.report.at(&[], issue.code, message);
+            }
+        }
+        builder.report.done()?;
     }
+    let ready_ms: u64 = resolver
+        .contracts
+        .values()
+        .map(|(_, c)| c.spec.lifecycle.readiness_timeout_ms)
+        .sum();
+    let (node_env, entries) = (builder.node_env, builder.entries);
+    Ok(Compiled {
+        pipeline,
+        resolver,
+        node_env,
+        egress: parsed.egress,
+        version: parsed.version,
+        requires: parsed.requires,
+        entries,
+        ready_seconds: ready_ms / 1000 + 30,
+    })
 }

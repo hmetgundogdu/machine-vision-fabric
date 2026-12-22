@@ -51,7 +51,7 @@ pub fn onnx(producer: &str) -> Vec<u8> {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    mvf_oci::Digest::of(bytes).to_string()
+    mvf_storage::Digest::of(bytes).to_string()
 }
 
 fn services(root: &Path, package: &Path) -> HostServices {
@@ -90,7 +90,7 @@ fn a_worker_reads_a_pinned_model_and_publishes_retained_results() {
     let model = onnx("mvf-defect-v1");
     std::fs::write(package.join("models/defect-v1.onnx"), &model).expect("model");
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - {{ name: model-v1, type: artifact, file: models/defect-v1.onnx, digest: \"{}\" }}\n    - {{ name: results, type: persistent }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 32, height: 32, channels: 1, frames: 20 }} }}\n    - {{ id: insp, module: py.model-inspector, storage: {{ model: model-v1, results: results }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: insp.frame }}\n      - {{ from: insp.result, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  volumes:\n    - {{ name: model-v1, type: artifact, file: models/defect-v1.onnx, digest: \"{}\" }}\n    - {{ name: results, type: persistent }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 32, height: 32, channels: 1, frames: 20 }} }}\n    - {{ id: insp, module: py.model-inspector, storage: {{ model: model-v1, results: results }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: insp.frame }}\n      - {{ from: insp.result, to: sink.json }}\n",
         digest(&model)
     );
     let results = root.join("volumes/plant/results/data");
@@ -162,7 +162,7 @@ fn module(dir: &Path, id: &str, script: &str, mounts: &str, extra: &str) {
     std::fs::write(
         m.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: out, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: node.py, protocol: 1 }} ]\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n{extra}  storage:\n    mounts:\n{mounts}"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: out, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: node.py }} ]\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n{extra}  storage:\n    mounts:\n{mounts}"
         ),
     )
     .expect("yaml");
@@ -185,7 +185,7 @@ fn a_shared_volume_hands_published_files_from_its_writer_to_a_reader() {
         "      - { name: in, target: /in }\n",
         "",
     );
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: line }\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - { name: handoff, type: shared, writers: [producer] }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 64, channels: 1, frames: 30 } }\n    - { id: producer, module: t.producer, storage: { out: handoff } }\n    - { id: consumer, module: t.consumer, storage: { in: handoff } }\n    - { id: gate, builtin: record }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: producer.frame }\n      - { from: cam.frame, to: consumer.frame }\n      - { from: producer.out, to: gate.json }\n      - { from: consumer.out, to: sink.json }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: line }\nspec:\n  volumes:\n    - { name: handoff, type: shared, writers: [producer] }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 64, channels: 1, frames: 30 } }\n    - { id: producer, module: t.producer, storage: { out: handoff } }\n    - { id: consumer, module: t.consumer, storage: { in: handoff } }\n    - { id: gate, builtin: record }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: producer.frame }\n      - { from: cam.frame, to: consumer.frame }\n      - { from: producer.out, to: gate.json }\n      - { from: consumer.out, to: sink.json }\n";
     let s = services(&root, &modules);
     let mut e = engine(text, &s, &modules).expect("build");
     let r = e.run(&RunOptions::default(), &mut NullObserver);
@@ -232,7 +232,7 @@ fn required_storage_isolation_fails_closed_on_a_worker() {
             "  storage:\n    isolation: required\n    mounts:",
         );
     std::fs::write(&yaml, text).expect("write");
-    let pipeline = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: strict }\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - { name: data, type: persistent }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1 } }\n    - { id: strict, module: t.strict, storage: { in: data } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: strict.frame }\n      - { from: strict.out, to: sink.json }\n";
+    let pipeline = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: strict }\nspec:\n  volumes:\n    - { name: data, type: persistent }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1 } }\n    - { id: strict, module: t.strict, storage: { in: data } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: strict.frame }\n      - { from: strict.out, to: sink.json }\n";
     let s = services(&root, &modules);
     let err = engine(pipeline, &s, &modules).expect_err("a worker cannot confine the filesystem");
     assert!(err.contains("negotiation.storage-not-enforceable"), "{err}");
@@ -260,7 +260,7 @@ fn a_model_is_swapped_live_and_a_failed_candidate_rolls_back_to_its_pinned_file(
         )
     };
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: swap }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n{}{}{}  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 560, intervalMs: 10 }} }}\n    - {{ id: score, module: t.scorer, storage: {{ model: model-v1 }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: score.frame }}\n      - {{ from: score.out, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: swap }}\nspec:\n  volumes:\n{}{}{}  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 560, intervalMs: 10 }} }}\n    - {{ id: score, module: t.scorer, storage: {{ model: model-v1 }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: score.frame }}\n      - {{ from: score.out, to: sink.json }}\n",
         volume("v1", "model-v1"),
         volume("v2", "model-v2"),
         volume("v3", "bad")
@@ -351,7 +351,7 @@ fn a_model_is_swapped_live_and_a_failed_candidate_rolls_back_to_its_pinned_file(
     eprintln!("model swap: {order:?}; events {events:?}");
 }
 
-/// `MVF_STORAGE_BENCH=1`: file I/O of a worker through its resolved host paths (the OCI e2e runs
+/// `MVF_STORAGE_BENCH=1`: file I/O of a worker through its resolved host paths (compare
 /// the same script in a sandbox), and the node's peak memory.
 #[test]
 fn bench_worker_file_io() {
@@ -366,7 +366,7 @@ fn bench_worker_file_io() {
         "      - { name: results, target: /results, access: read-write }\n      - { name: tmp, target: /scratch, kind: scratch, access: read-write, maxSize: 128MiB }\n",
         "",
     );
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bench }\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - { name: results, type: persistent }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1 } }\n    - { id: b, module: t.io-bench, storage: { results: results } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: b.frame }\n      - { from: b.out, to: sink.json }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bench }\nspec:\n  volumes:\n    - { name: results, type: persistent }\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1 } }\n    - { id: b, module: t.io-bench, storage: { results: results } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: b.frame }\n      - { from: b.out, to: sink.json }\n";
     let s = services(&root, &modules);
     let mut e = engine(text, &s, &modules).expect("build");
     let r = e.run(&RunOptions::default(), &mut NullObserver);

@@ -23,7 +23,7 @@ fn temp(name: &str) -> PathBuf {
 
 fn pipeline(frames: u64, interval_ms: u64) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: managed }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, intervalMs: {interval_ms} }} }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: sink, builtin: record }}\n    - {{ id: thr, primitive: value, config: {{ type: int, literal: 40 }} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: managed }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, intervalMs: {interval_ms} }} }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: sink, builtin: record }}\n    - {{ id: thr, primitive: value, config: {{ type: int, literal: 40 }} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n"
     )
 }
 
@@ -585,6 +585,15 @@ fn an_independent_python_client_reads_the_same_api() {
                 .output()
                 .expect("python")
         });
+        // The run starts once the watcher is there; an interpreter can take seconds to start.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while m.server.clients() == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the client never connected"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         std::thread::sleep(Duration::from_millis(300));
         let r = engine.run(&RunOptions::default(), &mut tap);
         tap.finish(&r);

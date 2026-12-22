@@ -10,7 +10,7 @@ const DIGEST: &str = "sha256:000000000000000000000000000000000000000000000000000
 
 fn node(id: &str, mounts: &str) -> NodeContract {
     parse_contract(&format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: m.py, protocol: 1 }} ]\n  storage:\n    mounts:\n{mounts}"
+        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: m.py }} ]\n  storage:\n    mounts:\n{mounts}"
     ))
     .expect("contract")
 }
@@ -40,7 +40,7 @@ impl ContractResolver for Contracts {
 
 fn pipeline(volumes: &str, nodes: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n{volumes}  nodes:\n    - {{ id: cam, builtin: cam }}\n{nodes}"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  volumes:\n{volumes}  nodes:\n    - {{ id: cam, builtin: cam }}\n{nodes}"
     )
 }
 

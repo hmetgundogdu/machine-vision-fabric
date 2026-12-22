@@ -24,7 +24,7 @@ fn package(name: &str, fault: Option<&str>) -> PathBuf {
     std::fs::write(
         module.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.echo, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: value, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe}, protocol: 1 }} ]\n  lifecycle: {{ readinessTimeoutMs: 5000, executeTimeoutMs: 1500 }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.echo, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: value, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe} }} ]\n  lifecycle: {{ readinessTimeoutMs: 5000, executeTimeoutMs: 1500 }}\n"
         ),
     )
     .expect("yaml");
@@ -40,12 +40,12 @@ struct Outcome {
 
 fn run(dir: &Path, frames: u64) -> Outcome {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: receive }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: echo, module: t.echo }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: echo.frame }}\n      - {{ from: echo.value, to: sink.json }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: receive }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: echo, module: t.echo }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: echo.frame }}\n      - {{ from: echo.value, to: sink.json }}\n"
     );
     let resolver = HostResolver::new(dir).with_module_root(dir.join("modules"));
     let graph = build_graph(&text, &resolver).expect("graph");
     let services = HostServices::default();
-    let backends = default_backends().with(WorkerBackend::from_env().with_protocol(2));
+    let backends = default_backends().with(WorkerBackend::from_env());
     let mut engine = Engine::build(graph, &backends, &services).expect("build");
     let t0 = Instant::now();
     let report = engine.run(&RunOptions::default(), &mut NullObserver);
@@ -87,17 +87,6 @@ fn both_receive_paths_run_detect_and_bound_faults_alike() {
             o.logs
         );
         assert!(spoke(&o, 2), "{path:?}: {:?}", o.logs);
-        assert_eq!(o.records, 50, "{path:?}");
-
-        // A child that answers a v2 offer in v1: detected by its first byte, then read as lines.
-        let o = run(&package(&format!("{path:?}-v1"), Some("v1-only")), 50);
-        assert_eq!(
-            o.report.end,
-            EndReason::SourceExhausted { node: "cam".into() },
-            "{path:?}: {:?}",
-            o.logs
-        );
-        assert!(spoke(&o, 1), "{path:?}: {:?}", o.logs);
         assert_eq!(o.records, 50, "{path:?}");
 
         // A hung request ends at its deadline (1.5 s), not later.

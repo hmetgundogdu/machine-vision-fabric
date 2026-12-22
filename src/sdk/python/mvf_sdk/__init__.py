@@ -18,9 +18,12 @@ import json
 import mmap
 import struct
 
+__version__ = "1.0.0rc1"
+
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
-    "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType"
+    "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",
+    "node", "Image", "Result", "Tensor"
 ]
 
 # ---- typed-payload descriptor (must match Mvf.Abstractions.PayloadDescriptor) ----
@@ -197,24 +200,6 @@ def analysis(frame=None, label=None, measurement=None, unit=None, details=None, 
 
 # ---- control channel: v1 JSON lines or v2 binary frames (#32, protocol/worker-v2.md) ----
 
-class _V1:
-    """Protocol v1: one JSON object per line on stdin/stdout."""
-    version = 1
-
-    def send(self, obj):
-        sys.stdout.write(json.dumps(obj) + "\n")
-        sys.stdout.flush()
-
-    def log(self, level, message):
-        self.send({"type": "log", "level": level, "message": message})
-
-    def messages(self):
-        for line in sys.stdin:
-            line = line.strip()
-            if line:
-                yield json.loads(line)
-
-
 class _V2:
     """Protocol v2: length-prefixed binary frames on the inherited stdio pipes.
 
@@ -333,11 +318,19 @@ class _V2:
             # finished; the engine's deadline is what bounds a slow request.
 
 
-_wire = _V1()
+_wire = None
+
+
+def channel():
+    """The connection to the engine, taken over from stdio on first use."""
+    global _wire
+    if _wire is None:
+        _wire = _V2()
+    return _wire
 
 
 def _send(obj):
-    _wire.send(obj)
+    channel().send(obj)
 
 
 def log(message, level="info"):
@@ -348,7 +341,11 @@ def log(message, level="info"):
     ``transform``/``classify``/``on_start``: the stdio loop is single-threaded, so the line is written
     in order and never collides with a result. ``level`` is ``debug``/``info``/``warn``/``error``.
     """
-    _wire.log(str(level), str(message))
+    if _wire is None:
+        sys.stderr.write(json.dumps({"level": level, "message": message}) + "\n")
+        sys.stderr.flush()
+    else:
+        _wire.log(level, message)
 
 
 def _open_arena(writable=False):
@@ -428,14 +425,9 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
         raise RuntimeError("MVF_ARENA_PATH is not set — the shared-memory data plane is required.")
     arena_view = memoryview(arena)
     global _wire
-    # An offer is MVF_PROTOCOL=2 together with its launch token: a stray MVF_PROTOCOL=2 in the
-    # environment of a host that never offers v2 (the .NET engine) must not switch the module.
-    offered = os.environ.get("MVF_PROTOCOL") == "2" and os.environ.get("MVF_SESSION")
-    if offered and not isinstance(_wire, _V2):
-        _wire = _V2()
     features = (["configure"] if on_configure is not None else []) + list(extra_features)
     try:
-        hello = {"type": "hello", "protocol": 1, "moduleId": module_id, "capability": capability}
+        hello = {"type": "hello", "protocol": 2, "moduleId": module_id, "capability": capability}
         if features:
             hello["features"] = features
         if on_start is not None:
@@ -444,7 +436,7 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
             _send({"type": "ready", "moduleId": module_id})
         else:
             _send(hello)
-        for msg in _wire.messages():
+        for msg in channel().messages():
             msg_type = msg.get("type")
             if msg_type == "shutdown":
                 break
@@ -700,3 +692,6 @@ def run_node(module_id, handle, on_checkpoint=None, on_restore=None, on_start=No
 
     _serve(module_id, "analyzer", True, on_execute, on_checkpoint, on_restore, on_start,
            on_configure, extra_features=("inputs",))
+
+
+from ._declare import node, Image, Result, Tensor  # noqa: E402

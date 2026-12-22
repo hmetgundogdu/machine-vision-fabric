@@ -23,7 +23,7 @@ fn temp(name: &str) -> PathBuf {
 
 fn preview_pipeline(frames: u64, interval_ms: u64) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: preview }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 3, frames: {frames}, intervalMs: {interval_ms}, seed: 3 }} }}\n    - {{ id: preview, module: py.camera-preview }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: preview.frame }}\n      - {{ from: preview.status, to: sink.json }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: preview }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 3, frames: {frames}, intervalMs: {interval_ms}, seed: 3 }} }}\n    - {{ id: preview, module: py.camera-preview }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: preview.frame }}\n      - {{ from: preview.status, to: sink.json }}\n"
     )
 }
 
@@ -225,7 +225,7 @@ fn presenter(base: &Path, version: u8) -> String {
     std::fs::write(
         dir.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.presenter, version: {version}.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: status, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: presenter.py, protocol: 1 }} ]\n  isolation: {{ minimum: process }}\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n  permissions:\n    display: {{ mode: managed-surface, maxWidth: 64, maxHeight: 64 }}\n  presentation: {{ title: Presenter }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.presenter, version: {version}.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: status, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: presenter.py }} ]\n  isolation: {{ minimum: process }}\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n  permissions:\n    display: {{ mode: managed-surface, maxWidth: 64, maxHeight: 64 }}\n  presentation: {{ title: Presenter }}\n"
         ),
     )
     .expect("yaml");
@@ -247,7 +247,7 @@ fn the_window_follows_live_replacement_and_rollback() {
         ..HostServices::default()
     };
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: replace }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, channels: 1, frames: 460, intervalMs: 10 }} }}\n    - {{ id: show, contract: {v1} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: show.frame }}\n      - {{ from: show.status, to: sink.json }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: replace }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, channels: 1, frames: 460, intervalMs: 10 }} }}\n    - {{ id: show, contract: {v1} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: show.frame }}\n      - {{ from: show.status, to: sink.json }}\n"
     );
     let resolver = HostResolver::new(&base);
     let graph = build_graph(&text, &resolver).expect("graph");

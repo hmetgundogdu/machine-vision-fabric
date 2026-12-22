@@ -27,7 +27,7 @@ fn gpu() -> Option<GpuContext> {
 }
 
 fn examples() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/gpu")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/gpu")
 }
 
 fn bytes(n: usize, seed: u32) -> Vec<u8> {
@@ -193,7 +193,7 @@ fn device_resident_chain_matches_cpu_and_never_round_trips_through_the_host() {
 #[test]
 fn a_host_consumer_forces_an_explicit_counted_download() {
     let Some(g) = gpu() else { return };
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: tap }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 2, frames: 5 } }\n    - { id: invert, contract: nodes/gpu-invert.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: invert.frame }\n      - { from: invert.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: tap }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 8, height: 2, frames: 5 } }\n    - { id: invert, contract: nodes/gpu-invert.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: invert.frame }\n      - { from: invert.frame, to: sink.frame }\n";
     let graph = build_graph(text, &HostResolver::new(examples())).expect("graph");
     let services = HostServices::default();
     let mut e = Engine::build(
@@ -348,10 +348,10 @@ fn cancellation_is_checked_before_dispatch() {
 fn device_contracts_are_rejected_without_a_gpu_and_fall_back_only_when_allowed() {
     let text = |node: &str| {
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: n }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source }}\n    - {{ id: x, contract: nodes/{node} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: x.frame }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: n }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source }}\n    - {{ id: x, contract: nodes/{node} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: x.frame }}\n"
         )
     };
-    let cpu_only = default_backends().under(mvf_contract::ExecutionPolicy::LegacyNative);
+    let cpu_only = default_backends();
     let graph =
         build_graph(&text("gpu-invert.yaml"), &HostResolver::new(examples())).expect("graph");
     let err =
@@ -373,9 +373,7 @@ fn device_contracts_are_rejected_without_a_gpu_and_fall_back_only_when_allowed()
     assert_eq!(placement.backend, mvf_contract::BackendKind::InProcess);
     assert_eq!(placement.notes[0].code, "placement.fallback-to-cpu");
     if let Some(g) = gpu() {
-        let with_gpu = default_backends()
-            .with(ComputeBackend::new(g))
-            .under(mvf_contract::ExecutionPolicy::LegacyNative);
+        let with_gpu = default_backends().with(ComputeBackend::new(g));
         assert_eq!(
             with_gpu.negotiate(&contract).expect("gpu").backend,
             mvf_contract::BackendKind::Compute

@@ -1,23 +1,22 @@
 //! `mvf-ipc-echo`: a fixture worker for protocol benchmarks and fault injection (#32).
 //!
 //! ```text
-//! mvf-ipc-echo [--protocol 1|2] [--transport stdio|fd3] [--fault MODE] [--work-us N]
+//! mvf-ipc-echo [--transport stdio|fd3] [--fault MODE] [--work-us N]
 //! ```
 //!
 //! Answers every `execute` with a `result` naming the output slot, after `--work-us` of busy work.
 //! `--transport fd3` (Unix) speaks on an inherited socket at fd 3 instead of stdio. Faults (v2):
 //! `malformed`, `oversized`, `partial`, `crash-mid-frame`, `stale-generation`, `hang`,
 //! `bad-magic`, `log-flood`, `print` (writes to stdout like a stray `print()`), all on the 3rd
-//! request; `v1-only` ignores a v2 offer and speaks v1 throughout.
+//! request;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 use mvf_ipc::frame::{Header, Kind, MAX_FRAME, read_frame, write_frame};
 use mvf_ipc::msg::{Execute, ResultFlags, ResultMsg};
 
 struct Args {
-    protocol: u8,
     fd3: bool,
     fault: Option<String>,
     work_us: u64,
@@ -25,14 +24,6 @@ struct Args {
 
 fn args() -> Args {
     let mut a = Args {
-        // Like the SDKs: v2 only when the engine offers it, with its launch token.
-        protocol: if std::env::var("MVF_PROTOCOL").as_deref() == Ok("2")
-            && std::env::var_os("MVF_SESSION").is_some_and(|s| !s.is_empty())
-        {
-            2
-        } else {
-            1
-        },
         fd3: false,
         fault: None,
         work_us: 0,
@@ -41,7 +32,6 @@ fn args() -> Args {
     while let Some(k) = it.next() {
         let v = it.next().unwrap_or_default();
         match k.as_str() {
-            "--protocol" => a.protocol = v.parse().unwrap_or(2),
             "--transport" => a.fd3 = v == "fd3",
             "--fault" => a.fault = Some(v),
             "--work-us" => a.work_us = v.parse().unwrap_or(0),
@@ -55,9 +45,6 @@ fn args() -> Args {
         && let Ok(f) = std::fs::read_to_string(exe.with_extension("fault"))
     {
         a.fault = Some(f.trim().to_string());
-    }
-    if a.fault.as_deref() == Some("v1-only") {
-        a.protocol = 1;
     }
     a
 }
@@ -141,19 +128,10 @@ fn fd3() -> (Box<dyn Read>, Box<dyn Write>) {
 
 fn main() {
     let a = args();
-    let (input, mut output): (Box<dyn Read>, Box<dyn Write>) = if a.fd3 {
-        fd3()
-    } else if a.protocol == 2 {
-        protected_stdio()
-    } else {
-        (Box::new(std::io::stdin()), Box::new(std::io::stdout()))
-    };
+    let (input, mut output): (Box<dyn Read>, Box<dyn Write>) =
+        if a.fd3 { fd3() } else { protected_stdio() };
     // Under the engine (an arena exists) answer as an analyzer: a JSON value, no output frame.
     let analyzer = std::env::var_os("MVF_ARENA_PATH").is_some();
-    if a.protocol == 1 {
-        v1(input, output, &a);
-        return;
-    }
     let session = match a.fault.as_deref() {
         Some("wrong-session") => "not-the-launch-token".to_string(),
         _ => std::env::var("MVF_SESSION").unwrap_or_default(),
@@ -267,36 +245,6 @@ fn main() {
                 if write_frame(&mut output, reply, &result.encode()).is_err() {
                     return;
                 }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn v1(input: Box<dyn Read>, mut output: Box<dyn Write>, a: &Args) {
-    let analyzer = std::env::var_os("MVF_ARENA_PATH").is_some();
-    let _ = writeln!(
-        output,
-        "{{\"type\":\"hello\",\"protocol\":1,\"moduleId\":\"fixture.echo\",\"capability\":\"{}\"}}",
-        if analyzer { "analyzer" } else { "processor" }
-    );
-    let _ = output.flush();
-    for line in BufReader::new(input).lines() {
-        let Ok(line) = line else { return };
-        let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else {
-            continue;
-        };
-        match msg["type"].as_str() {
-            Some("shutdown") => return,
-            Some("execute") => {
-                spin(a.work_us);
-                let reply = if analyzer {
-                    serde_json::json!({"type": "result", "id": msg["id"], "value": {"sequence": msg["frame"]["sequence"]}})
-                } else {
-                    serde_json::json!({"type": "result", "id": msg["id"], "frame": {"shm": {"offset": msg["out"]["offset"]}}})
-                };
-                let _ = writeln!(output, "{reply}");
-                let _ = output.flush();
             }
             _ => {}
         }

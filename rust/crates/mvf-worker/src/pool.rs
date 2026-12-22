@@ -1,4 +1,4 @@
-//! Warm worker pool: parity with the .NET `WarmWorkerPool`. A few pre-warmed spare workers per
+//! Warm worker pool: a few pre-warmed spare workers per
 //! node, each fully handshaked (`hello`, and `ready` after any warmup) and blocked on stdin. A
 //! restart or re-open takes a spare instantly instead of paying the cold start (process spawn plus
 //! model load or device connect), and the pool tops itself up in the background. An empty pool

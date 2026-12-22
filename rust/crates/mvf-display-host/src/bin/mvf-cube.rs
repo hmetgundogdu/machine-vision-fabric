@@ -6,7 +6,6 @@
 //! host asks for (resize, DPI) and keeps processing headless when its window is closed. The JSON
 //! output reports the view, so interaction becomes typed data in the graph.
 
-use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -210,9 +209,7 @@ fn render(
 }
 
 fn send(v: &Value) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{v}");
-    let _ = out.flush();
+    mvf_ipc::child::Channel::from_env().send(v);
 }
 
 fn log(message: &str) {
@@ -229,9 +226,7 @@ fn main() {
     let mut surface = std::env::var_os("MVF_DISPLAY_SURFACES")
         .and_then(|s| std::env::split_paths(&s).next())
         .map(|p: PathBuf| SurfaceWriter::open(&p));
-    send(
-        &json!({"type": "hello", "protocol": 1, "moduleId": "rs.cube-inspector", "capability": "analyzer"}),
-    );
+    send(&json!({"type": "hello", "moduleId": "rs.cube-inspector", "capability": "analyzer"}));
     match &surface {
         Some(Ok(s)) => log(&format!("cube: rendering into {}", s.path().display())),
         Some(Err(e)) => log(&format!("cube: headless, surface unusable: {e}")),
@@ -242,11 +237,9 @@ fn main() {
     let (mut events_total, mut lost_total) = (0u64, 0u64);
     let mut closed = false;
     let mut events = Vec::new();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
+    let channel = mvf_ipc::child::Channel::from_env();
+    let mut input = std::io::stdin().lock();
+    while let Some(msg) = channel.receive(&mut input) {
         match msg["type"].as_str() {
             Some("execute") => {}
             Some("shutdown") => break,

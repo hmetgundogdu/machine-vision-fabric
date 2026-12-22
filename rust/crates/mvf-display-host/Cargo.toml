@@ -16,6 +16,7 @@ path = "src/main.rs"
 mvf-display = { path = "../mvf-display" }
 mvf-memory = { path = "../mvf-memory" }
 memmap2 = "0.9.12"
+mvf-ipc = { path = "../mvf-ipc" }
 serde_json = "1.0.154"
 # The window libraries are the host's (and the native PoC's) choice; node applications need none.
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }

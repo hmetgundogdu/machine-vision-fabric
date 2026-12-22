@@ -51,6 +51,7 @@ mod unix {
     pub(crate) struct Listener {
         inner: UnixListener,
         path: PathBuf,
+        administrators: bool,
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -100,7 +101,24 @@ mod unix {
             let inner = UnixListener::bind(&path)?;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
             let endpoint = path.to_string_lossy().into_owned();
-            Ok((Self { inner, path }, endpoint))
+            Ok((
+                Self {
+                    inner,
+                    path,
+                    administrators: false,
+                },
+                endpoint,
+            ))
+        }
+
+        /// Like [`bind`](Self::bind); `root` may connect too.
+        pub(crate) fn bind_for_administrators(
+            dir: &Path,
+            name: &str,
+        ) -> std::io::Result<(Self, String)> {
+            let (mut listener, endpoint) = Self::bind(dir, name)?;
+            listener.administrators = true;
+            Ok((listener, endpoint))
         }
 
         /// The next connection, with whether its peer is the runtime's own user.
@@ -108,7 +126,8 @@ mod unix {
             let (stream, _) = self.inner.accept()?;
             // SAFETY: geteuid has no preconditions.
             let me = unsafe { libc::geteuid() };
-            let authorized = peer_uid(&stream).is_ok_and(|uid| uid == me);
+            let authorized =
+                peer_uid(&stream).is_ok_and(|uid| uid == me || (self.administrators && uid == 0));
             Ok((Box::new(stream), authorized))
         }
 
@@ -248,10 +267,25 @@ mod windows {
             Ok(h)
         }
 
-        pub(crate) fn bind(_dir: &Path, name: &str) -> std::io::Result<(Self, String)> {
+        pub(crate) fn bind(dir: &Path, name: &str) -> std::io::Result<(Self, String)> {
+            Self::bind_with(dir, name, "")
+        }
+
+        /// Like [`bind`](Self::bind); members of Administrators may connect too.
+        pub(crate) fn bind_for_administrators(
+            dir: &Path,
+            name: &str,
+        ) -> std::io::Result<(Self, String)> {
+            Self::bind_with(dir, name, "(A;;GA;;;BA)")
+        }
+
+        fn bind_with(_dir: &Path, name: &str, more: &str) -> std::io::Result<(Self, String)> {
             let endpoint = format!(r"\\.\pipe\{name}");
             // Full access for the current user and LocalSystem; nobody else, not even to read.
-            let sddl = wide(&format!("D:P(A;;GA;;;{})(A;;GA;;;SY)", current_user_sid()?));
+            let sddl = wide(&format!(
+                "D:P(A;;GA;;;{})(A;;GA;;;SY){more}",
+                current_user_sid()?
+            ));
             let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
             // SAFETY: a NUL-terminated SDDL string; freed with LocalFree on drop.
             if unsafe {

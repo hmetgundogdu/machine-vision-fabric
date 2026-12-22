@@ -1,15 +1,26 @@
 name: CI
 
+# A branch is checked through its pull request; a push run of the same commit would only take
+# runners (macOS ones are scarce).
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  docs:
+    name: Docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/check_links.py
+      - run: python3 tools/check_version.py
+
   # The .NET worker SDK and its examples (the runtime tests drive them as real workers below).
   dotnet-worker-sdk:
     name: .NET worker SDK
@@ -33,11 +44,12 @@ jobs:
       - run: python -m pip install --upgrade pip build
       - run: python -m build src/sdk/python
 
-  # The runtime (`mvf`, issue #10). The legacy .NET runtime is archived (branch
-  # archive/dotnet-legacy, tag dotnet-legacy-final; #34).
+  # The runtime (`mvf`).
   rust:
     name: Rust runtime (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A test that hangs fails the job instead of holding a runner for hours.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -68,16 +80,18 @@ jobs:
         run: |
           dotnet publish ../src/sdk/dotnet/examples/InvertTransformer -c Release -o target/dotnet-sdk/InvertTransformer --nologo
           dotnet publish ../src/sdk/dotnet/examples/MeanAnalyzer -c Release -o target/dotnet-sdk/MeanAnalyzer --nologo
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
         env:
           MVF_REQUIRE_CPP: "1"
           MVF_REQUIRE_DOTNET: "1"
+          # Bundles with the pinned Python and two versions of a package, installed and run.
+          MVF_BUNDLE_PYTHON_E2E: "1"
           # Display Fabric (#30): open real windows where the runner has a desktop session; a
           # runner without one reports BLOCKED from the session probe instead of failing.
           MVF_DISPLAY_SMOKE: "1"
-      # Worker protocol v1 vs v2 through the engine with every SDK (#32). Informational: it prints a
-      # table, and fails only if a node does not run or does not speak the protocol it was offered.
-      - name: Worker protocol benchmark (v1 vs v2)
+      # Every SDK through the engine. Informational: it prints a table, and fails only if a node does
+      # not run.
+      - name: Worker protocol benchmark
         run: cargo test --release --locked -p mvf-ipc --test engine_bench -- --nocapture
         env:
           MVF_IPC_BENCH: "1"

@@ -1,7 +1,7 @@
 //! # mvf-memory — CPU data plane
 //!
 //! - [`descriptor`] — the typed payload descriptor and its 192-byte header, byte-compatible with the
-//!   .NET engine and the Python/C++ SDKs;
+//!   Python, C++ and C# SDKs;
 //! - [`arena`] — the engine-owned, file-backed shared-memory arena with RAII reservations and
 //!   generation-checked, reference-counted leases.
 //!

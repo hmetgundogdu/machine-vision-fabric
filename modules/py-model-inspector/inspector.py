@@ -15,7 +15,7 @@ from mvf_sdk import analysis, log, run_analyzer
 from mvf_sdk.storage import volume, write_atomic
 
 _state = {"model": None, "scratchBytes": 64 * 1024}
-# Names this process's records. Not the pid: inside a container every process is pid 1, so a
+# Names this process's records. Not the pid: pids repeat across restarts, so a
 # restarted or re-run node would overwrite the records it published before.
 _RUN = os.urandom(4).hex()
 

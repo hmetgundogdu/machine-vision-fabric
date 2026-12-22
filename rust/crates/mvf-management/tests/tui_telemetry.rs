@@ -106,7 +106,7 @@ fn follow(endpoint: &str, for_ms: u64, mut each: impl FnMut(&Value) -> bool) {
     }
 }
 
-const SLOW: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: slow }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 4, frames: 60 } }\n    - { id: slow, builtin: fault, config: { delayMs: 20 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: slow.frame }\n      - { from: slow.frame, to: sink.frame }\n";
+const SLOW: &str = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: slow }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 4, frames: 60 } }\n    - { id: slow, builtin: fault, config: { delayMs: 20 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: slow.frame }\n      - { from: slow.frame, to: sink.frame }\n";
 
 #[test]
 fn the_node_seen_running_is_the_one_that_runs_and_nothing_runs_after_the_end() {
@@ -164,7 +164,7 @@ fn the_node_seen_running_is_the_one_that_runs_and_nothing_runs_after_the_end() {
 
 #[test]
 fn failures_restarts_and_the_contract_after_a_replacement_are_counted_per_node() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: count }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 4, frames: 100000, intervalMs: 5 } }\n    - { id: flaky, builtin: fault, onError: restart, config: { failAtCycle: 5, failGeneration: 1 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: flaky.frame }\n      - { from: flaky.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: count }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 4, frames: 100000, intervalMs: 5 } }\n    - { id: flaky, builtin: fault, onError: restart, config: { failAtCycle: 5, failGeneration: 1 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: flaky.frame }\n      - { from: flaky.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n";
     let contract = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../mvf-engine/src/contracts/passthrough.yaml"),
@@ -208,7 +208,7 @@ fn failures_restarts_and_the_contract_after_a_replacement_are_counted_per_node()
 
 #[test]
 fn editable_fields_are_described_with_their_type_and_schema_but_never_their_value() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: fields }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - id: cam\n      builtin: synthetic-source\n      config: { width: 4, height: 4, frames: 3, intervalMs: 7 }\n      bindings:\n        intervalMs: { type: int, binding: cam.interval, schema: { type: integer, minimum: 0, maximum: 5000 } }\n    - { id: thr, primitive: value, config: { type: int, literal: 40417, schema: { type: integer, minimum: 0 } } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: fields }\nspec:\n  nodes:\n    - id: cam\n      builtin: synthetic-source\n      config: { width: 4, height: 4, frames: 3, intervalMs: 7 }\n      bindings:\n        intervalMs: { type: int, binding: cam.interval, schema: { type: integer, minimum: 0, maximum: 5000 } }\n    - { id: thr, primitive: value, config: { type: int, literal: 40417, schema: { type: integer, minimum: 0 } } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n";
     let mut topology = Value::Null;
     with_runtime(
         "fields",
@@ -250,7 +250,7 @@ fn editable_fields_are_described_with_their_type_and_schema_but_never_their_valu
 
 #[test]
 fn a_pause_is_visible_while_it_lasts_and_its_command_is_applied() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: pause }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cycle, primitive: loop, config: { mode: forever } }\n    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 4, frames: 20, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n    loop:\n      - { from: sink, to: cycle }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: pause }\nspec:\n  nodes:\n    - { id: cycle, primitive: loop, config: { mode: forever } }\n    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 4, frames: 20, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n    loop:\n      - { from: sink, to: cycle }\n";
     with_runtime(
         "pause",
         text,

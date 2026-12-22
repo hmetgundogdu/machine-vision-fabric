@@ -29,7 +29,7 @@ fn package(name: &str, fault: Option<&str>) -> PathBuf {
     std::fs::write(
         module.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.echo, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: value, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe}, protocol: 1 }} ]\n  lifecycle: {{ readinessTimeoutMs: 5000, executeTimeoutMs: 1500 }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.echo, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: value, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe} }} ]\n  lifecycle: {{ readinessTimeoutMs: 5000, executeTimeoutMs: 1500 }}\n"
         ),
     )
     .expect("yaml");
@@ -44,7 +44,7 @@ struct Outcome {
 
 fn run_with(dir: &Path, frames: u64, worker: WorkerBackend, services: HostServices) -> Outcome {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: faults }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: echo, module: t.echo }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: echo.frame }}\n      - {{ from: echo.value, to: sink.json }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: faults }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames} }} }}\n    - {{ id: echo, module: t.echo }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: echo.frame }}\n      - {{ from: echo.value, to: sink.json }}\n"
     );
     let resolver = HostResolver::new(dir).with_module_root(dir.join("modules"));
     let graph = build_graph(&text, &resolver).expect("graph");
@@ -66,7 +66,7 @@ fn run(fault: Option<&str>, frames: u64) -> Outcome {
     run_with(
         &dir,
         frames,
-        WorkerBackend::from_env().with_protocol(2),
+        WorkerBackend::from_env(),
         HostServices::default(),
     )
 }
@@ -125,24 +125,6 @@ fn a_healthy_v2_worker_runs_and_says_which_protocol_it_speaks() {
         "{:?}",
         o.services.logs.events()
     );
-    let o1 = run_with(
-        &package("v1-offer", None),
-        50,
-        WorkerBackend::from_env().with_protocol(1),
-        HostServices::default(),
-    );
-    assert_eq!(
-        o1.report.end,
-        EndReason::SourceExhausted { node: "cam".into() }
-    );
-    assert!(
-        o1.services
-            .logs
-            .events()
-            .iter()
-            .any(|l| l.message.contains("protocol=1")),
-        "with v2 not offered the same child speaks v1"
-    );
 }
 
 #[test]
@@ -162,12 +144,7 @@ fn protocol_violations_terminate_the_worker_at_once() {
             contract.replace("executeTimeoutMs: 1500", "executeTimeoutMs: 10000"),
         )
         .expect("write");
-        let o = run_with(
-            &dir,
-            10,
-            WorkerBackend::from_env().with_protocol(2),
-            HostServices::default(),
-        );
+        let o = run_with(&dir, 10, WorkerBackend::from_env(), HostServices::default());
         let e = failure(&o);
         assert_eq!(e.kind, NodeErrorKind::Protocol, "{fault}: {e:?}");
         assert!(e.message.contains(needle), "{fault}: {}", e.message);
@@ -256,7 +233,7 @@ fn a_slow_log_consumer_drops_lines_instead_of_stalling_execution() {
         logs: Logs::streaming(|_| std::thread::sleep(Duration::from_micros(200))),
         ..HostServices::default()
     };
-    let o = run_with(&dir, 6, WorkerBackend::from_env().with_protocol(2), slow);
+    let o = run_with(&dir, 6, WorkerBackend::from_env(), slow);
     assert_eq!(
         o.report.end,
         EndReason::SourceExhausted { node: "cam".into() },
@@ -300,7 +277,7 @@ fn a_slow_log_consumer_drops_lines_instead_of_stalling_execution() {
 #[test]
 fn cancellation_ends_an_in_flight_request() {
     let dir = package("cancel", Some("hang"));
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: cancel }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 10 } }\n    - { id: echo, module: t.echo }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: echo.frame }\n      - { from: echo.value, to: sink.json }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: cancel }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 10 } }\n    - { id: echo, module: t.echo }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: echo.frame }\n      - { from: echo.value, to: sink.json }\n";
     let resolver = HostResolver::new(&dir).with_module_root(dir.join("modules"));
     // Cancel 200 ms into the hung 3rd request, well inside its deadline.
     let yaml = dir.join("modules/t.echo/node.yaml");
@@ -313,7 +290,7 @@ fn cancellation_ends_an_in_flight_request() {
     let services = HostServices::default();
     let mut engine = Engine::build(
         build_graph(text, &resolver).expect("graph"),
-        &default_backends().with(WorkerBackend::from_env().with_protocol(2)),
+        &default_backends().with(WorkerBackend::from_env()),
         &services,
     )
     .expect("build");

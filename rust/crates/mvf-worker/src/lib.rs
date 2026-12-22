@@ -16,6 +16,7 @@
 //! contract's readiness budget → `execute`* → `shutdown` + bounded grace → kill. A handle that is
 //! dropped kills and reaps its child.
 
+pub mod limits;
 mod pool;
 pub mod process;
 pub mod protocol;
@@ -40,11 +41,23 @@ use mvf_memory::{ArenaError, MediaType};
 use crate::process::{LaunchSpec, WaitError, WorkerProcess};
 use crate::protocol::ChildMessage;
 
+/// The private environment of one node: its own interpreter and packages.
+#[derive(Debug, Clone, Default)]
+pub struct NodeEnv {
+    /// Python interpreter (`None`: the backend's).
+    pub python: Option<OsString>,
+    /// `PYTHONPATH` entries, the SDK included.
+    pub python_path: Vec<PathBuf>,
+    /// More environment variables.
+    pub env: Vec<(String, OsString)>,
+}
+
 /// The worker backend.
 #[derive(Debug, Clone)]
 pub struct WorkerBackend {
     python: OsString,
     python_sdk: Option<PathBuf>,
+    node_env: std::collections::HashMap<String, NodeEnv>,
     verify_inputs: bool,
     warm_spares: usize,
     isolate_arenas: bool,
@@ -69,6 +82,7 @@ impl WorkerBackend {
         Self {
             python: std::env::var_os("MVF_PYTHON").unwrap_or_else(|| default.into()),
             python_sdk: std::env::var_os("MVF_PYTHON_SDK").map(PathBuf::from),
+            node_env: Default::default(),
             verify_inputs: std::env::var_os("MVF_VERIFY_INPUTS").is_some_and(|v| v == "1"),
             warm_spares: std::env::var("MVF_WARM_SPARES")
                 .ok()
@@ -81,13 +95,6 @@ impl WorkerBackend {
         }
     }
 
-    /// Offers at most protocol `version` to children (1 = JSON lines only; 2 = binary frames when
-    /// the child speaks them, v1 otherwise).
-    pub fn with_protocol(mut self, version: u64) -> Self {
-        self.protocol = version;
-        self
-    }
-
     /// Overrides the probed session (tests; a host that knows better).
     pub fn with_session(mut self, session: mvf_display::Session) -> Self {
         self.session = session;
@@ -95,7 +102,7 @@ impl WorkerBackend {
     }
 
     /// Keeps `n` pre-warmed spare workers per node, so a restart or re-open skips the cold start
-    /// (parity with the .NET `WarmWorkerPool`; also `MVF_WARM_SPARES=n`). Default 0.
+    /// (also `MVF_WARM_SPARES=n`). Default 0.
     pub fn with_warm_spares(mut self, n: usize) -> Self {
         self.warm_spares = n;
         self
@@ -119,6 +126,12 @@ impl WorkerBackend {
     /// discovering `src/sdk/python` above each module (also `MVF_PYTHON_SDK`).
     pub fn with_python_sdk(mut self, sdk: impl Into<PathBuf>) -> Self {
         self.python_sdk = Some(sdk.into());
+        self
+    }
+
+    /// Runs the node `id` in `env` instead of the backend's interpreter and SDK.
+    pub fn with_node_env(mut self, id: impl Into<String>, env: NodeEnv) -> Self {
+        self.node_env.insert(id.into(), env);
         self
     }
 
@@ -160,7 +173,6 @@ impl ExecutionBackend for WorkerBackend {
             enforces_pids_limit: false,
             // Stateful through the protocol's `checkpoint`/`restore` messages.
             replacement: vec![Replacement::Stateless, Replacement::Stateful],
-            grants: Default::default(),
             // Each node can get an arena of its own (`memory.arena: private`).
             private_arenas: true,
             // Resolved host paths in `MVF_VOLUME_*`; a worker runs with its user's filesystem, so
@@ -213,23 +225,38 @@ impl ExecutionBackend for WorkerBackend {
         let mapping = PortMapping::from_contract(request.contract)?;
 
         let mut env = vec![("PYTHONUNBUFFERED".to_string(), OsString::from("1"))];
+        let own = self.node_env.get(request.node_id);
         let (program, args) = match runtime {
-            WorkerRuntime::Python => {
-                if let Some(sdk) = self.sdk_for(&contract_dir) {
-                    let mut path = sdk.into_os_string();
-                    if let Some(existing) = std::env::var_os("PYTHONPATH") {
-                        path.push(if cfg!(windows) { ";" } else { ":" });
-                        path.push(existing);
-                    }
-                    env.push(("PYTHONPATH".into(), path));
+            WorkerRuntime::Python | WorkerRuntime::PythonNode => {
+                let mut paths: Vec<PathBuf> = match own {
+                    Some(own) => own.python_path.clone(),
+                    None => self.sdk_for(&contract_dir).into_iter().collect(),
+                };
+                if let Some(existing) = std::env::var_os("PYTHONPATH") {
+                    paths.extend(std::env::split_paths(&existing));
                 }
-                (
-                    self.python.clone(),
-                    vec![entry_path.clone().into_os_string()],
-                )
+                if !paths.is_empty() {
+                    let joined = std::env::join_paths(paths).map_err(|e| {
+                        NodeError::new(NodeErrorKind::StartFailed, format!("PYTHONPATH: {e}"))
+                    })?;
+                    env.push(("PYTHONPATH".into(), joined));
+                }
+                let python = own
+                    .and_then(|o| o.python.clone())
+                    .unwrap_or_else(|| self.python.clone());
+                let mut args = Vec::new();
+                if *runtime == WorkerRuntime::PythonNode {
+                    args.extend(["-m".into(), "mvf_sdk.host".into()]);
+                    env.push(("MVF_NODE_ID".into(), request.node_id.into()));
+                }
+                args.push(entry_path.clone().into_os_string());
+                (python, args)
             }
             WorkerRuntime::Executable => (entry_path.clone().into_os_string(), vec![]),
         };
+        if let Some(own) = own {
+            env.extend(own.env.iter().cloned());
+        }
         let _ = mapping;
         let display = display_plan(request, &self.session)?;
         env.extend(display.env);
@@ -302,7 +329,6 @@ impl ExecutionBackend for WorkerBackend {
                 verify_inputs: self.verify_inputs,
                 private,
                 recipe,
-                trusted_network: true,
                 storage,
                 protocol: self.protocol,
             },
@@ -311,13 +337,13 @@ impl ExecutionBackend for WorkerBackend {
 }
 
 /// Produces the command that starts a worker once the engine-owned arena exists, and cleans up
-/// whatever it created when the worker is gone. A plain process and an OCI container are both
+/// whatever it created when the worker is gone. A plain process is one
 /// launchers; the protocol, supervision and data plane are identical.
 pub trait Launcher: Send {
     /// The command to spawn. `arena` is the host path of the engine-owned arena; `env` is the
     /// protocol offer (`MVF_PROTOCOL`, `MVF_SESSION`, `MVF_GENERATION`) the child must see.
     fn prepare(&mut self, arena: &Path, env: &[(String, String)]) -> Result<LaunchSpec, NodeError>;
-    /// Releases launcher resources (containers, bundles). Must be idempotent.
+    /// Releases launcher resources (processes, files). Must be idempotent.
     fn cleanup(&mut self) {}
     /// This generation became the active one: take over what the launcher exposes outside the
     /// graph (published network listeners).
@@ -344,13 +370,9 @@ impl Launcher for ProcessLauncher {
     }
 }
 
-/// The protocol a host offers when the environment does not say (`MVF_PROTOCOL=1` keeps every
-/// child on v1: the rollback switch while v2 is being adopted).
+/// The protocol every host offers its children.
 pub fn offered_protocol() -> u64 {
-    match std::env::var("MVF_PROTOCOL").ok().as_deref() {
-        Some("1") => 1,
-        _ => 2,
-    }
+    2
 }
 
 /// A request's remaining budget for the v2 `deadline` field (0 = none).
@@ -378,7 +400,6 @@ pub fn worker_node(
             verify_inputs,
             private: false,
             recipe: None,
-            trusted_network: false,
             storage: None,
             protocol: offered_protocol(),
         },
@@ -390,8 +411,6 @@ struct WorkerOptions {
     verify_inputs: bool,
     private: bool,
     recipe: Option<PoolRecipe>,
-    /// A trusted process shares the host network (logged as such).
-    trusted_network: bool,
     storage: Option<mvf_storage::Grant>,
     /// Highest protocol offered to the child.
     protocol: u64,
@@ -406,11 +425,9 @@ fn build_worker_node(
         verify_inputs,
         private,
         recipe,
-        trusted_network,
         storage,
         protocol,
     } = options;
-    let recipe_marker = trusted_network;
     Ok(Box::new(WorkerNode {
         node_id: request.node_id.to_string(),
         generation: request.generation,
@@ -434,15 +451,6 @@ fn build_worker_node(
         private: private
             || request.contract.spec.memory.arena == mvf_contract::ArenaSharing::Private,
         private_arena: None,
-        network_note: recipe_marker.then(|| {
-            format!(
-                "network: shares the host network (isolation `process`; `{:?}` is not enforced)",
-                request.contract.spec.permissions.network.mode()
-            )
-            .replace("None", "none")
-            .replace("Loopback", "loopback")
-            .replace("Host", "host")
-        }),
         recipe,
         pool: None,
         produced: 0,
@@ -696,8 +704,6 @@ struct WorkerNode {
     /// Warm-spare recipe (process launchers with `MVF_WARM_SPARES` > 0).
     recipe: Option<PoolRecipe>,
     pool: Option<std::sync::Arc<pool::WarmPool>>,
-    /// Logged once started: what the node's network actually is (trusted workers share the host's).
-    network_note: Option<String>,
     /// Frames a source produced (default sequence numbers).
     produced: u64,
     /// This generation's mounts; scratch and artifact views go when it stops.
@@ -1242,9 +1248,6 @@ impl NodeHandle for WorkerNode {
             self.capability,
             started.elapsed().as_millis()
         ));
-        if let Some(note) = self.network_note.clone() {
-            self.log(note);
-        }
         Ok(())
     }
 

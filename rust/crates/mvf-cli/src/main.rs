@@ -6,14 +6,19 @@
 //! Output: sink records go to stdout (text or `--json` lines); node logs and the run summary go to
 //! stderr, so stdout stays machine-readable.
 
+mod agent;
 mod bundle;
-mod container;
-mod deploy;
-mod image;
-mod import;
+mod collect;
+mod fleet;
+mod line;
 mod manage;
-mod module;
+mod new;
 mod project;
+mod pyenv;
+mod remote;
+mod service;
+mod settings;
+mod sync;
 mod tui;
 mod volume;
 
@@ -26,14 +31,13 @@ use mvf_engine::{
     HostServices, LogEvent, Logs, Observer, PlannedCommand, Record, Recorder, RunOptions,
     RunReport, default_backends, parse_update_plan,
 };
-use mvf_graph::ExecutionPolicy;
 use mvf_worker::WorkerBackend;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "mvf",
     version,
-    about = "MachineVisionFabric runtime: validate, run, import and manage pipelines"
+    about = "MachineVisionFabric runtime: create, check, run and manage vision lines"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -42,8 +46,15 @@ struct Cli {
 
 #[derive(Debug, Args)]
 struct PipelineArgs {
-    /// Pipeline YAML file.
+    /// Project directory, `mvf.yaml`, or a pipeline file. Default: the current directory.
+    #[arg(default_value = ".")]
     pipeline: PathBuf,
+    /// This device's config, laid over the project's.
+    #[arg(long)]
+    site: Option<PathBuf>,
+    /// The compiled project, when `pipeline` names one.
+    #[arg(skip)]
+    project: Option<std::sync::Arc<project::Compiled>>,
     /// Module root searched for `<dir>/node.yaml` (repeatable). Default: the nearest `modules/`
     /// directory above the pipeline, plus `MVF_MODULE_PATH`.
     #[arg(long = "modules")]
@@ -60,11 +71,23 @@ struct PipelineArgs {
     bindings: Option<PathBuf>,
 }
 
-/// Arguments of `mvf run` and `mvf legacy run`.
+/// Arguments of `mvf run`.
 #[derive(Debug, Args)]
 struct RunArgs {
     #[command(flatten)]
     args: PipelineArgs,
+    /// Most committed memory of this run and the processes it starts.
+    #[arg(long)]
+    limit_memory_mib: Option<u64>,
+    /// Most processors' worth of CPU time.
+    #[arg(long)]
+    limit_cpus: Option<u32>,
+    /// `high`, `normal` or `low` scheduling priority.
+    #[arg(long, value_parser = ["high", "normal", "low"])]
+    priority: Option<String>,
+    /// With --manage: node executions longer than this are counted as missed deadlines.
+    #[arg(long)]
+    deadline_ms: Option<u64>,
     /// Override `spec.run.maxCycles`.
     #[arg(long)]
     max_cycles: Option<u64>,
@@ -90,9 +113,6 @@ struct RunArgs {
     /// Fail unless this host provides the GPU compute backend.
     #[arg(long)]
     require_gpu: bool,
-    /// Fail unless this host provides the daemonless OCI backend.
-    #[arg(long)]
-    require_oci: bool,
     /// Capture node state every N completed cycles (overrides `run.checkpoint.everyCycles`).
     #[arg(long)]
     checkpoint_every: Option<u64>,
@@ -120,7 +140,7 @@ struct RunArgs {
     /// is previewed unless named here.
     #[arg(long = "preview")]
     preview: Vec<String>,
-    /// With --manage: publish the run (graph, cycles, node timings) as a live stream for `mvf-egress`,
+    /// With --manage: publish the run (graph, cycles, node timings) as a live stream on the local endpoint,
     /// the process that serves it to viewers. Nothing is published by default.
     #[arg(long)]
     egress: bool,
@@ -139,103 +159,42 @@ struct RunArgs {
 }
 
 #[derive(Debug, Subcommand)]
-enum LegacyCommand {
-    /// Validate a legacy-native pipeline.
-    Validate {
-        #[command(flatten)]
-        args: PipelineArgs,
-    },
-    /// Run a legacy-native pipeline.
-    Run(Box<RunArgs>),
-}
-
-#[derive(Debug, Subcommand)]
 enum Command {
-    /// Validate a node contract and show how this host would place it.
-    Contract {
-        /// Contract YAML file.
-        file: PathBuf,
+    /// Create a project that already runs, with a simulated camera.
+    New {
+        /// Directory to create; its name is the project's name.
+        directory: PathBuf,
     },
-    /// Validate a pipeline: YAML, contracts, typed edges and backend negotiation.
-    Validate {
+    /// Find every mistake in a project or pipeline without starting the line.
+    Check {
         #[command(flatten)]
         args: PipelineArgs,
-    },
-    /// Convert a legacy .NET pipeline package (`pipeline.json`) into `pipeline.yaml` next to it,
-    /// then validate it on this host (#34).
-    Import {
-        /// The legacy package directory, or its `pipeline.json`.
-        legacy: PathBuf,
-        /// Where to write the Rust pipeline (default: `pipeline.yaml` in the package directory).
+        /// One JSON document: `{ok, errors: [{file, line, code, message}]}`.
         #[arg(long)]
-        out: Option<PathBuf>,
-        /// Module root searched for `<dir>/node.yaml` (repeatable). Default: the nearest `modules/`
-        /// directory above the package, plus `MVF_MODULE_PATH`.
-        #[arg(long = "modules")]
-        modules: Vec<PathBuf>,
-        /// Overwrite an existing output file.
-        #[arg(long)]
-        force: bool,
+        json: bool,
     },
-    /// Start the project in this directory (`mvf.yaml`): images, modules, files, the line and its live
-    /// stream. Ctrl+C stops it.
-    Up {
-        /// The project file.
-        #[arg(short, long, default_value = project::PROJECT_FILE)]
-        file: PathBuf,
-        /// Leave it running in the background.
-        #[arg(short, long, conflicts_with = "tui")]
-        detach: bool,
-        /// Show the terminal panel; `q` stops the line.
-        #[arg(long)]
-        tui: bool,
-        /// Run the project's own `build` command first (it also runs when an image is missing).
-        #[arg(long)]
-        build: bool,
-    },
-    /// Stop the project's line. Its volumes, live edits and history stay.
-    Down {
-        /// The project file.
-        #[arg(short, long, default_value = project::PROJECT_FILE)]
-        file: PathBuf,
-    },
-    /// Run a container-only pipeline until a limit, source exhaustion, failure or Ctrl+C.
+    /// Run a project (or a pipeline) until a limit, the end of its source, failure or Ctrl+C.
     Run(Box<RunArgs>),
-    /// Pipelines that execute nodes natively (`execution.policy: legacy-native`): kept for
-    /// migration and as a behavioural reference, never for deployment.
-    Legacy {
-        #[command(subcommand)]
-        command: LegacyCommand,
-    },
     /// List the builtins and backends this host provides.
     Host,
-    /// Offline OCI image store: import, verify, export, unpack (no Docker daemon, no network).
-    Image {
-        /// Store directory (default: `MVF_STORE` or `~/.mvf/store`).
-        #[arg(long, global = true)]
-        store: Option<PathBuf>,
+    /// Pack a project into one offline file; `inspect` and `verify` read one.
+    Bundle(bundle::BundleArgs),
+    /// Install, start, update and roll back the lines of this PC; `install` makes it a service.
+    Agent {
+        #[command(flatten)]
+        target: agent::Target,
         #[command(subcommand)]
-        command: image::ImageCommand,
+        command: agent::AgentCommand,
     },
-    /// Publish, list and check modules (contract + pinned image) in the local catalog.
-    Module {
+    /// See and control every PC from one place.
+    Fleet {
         #[command(subcommand)]
-        command: module::ModuleCommand,
+        command: fleet::FleetCommand,
     },
-    /// Pack a pipeline with all its images into one offline file.
-    Bundle {
-        #[command(subcommand)]
-        command: bundle::BundleCommand,
-    },
-    /// Named deployments with revisions: apply, start, stop, restart, update, rollback, logs.
-    Deploy {
-        #[command(subcommand)]
-        command: deploy::DeployCommand,
-    },
-    /// Application containers on this host: list with usage, prune, describe the GPU.
-    Container {
-        #[command(subcommand)]
-        command: container::ContainerCommand,
+    /// Make a signing key for bundles and packages.
+    Keygen {
+        /// Directory for `signer.pk8` (keep it private) and `signer.pub`.
+        directory: PathBuf,
     },
     /// Observe a running `mvf run --manage` (#33): list, status, watch.
     Manage {
@@ -253,7 +212,7 @@ enum Command {
 }
 
 /// `mvf … | head` closes our stdout early. That is not a failure, and not worth a panic message; but
-/// a running engine must not exit over it, because it has containers to clean up.
+/// a running engine must not exit over it, because it has child processes to stop.
 fn quiet_on_closed_stdout() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -271,39 +230,54 @@ fn quiet_on_closed_stdout() {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if !matches!(cli.command, Command::Run(_) | Command::Legacy { .. }) {
+    if !matches!(cli.command, Command::Run(_)) {
         quiet_on_closed_stdout();
     }
     match cli.command {
-        Command::Contract { file } => contract(&file),
-        Command::Validate { args } => validate(&args, ExecutionPolicy::Containers),
-        Command::Import {
-            legacy,
-            out,
-            modules,
-            force,
-        } => import_legacy(&legacy, out, modules, force),
-        Command::Up {
-            file,
-            detach,
-            tui,
-            build,
-        } => project::up(&file, detach, tui, build),
-        Command::Down { file } => project::down(&file),
-        Command::Run(args) => run_command(*args, ExecutionPolicy::Containers),
-        Command::Legacy { command } => match command {
-            LegacyCommand::Validate { args } => validate(&args, ExecutionPolicy::LegacyNative),
-            LegacyCommand::Run(args) => run_command(*args, ExecutionPolicy::LegacyNative),
+        Command::New { directory } => match new::create(&directory) {
+            Ok(()) => {
+                println!(
+                    "created {0}; try:\n  cd {0}\n  mvf run",
+                    directory.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(2, e),
         },
-        Command::Manage { command } => manage::run(command),
-        Command::Module { command } => module::run(host_backends, command),
-        Command::Bundle { command } => bundle::run(command),
-        Command::Deploy { command } => deploy::run(command),
-        Command::Container { command } => container::run(oci_backend(), command),
-        Command::Host => host(),
-        Command::Image { store, command } => {
-            image::run(&store.unwrap_or_else(image::default_store), command)
+        Command::Check { mut args, json } => {
+            if json {
+                return check_json(args);
+            }
+            if let Err(code) = open_project(&mut args) {
+                return code;
+            }
+            validate(&args)
         }
+        Command::Run(mut args) => {
+            if args.json
+                && let Some(file) = project::file_of(&args.args.pipeline)
+                && let Err(errors) = project::compile(&file, args.args.site.as_deref())
+            {
+                println!("{}", serde_json::json!({ "errors": errors.0 }));
+                return ExitCode::from(2);
+            }
+            if let Err(code) = open_project(&mut args.args) {
+                return code;
+            }
+            run_command(*args)
+        }
+        Command::Manage { command } => manage::run(command),
+        Command::Bundle(args) => bundle::run(args),
+        Command::Keygen { directory } => match mvf_management::signing::keygen(&directory) {
+            Ok(id) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(2, e),
+        },
+        Command::Agent { target, command } => agent::run(command, &target),
+        Command::Fleet { command } => fleet::run(command),
+        Command::Host => host(),
         Command::Volume { storage, command } => volume::run(
             &storage
                 .unwrap_or_else(|| mvf_storage::StorageService::from_env().root().to_path_buf()),
@@ -312,9 +286,73 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
+/// `mvf check --json`: the same checks, as one document.
+fn check_json(mut args: PipelineArgs) -> ExitCode {
+    let errors = match project::file_of(&args.pipeline) {
+        Some(file) => match project::compile(&file, args.site.as_deref()) {
+            Ok(compiled) => {
+                args.pipeline = file;
+                args.project = Some(std::sync::Arc::new(compiled));
+                Vec::new()
+            }
+            Err(errors) => errors.0,
+        },
+        None => Vec::new(),
+    };
+    let mut report = serde_json::json!({ "ok": errors.is_empty(), "errors": errors });
+    if report["ok"] == true
+        && let Err(e) = build(&args)
+    {
+        report = serde_json::json!({ "ok": false, "errors": [{
+            "file": args.pipeline.display().to_string(), "line": 1,
+            "code": "graph.invalid", "message": e,
+        }]});
+    }
+    println!("{report}");
+    if report["ok"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
+/// Builds the engine of `args` without starting it.
+fn build(args: &PipelineArgs) -> Result<(), String> {
+    let services = services_for(args, HostServices::default());
+    let graph = match &args.project {
+        Some(p) => mvf_graph::build_from_document(&p.pipeline, &p.resolver),
+        None => {
+            let text = std::fs::read_to_string(&args.pipeline).map_err(|e| e.to_string())?;
+            let doc = mvf_graph::parse_document(&text).map_err(|e| e.to_string())?;
+            mvf_graph::build_from_document(&doc, &resolver(args))
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    let node_env = args.project.as_ref().map(|p| &p.node_env);
+    Engine::build(graph, &backends_for(node_env), &services)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Compiles the project `args` names, if it names one.
+fn open_project(args: &mut PipelineArgs) -> Result<(), ExitCode> {
+    if let Some(file) = project::file_of(&args.pipeline) {
+        let compiled = project::compile(&file, args.site.as_deref()).map_err(|e| fail(2, e))?;
+        args.pipeline = file;
+        args.project = Some(std::sync::Arc::new(compiled));
+    } else if args.site.is_some() {
+        return Err(fail(2, "--site needs a project, not a pipeline file"));
+    }
+    Ok(())
+}
+
+fn run_command(command: RunArgs) -> ExitCode {
     let RunArgs {
         args,
+        limit_memory_mib,
+        limit_cpus,
+        priority,
+        deadline_ms,
         max_cycles,
         json,
         updates,
@@ -323,7 +361,6 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         expect_rollbacks,
         max_cutover_us,
         require_gpu,
-        require_oci,
         checkpoint_every,
         checkpoint_dir,
         mode,
@@ -337,6 +374,23 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         allow_uploads,
         trust_signer,
     } = command;
+    // A project that publishes a stream is managed; the gateway starts with the line.
+    let published = args.project.as_ref().and_then(|p| p.egress.clone());
+    let (manage, egress, egress_node) = match published {
+        Some(e) => (true, true, e.nodes),
+        None => (manage, egress, egress_node),
+    };
+    let limits = mvf_worker::limits::Limits {
+        memory_mib: limit_memory_mib,
+        cpus: limit_cpus,
+        high_priority: priority.and_then(|p| (p != "normal").then_some(p == "high")),
+    };
+    // Before any child exists, so that the limits cover all of them.
+    if !limits.is_empty()
+        && let Err(e) = mvf_worker::limits::apply(&limits)
+    {
+        return fail(2, format!("resource limits: {e}"));
+    }
     if !egress && !egress_node.is_empty() {
         return fail(2, "--egress-node needs --egress");
     }
@@ -349,20 +403,8 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
             "--require-gpu: this host provides no GPU compute backend",
         );
     }
-    if require_oci
-        && !host_backends()
-            .capabilities()
-            .iter()
-            .any(|c| c.kind == mvf_contract::BackendKind::Oci)
-    {
-        return fail(
-            2,
-            "--require-oci: this host provides no OCI backend (Linux + runc/crun)",
-        );
-    }
     run(
         &args,
-        policy,
         RunOptions {
             max_cycles,
             checkpoint_every,
@@ -385,6 +427,7 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
             uploads: allow_uploads,
             trusted: trust_signer,
             tui,
+            deadline_ms,
         }),
     )
 }
@@ -402,73 +445,30 @@ fn gpu_context() -> Option<mvf_compute::GpuContext> {
 }
 
 /// Every backend this host provides: in-process and worker always; the GPU compute backend when a
-/// hardware adapter exists (`MVF_DISABLE_GPU=1` turns it off); the daemonless OCI backend on Linux
+/// hardware adapter exists (`MVF_DISABLE_GPU=1` turns it off); the host
 /// when `runc`/`crun` is installed (images from `MVF_STORE`, state under `~/.mvf/state`).
 fn host_backends() -> BackendRegistry {
-    let mut registry = default_backends().with(WorkerBackend::from_env());
+    backends_for(None)
+}
+
+/// [`host_backends`], with each project node in its own environment.
+fn backends_for(
+    node_env: Option<&std::collections::BTreeMap<String, mvf_worker::NodeEnv>>,
+) -> BackendRegistry {
+    let mut worker = WorkerBackend::from_env();
+    for (id, env) in node_env.into_iter().flatten() {
+        worker = worker.with_node_env(id, env.clone());
+    }
+    let mut registry = default_backends().with(worker);
     if let Some(gpu) = gpu_context() {
         registry = registry.with(mvf_compute::ComputeBackend::new(gpu));
     }
-    if let Some(oci) = oci_backend() {
-        registry = registry.with(oci);
-    }
     registry
-}
-
-/// The container backend of this host, if it can run containers.
-fn oci_backend() -> Option<mvf_container::OciBackend> {
-    let store_root = image::default_store();
-    // The rootfs cache must be traversable by the user-namespace root, which `/root` is not.
-    let state = std::env::var_os("MVF_OCI_STATE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let root = std::fs::read_to_string("/proc/self/status")
-                .ok()
-                .and_then(|s| {
-                    s.lines()
-                        .find(|l| l.starts_with("Uid:"))
-                        .map(|l| l.split_whitespace().nth(2) == Some("0"))
-                })
-                .unwrap_or(false);
-            if root {
-                PathBuf::from("/var/lib/mvf/oci")
-            } else {
-                store_root.parent().unwrap_or(Path::new(".")).join("state")
-            }
-        });
-    let store = mvf_oci::ContentStore::open(&store_root).ok()?;
-    mvf_container::OciBackend::detect(store, state)
 }
 
 fn fail(code: u8, message: impl std::fmt::Display) -> ExitCode {
     eprintln!("error: {message}");
     ExitCode::from(code)
-}
-
-fn contract(file: &Path) -> ExitCode {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) => return fail(2, format!("{}: {e}", file.display())),
-    };
-    let contract = match mvf_contract::parse_contract(&text) {
-        Ok(c) => c,
-        Err(e) => return fail(2, e),
-    };
-    let placement = host_backends().negotiate(&contract);
-    let out = serde_json::json!({
-        "id": contract.metadata.id,
-        "version": contract.metadata.version,
-        "placement": match &placement {
-            Ok(p) => serde_json::to_value(p).unwrap_or_default(),
-            Err(e) => serde_json::to_value(e).unwrap_or_default(),
-        },
-    });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    if placement.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(2)
-    }
 }
 
 fn resolver(args: &PipelineArgs) -> HostResolver {
@@ -477,7 +477,7 @@ fn resolver(args: &PipelineArgs) -> HostResolver {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut resolver = HostResolver::new(base).with_catalog(module::default_catalog());
+    let mut resolver = HostResolver::new(base);
     let mut roots = args.modules.clone();
     if let Some(env) = std::env::var_os("MVF_MODULE_PATH") {
         roots.extend(std::env::split_paths(&env));
@@ -524,12 +524,8 @@ fn services_for(args: &PipelineArgs, base: HostServices) -> HostServices {
     services
 }
 
-fn load_engine(
-    args: &PipelineArgs,
-    services: &HostServices,
-    policy: ExecutionPolicy,
-) -> Result<Engine, ExitCode> {
-    load_engine_for(args, services, policy, None, 0)
+fn load_engine(args: &PipelineArgs, services: &HostServices) -> Result<Engine, ExitCode> {
+    load_engine_for(args, services, None, 0)
 }
 
 /// With `pipelined_queue`, the arena is sized from the graph (unless `--arena-slots` was given):
@@ -539,15 +535,19 @@ fn load_engine(
 fn load_engine_for(
     args: &PipelineArgs,
     services: &HostServices,
-    policy: ExecutionPolicy,
     pipelined_queue: Option<usize>,
     held: usize,
 ) -> Result<Engine, ExitCode> {
-    let text = std::fs::read_to_string(&args.pipeline)
-        .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
-    let doc = mvf_graph::parse_document(&text).map_err(|e| fail(2, e))?;
-    policy_gate(doc.spec.execution.policy, policy).map_err(|e| fail(2, e))?;
-    let graph = mvf_graph::build_from_document(&doc, &resolver(args)).map_err(|e| fail(2, e))?;
+    let graph = match &args.project {
+        Some(project) => mvf_graph::build_from_document(&project.pipeline, &project.resolver),
+        None => {
+            let text = std::fs::read_to_string(&args.pipeline)
+                .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
+            let doc = mvf_graph::parse_document(&text).map_err(|e| fail(2, e))?;
+            mvf_graph::build_from_document(&doc, &resolver(args))
+        }
+    }
+    .map_err(|e| fail(2, e))?;
     let mut services = services.clone();
     if let Some(queue) = pipelined_queue
         && args.arena_slots.is_none()
@@ -557,39 +557,8 @@ fn load_engine_for(
             mvf_engine::pipelined::arena_slots_for(&graph, queue, services.arena_config.slot_count)
                 + held;
     }
-    if policy == ExecutionPolicy::Containers {
-        if let Some(oci) = oci_backend() {
-            // An engine that was killed could not remove its containers.
-            for id in mvf_container::host::sweep_orphans(&oci) {
-                eprintln!("mvf: removed container {id} left by an engine that died");
-            }
-        }
-        let host = mvf_container::host::diagnose();
-        if !host.available {
-            return Err(fail(
-                2,
-                format!(
-                    "this host cannot run containers and there is no native fallback:\n  - {}",
-                    host.findings.join("\n  - ")
-                ),
-            ));
-        }
-    }
-    Engine::build(graph, &host_backends(), &services).map_err(|e| fail(2, e))
-}
-
-/// `mvf run` and `mvf legacy run` accept disjoint sets of pipelines: no flag, variable or missing
-/// container runtime turns one into the other.
-fn policy_gate(declared: ExecutionPolicy, command: ExecutionPolicy) -> Result<(), String> {
-    match (declared, command) {
-        (a, b) if a == b => Ok(()),
-        (ExecutionPolicy::LegacyNative, _) => Err(
-            "execution.legacy-native-refused: this pipeline declares `execution.policy: legacy-native`; `mvf run`, `mvf validate` and `mvf deploy` execute application nodes only as containers. For migration work use `mvf legacy run`".into(),
-        ),
-        (ExecutionPolicy::Containers, _) => Err(
-            "execution.containers-only: this pipeline is container-only and cannot be run natively; use `mvf run`".into(),
-        ),
-    }
+    let node_env = args.project.as_ref().map(|p| &p.node_env);
+    Engine::build(graph, &backends_for(node_env), &services).map_err(|e| fail(2, e))
 }
 
 /// Execution mode.
@@ -601,76 +570,8 @@ enum Mode {
     Pipelined,
 }
 
-fn import_legacy(
-    legacy: &Path,
-    out: Option<PathBuf>,
-    modules: Vec<PathBuf>,
-    force: bool,
-) -> ExitCode {
-    let source = if legacy.is_dir() {
-        legacy.join("pipeline.json")
-    } else {
-        legacy.to_path_buf()
-    };
-    let text = match std::fs::read_to_string(&source) {
-        Ok(t) => t,
-        Err(e) => return fail(2, format!("{}: {e}", source.display())),
-    };
-    let doc: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(d) => d,
-        Err(e) => return fail(2, format!("{}: {e}", source.display())),
-    };
-    let out = out.unwrap_or_else(|| {
-        source
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join("pipeline.yaml")
-    });
-    if out.exists() && !force {
-        return fail(
-            2,
-            format!("{} exists (pass --force to overwrite)", out.display()),
-        );
-    }
-    let args = PipelineArgs {
-        pipeline: out.clone(),
-        modules,
-        arena_slot_size: None,
-        arena_slots: None,
-        bindings: None,
-    };
-    let (converted, report, header) = match import::convert(&doc, &resolver(&args)) {
-        Ok(c) => c,
-        Err(e) => return fail(2, format!("{}: {e}", source.display())),
-    };
-    if let Err(e) = std::fs::write(&out, import::yaml(&converted, &source, &header)) {
-        return fail(2, format!("{}: {e}", out.display()));
-    }
-    println!("wrote {} (from {})", out.display(), source.display());
-    for (from, to) in &report.renamed {
-        println!("  id      {from} -> {to}");
-    }
-    for (node, module, builtin) in &report.builtins {
-        println!("  builtin {node}: {module} -> {builtin}");
-    }
-    for note in &report.notes {
-        println!("  note    {note}");
-    }
-    for (node, module, hint) in &report.unresolved {
-        println!("  MISSING {node}: module `{module}` has no contract here: {hint}");
-    }
-    if !report.unresolved.is_empty() {
-        eprintln!(
-            "{} module(s) cannot run under mvf yet; the pipeline was written but does not validate",
-            report.unresolved.len()
-        );
-        return ExitCode::from(1);
-    }
-    validate(&args, ExecutionPolicy::LegacyNative)
-}
-
-fn validate(args: &PipelineArgs, policy: ExecutionPolicy) -> ExitCode {
-    let engine = match load_engine(args, &services_for(args, HostServices::default()), policy) {
+fn validate(args: &PipelineArgs) -> ExitCode {
+    let engine = match load_engine(args, &services_for(args, HostServices::default())) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -963,6 +864,7 @@ fn verify(report: &RunReport, services: &HostServices, expect: Expectations, jso
 /// What `run --manage` serves.
 #[derive(Debug, Clone)]
 struct ManageOptions {
+    deadline_ms: Option<u64>,
     audit: Option<PathBuf>,
     preview: Vec<String>,
     /// Publish the run, and the outputs of these nodes.
@@ -975,7 +877,6 @@ struct ManageOptions {
 
 fn run(
     args: &PipelineArgs,
-    policy: ExecutionPolicy,
     mut options: RunOptions,
     json: bool,
     updates: Option<&Path>,
@@ -998,7 +899,13 @@ fn run(
                 }
                 .into(),
             },
-            mvf_management::FeedConfig::default(),
+            mvf_management::FeedConfig {
+                deadline_us: manage
+                    .as_ref()
+                    .and_then(|m| m.deadline_ms)
+                    .map(|ms| ms * 1000),
+                ..mvf_management::FeedConfig::default()
+            },
         )
     });
     let log_feed = feed.clone();
@@ -1032,7 +939,7 @@ fn run(
         let frames = mvf_management::EgressConfig::default().frames_in_flight;
         m.preview.len() + if egress { frames } else { 0 }
     });
-    let mut engine = match load_engine_for(args, &services, policy, queue, held) {
+    let mut engine = match load_engine_for(args, &services, queue, held) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -1068,6 +975,7 @@ fn run(
                 uploads: false,
                 trusted: Vec::new(),
                 tui: false,
+                deadline_ms: None,
             });
             let mut trusted = Vec::new();
             for t in &m.trusted {
@@ -1281,7 +1189,6 @@ fn print_metrics(report: &RunReport, cycle_ms: &mut [f64], json: bool) {
 
 fn host() -> ExitCode {
     let out = serde_json::json!({
-        "containers": mvf_container::host::diagnose(),
         "builtins": mvf_engine::builtins::builtin_names(),
         "backends": host_backends().capabilities(),
     });

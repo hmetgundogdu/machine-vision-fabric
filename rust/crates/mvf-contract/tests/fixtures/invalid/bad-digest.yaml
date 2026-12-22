@@ -11,8 +11,8 @@ spec:
     outputs:
       - { name: frame, channel: data, type: frame }
   artifacts:
-    - backend: oci
-      image: busybox:latest
+    - backend: wasm
+      module: invert.wasm
       digest: sha256:XYZ
     - backend: in-process
       builtin: invert
