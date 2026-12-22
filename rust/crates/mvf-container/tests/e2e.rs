@@ -304,7 +304,7 @@ fn node_image(e: &Env, name: &str, module: &Path, entry: &str) -> (ImageRecord, 
 
 fn run_pipeline(e: &Env, proc_ref: &str, frames: u64, services: &HostServices) -> RunReport {
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames}, arena: true }} }}\n    - {{ id: proc, {proc_ref} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: {frames}, arena: true }} }}\n    - {{ id: proc, {proc_ref} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.frame, to: sink.frame }}\n"
     );
     let resolver =
         HostResolver::new(e.work.join("contracts")).with_module_root(repo().join("modules"));
@@ -446,7 +446,7 @@ fn unavailable_devices_and_cdi_gpus_are_rejected_before_start() {
         let file = contract.with_file_name(format!("perm-{field}.yaml"));
         std::fs::write(&file, v.to_string()).expect("write");
         let text = format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: p }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source }}\n    - {{ id: proc, contract: perm-{field}.yaml }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: p }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source }}\n    - {{ id: proc, contract: perm-{field}.yaml }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n"
         );
         let graph =
             build_graph(&text, &HostResolver::new(e.work.join("contracts"))).expect("graph");
@@ -495,7 +495,7 @@ fn oci_workload_is_live_replaced_and_rolled_back() {
             }
         }
     }
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: live-oci }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1500, intervalMs: 10, arena: true } }\n    - { id: proc, builtin: invert }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: proc.frame }\n      - { from: proc.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: live-oci }\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1500, intervalMs: 10, arena: true } }\n    - { id: proc, builtin: invert }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: proc.frame }\n      - { from: proc.frame, to: sink.frame }\n";
     let resolver = HostResolver::new(e.work.join("contracts"));
     let graph = build_graph(text, &resolver).expect("graph");
     let services = HostServices::default();
@@ -675,7 +675,7 @@ fn a_python_node_runs_unchanged_under_the_allowlist() {
         .unwrap_or_default()
         .to_string();
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 6, arena: true }} }}\n    - {{ id: proc, contract: {file} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 6, arena: true }} }}\n    - {{ id: proc, contract: {file} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.frame, to: sink.frame }}\n"
     );
     let graph = build_graph(&text, &HostResolver::new(e.work.join("contracts"))).expect("graph");
     let services = HostServices::default();
@@ -1360,7 +1360,7 @@ fn a_camera_uploads_over_ftp_into_a_restricted_oci_source_node() {
     const N: usize = 20;
     const SIZE: usize = 256 * 1024;
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: ftp }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: ftp, contract: {file}, config: {{ port: 2121, passiveRange: 50000-50009, user: cognex-1, password: secret, maxFiles: {N} }}, network: {{ advertise: {LAN_HOST} }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: ftp.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: ftp }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: ftp, contract: {file}, config: {{ port: 2121, passiveRange: 50000-50009, user: cognex-1, password: secret, maxFiles: {N} }}, network: {{ advertise: {LAN_HOST} }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: ftp.frame, to: sink.frame }}\n"
     );
     let graph = build_graph(&text, &HostResolver::new(e.work.join("contracts"))).expect("graph");
     let mut services = HostServices::default();
@@ -1519,7 +1519,7 @@ fn a_listening_node_hands_its_port_over_on_live_replacement_and_rollback() {
         }
     }
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: listener }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 700, intervalMs: 10, arena: true }} }}\n    - {{ id: lst, contract: {} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: lst.frame }}\n      - {{ from: lst.frame, to: sink.frame }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: listener }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 700, intervalMs: 10, arena: true }} }}\n    - {{ id: lst, contract: {} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: lst.frame }}\n      - {{ from: lst.frame, to: sink.frame }}\n",
         name(&v1)
     );
     let resolver = HostResolver::new(e.work.join("contracts"));
@@ -1666,7 +1666,7 @@ fn an_oci_preview_presents_through_bind_mounted_surfaces_and_survives_a_host_dis
     );
     let (s, root) = display_services(e, "preview");
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci-preview }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 3, frames: 90, intervalMs: 20, arena: true }} }}\n    - {{ id: prev, contract: {} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: prev.frame }}\n      - {{ from: prev.status, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci-preview }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 3, frames: 90, intervalMs: 20, arena: true }} }}\n    - {{ id: prev, contract: {} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: prev.frame }}\n      - {{ from: prev.status, to: sink.json }}\n",
         contract.file_name().expect("f").to_string_lossy()
     );
     let mut engine = display_engine(e, &text, &s);
@@ -1808,7 +1808,7 @@ fn an_oci_node_sees_only_its_own_surfaces_and_no_display_server() {
     let denied = probe_module(e, "probe-denied", "{ mode: none }", &root);
     let name = |f: &Path| f.file_name().expect("f").to_string_lossy().to_string();
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci-probe }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 3, arena: true }} }}\n    - {{ id: granted, contract: {} }}\n    - {{ id: denied, contract: {} }}\n    - {{ id: sa, builtin: record }}\n    - {{ id: sb, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: granted.frame }}\n      - {{ from: cam.frame, to: denied.frame }}\n      - {{ from: granted.status, to: sa.json }}\n      - {{ from: denied.status, to: sb.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci-probe }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 3, arena: true }} }}\n    - {{ id: granted, contract: {} }}\n    - {{ id: denied, contract: {} }}\n    - {{ id: sa, builtin: record }}\n    - {{ id: sb, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: granted.frame }}\n      - {{ from: cam.frame, to: denied.frame }}\n      - {{ from: granted.status, to: sa.json }}\n      - {{ from: denied.status, to: sb.json }}\n",
         name(&granted),
         name(&denied)
     );
@@ -1873,7 +1873,7 @@ fn an_oci_presenter_that_crashes_restarts_into_the_same_window_and_nothing_is_le
     let (_, contract) = node_image(e, "mvf-e2e/crash-presenter:1", &module, "presenter.py");
     let (s, root) = display_services(e, "crash");
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci-crash }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 80, intervalMs: 15, arena: true }} }}\n    - {{ id: show, contract: {}, onError: {{ mode: restart, limit: 2, backoffMs: 10 }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: show.frame }}\n      - {{ from: show.status, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: oci-crash }}\nspec:\n  execution:\n    policy: containers\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 80, intervalMs: 15, arena: true }} }}\n    - {{ id: show, contract: {}, onError: {{ mode: restart, limit: 2, backoffMs: 10 }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: show.frame }}\n      - {{ from: show.status, to: sink.json }}\n",
         contract.file_name().expect("f").to_string_lossy()
     );
     let mut engine = display_engine(e, &text, &s);
@@ -2006,7 +2006,7 @@ fn an_oci_node_reads_a_pinned_onnx_model_read_only_and_writes_retained_results()
     let model = onnx("mvf-defect-v1");
     std::fs::write(package.join("models/defect-v1.onnx"), &model).expect("model");
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - {{ name: model-v1, type: artifact, file: models/defect-v1.onnx, digest: \"{}\" }}\n    - {{ name: results, type: persistent }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 1, frames: 20, arena: true }} }}\n    - {{ id: insp, contract: {}, config: {{ scratchBytes: 2097152 }}, storage: {{ model: model-v1, results: results }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: insp.frame }}\n      - {{ from: insp.result, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  execution:\n    policy: containers\n  volumes:\n    - {{ name: model-v1, type: artifact, file: models/defect-v1.onnx, digest: \"{}\" }}\n    - {{ name: results, type: persistent }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 64, height: 48, channels: 1, frames: 20, arena: true }} }}\n    - {{ id: insp, contract: {}, config: {{ scratchBytes: 2097152 }}, storage: {{ model: model-v1, results: results }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: insp.frame }}\n      - {{ from: insp.result, to: sink.json }}\n",
         mvf_oci::Digest::of(&model),
         file_name(&contract)
     );
@@ -2103,7 +2103,7 @@ fn an_oci_reader_of_a_shared_volume_cannot_write_it_and_sees_nothing_else() {
         "      - { name: in, target: /handoff }\n",
     );
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: line }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - {{ name: handoff, type: shared, writers: [producer] }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 20, arena: true }} }}\n    - {{ id: producer, contract: {}, storage: {{ out: handoff }} }}\n    - {{ id: consumer, contract: {}, storage: {{ in: handoff }} }}\n    - {{ id: gate, builtin: record }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: producer.frame }}\n      - {{ from: cam.frame, to: consumer.frame }}\n      - {{ from: producer.out, to: gate.json }}\n      - {{ from: consumer.out, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: line }}\nspec:\n  execution:\n    policy: containers\n  volumes:\n    - {{ name: handoff, type: shared, writers: [producer] }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 20, arena: true }} }}\n    - {{ id: producer, contract: {}, storage: {{ out: handoff }} }}\n    - {{ id: consumer, contract: {}, storage: {{ in: handoff }} }}\n    - {{ id: gate, builtin: record }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: producer.frame }}\n      - {{ from: cam.frame, to: consumer.frame }}\n      - {{ from: producer.out, to: gate.json }}\n      - {{ from: consumer.out, to: sink.json }}\n",
         file_name(&producer),
         file_name(&consumer)
     );
@@ -2141,7 +2141,7 @@ fn host_binds_are_read_only_by_default_and_an_unwritable_read_write_bind_fails_c
     );
     let pipeline = |contract: &Path, access: &str| {
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: binds }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - {{ name: camera, type: bind, hostPath: {}, access: {access} }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 2, arena: true }} }}\n    - {{ id: n, contract: {}, storage: {{ in: camera }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: n.frame }}\n      - {{ from: n.out, to: sink.json }}\n",
+            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: binds }}\nspec:\n  execution:\n    policy: containers\n  volumes:\n    - {{ name: camera, type: bind, hostPath: {}, access: {access} }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 2, arena: true }} }}\n    - {{ id: n, contract: {}, storage: {{ in: camera }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: n.frame }}\n      - {{ from: n.out, to: sink.json }}\n",
             camera.display(),
             file_name(contract)
         )
@@ -2186,7 +2186,7 @@ fn storage_costs_measured_file_io_and_no_graph_regression() {
     );
     let (s, _) = storage_services(e, "bench", &e.work);
     let text = format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: bench }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - {{ name: results, type: persistent }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 1, arena: true }} }}\n    - {{ id: b, contract: {}, storage: {{ results: results }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: b.frame }}\n      - {{ from: b.out, to: sink.json }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: bench }}\nspec:\n  execution:\n    policy: containers\n  volumes:\n    - {{ name: results, type: persistent }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 1, arena: true }} }}\n    - {{ id: b, contract: {}, storage: {{ results: results }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: b.frame }}\n      - {{ from: b.out, to: sink.json }}\n",
         file_name(&bench)
     );
     let mut engine = display_engine(e, &text, &s);
@@ -2229,7 +2229,7 @@ fn storage_costs_measured_file_io_and_no_graph_regression() {
     for (contract, storage) in [(&plain, ""), (&mounted, ", storage: { model: m }")] {
         let (s, _) = storage_services(e, &format!("graph-{}", per_frame.len()), &package);
         let text = format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: graph }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n    - {{ name: m, type: artifact, file: m.onnx, digest: \"{}\" }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 640, height: 480, channels: 3, frames: 300, arena: true }} }}\n    - {{ id: proc, contract: {}{storage} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.frame, to: sink.frame }}\n",
+            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: graph }}\nspec:\n  execution:\n    policy: containers\n  volumes:\n    - {{ name: m, type: artifact, file: m.onnx, digest: \"{}\" }}\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 640, height: 480, channels: 3, frames: 300, arena: true }} }}\n    - {{ id: proc, contract: {}{storage} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: proc.frame }}\n      - {{ from: proc.frame, to: sink.frame }}\n",
             mvf_oci::Digest::of(&onnx("bench")),
             file_name(contract)
         );

@@ -10,7 +10,6 @@ mod bundle;
 mod container;
 mod deploy;
 mod image;
-mod import;
 mod manage;
 mod module;
 mod project;
@@ -33,7 +32,7 @@ use mvf_worker::WorkerBackend;
 #[command(
     name = "mvf",
     version,
-    about = "MachineVisionFabric runtime: validate, run, import and manage pipelines"
+    about = "MachineVisionFabric runtime: validate, run and manage pipelines"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -60,7 +59,7 @@ struct PipelineArgs {
     bindings: Option<PathBuf>,
 }
 
-/// Arguments of `mvf run` and `mvf legacy run`.
+/// Arguments of `mvf run`.
 #[derive(Debug, Args)]
 struct RunArgs {
     #[command(flatten)]
@@ -90,9 +89,9 @@ struct RunArgs {
     /// Fail unless this host provides the GPU compute backend.
     #[arg(long)]
     require_gpu: bool,
-    /// Fail unless this host provides the daemonless OCI backend.
-    #[arg(long)]
-    require_oci: bool,
+    /// How `mvf deploy` runs a container pipeline, until native bundles replace it (#44, #45).
+    #[arg(long, hide = true)]
+    containers: bool,
     /// Capture node state every N completed cycles (overrides `run.checkpoint.everyCycles`).
     #[arg(long)]
     checkpoint_every: Option<u64>,
@@ -139,17 +138,6 @@ struct RunArgs {
 }
 
 #[derive(Debug, Subcommand)]
-enum LegacyCommand {
-    /// Validate a legacy-native pipeline.
-    Validate {
-        #[command(flatten)]
-        args: PipelineArgs,
-    },
-    /// Run a legacy-native pipeline.
-    Run(Box<RunArgs>),
-}
-
-#[derive(Debug, Subcommand)]
 enum Command {
     /// Validate a node contract and show how this host would place it.
     Contract {
@@ -161,24 +149,8 @@ enum Command {
         #[command(flatten)]
         args: PipelineArgs,
     },
-    /// Convert a legacy .NET pipeline package (`pipeline.json`) into `pipeline.yaml` next to it,
-    /// then validate it on this host (#34).
-    Import {
-        /// The legacy package directory, or its `pipeline.json`.
-        legacy: PathBuf,
-        /// Where to write the Rust pipeline (default: `pipeline.yaml` in the package directory).
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Module root searched for `<dir>/node.yaml` (repeatable). Default: the nearest `modules/`
-        /// directory above the package, plus `MVF_MODULE_PATH`.
-        #[arg(long = "modules")]
-        modules: Vec<PathBuf>,
-        /// Overwrite an existing output file.
-        #[arg(long)]
-        force: bool,
-    },
-    /// Start the project in this directory (`mvf.yaml`): images, modules, files, the line and its live
-    /// stream. Ctrl+C stops it.
+    /// Start the project in this directory (`mvf.yaml`): the line and its live stream. Ctrl+C
+    /// stops it.
     Up {
         /// The project file.
         #[arg(short, long, default_value = project::PROJECT_FILE)]
@@ -189,24 +161,15 @@ enum Command {
         /// Show the terminal panel; `q` stops the line.
         #[arg(long)]
         tui: bool,
-        /// Run the project's own `build` command first (it also runs when an image is missing).
-        #[arg(long)]
-        build: bool,
     },
-    /// Stop the project's line. Its volumes, live edits and history stay.
+    /// Stop a line started with `mvf up -d`. Its volumes and live edits stay.
     Down {
         /// The project file.
         #[arg(short, long, default_value = project::PROJECT_FILE)]
         file: PathBuf,
     },
-    /// Run a container-only pipeline until a limit, source exhaustion, failure or Ctrl+C.
+    /// Run a pipeline until a limit, source exhaustion, failure or Ctrl+C.
     Run(Box<RunArgs>),
-    /// Pipelines that execute nodes natively (`execution.policy: legacy-native`): kept for
-    /// migration and as a behavioural reference, never for deployment.
-    Legacy {
-        #[command(subcommand)]
-        command: LegacyCommand,
-    },
     /// List the builtins and backends this host provides.
     Host,
     /// Offline OCI image store: import, verify, export, unpack (no Docker daemon, no network).
@@ -271,30 +234,22 @@ fn quiet_on_closed_stdout() {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if !matches!(cli.command, Command::Run(_) | Command::Legacy { .. }) {
+    if !matches!(cli.command, Command::Run(_)) {
         quiet_on_closed_stdout();
     }
     match cli.command {
         Command::Contract { file } => contract(&file),
-        Command::Validate { args } => validate(&args, ExecutionPolicy::Containers),
-        Command::Import {
-            legacy,
-            out,
-            modules,
-            force,
-        } => import_legacy(&legacy, out, modules, force),
-        Command::Up {
-            file,
-            detach,
-            tui,
-            build,
-        } => project::up(&file, detach, tui, build),
+        Command::Validate { args } => validate(&args, ExecutionPolicy::Native),
+        Command::Up { file, detach, tui } => project::up(&file, detach, tui),
         Command::Down { file } => project::down(&file),
-        Command::Run(args) => run_command(*args, ExecutionPolicy::Containers),
-        Command::Legacy { command } => match command {
-            LegacyCommand::Validate { args } => validate(&args, ExecutionPolicy::LegacyNative),
-            LegacyCommand::Run(args) => run_command(*args, ExecutionPolicy::LegacyNative),
-        },
+        Command::Run(args) => {
+            let policy = if args.containers {
+                ExecutionPolicy::Containers
+            } else {
+                ExecutionPolicy::Native
+            };
+            run_command(*args, policy)
+        }
         Command::Manage { command } => manage::run(command),
         Command::Module { command } => module::run(host_backends, command),
         Command::Bundle { command } => bundle::run(command),
@@ -323,7 +278,7 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         expect_rollbacks,
         max_cutover_us,
         require_gpu,
-        require_oci,
+        containers: _,
         checkpoint_every,
         checkpoint_dir,
         mode,
@@ -347,17 +302,6 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         return fail(
             2,
             "--require-gpu: this host provides no GPU compute backend",
-        );
-    }
-    if require_oci
-        && !host_backends()
-            .capabilities()
-            .iter()
-            .any(|c| c.kind == mvf_contract::BackendKind::Oci)
-    {
-        return fail(
-            2,
-            "--require-oci: this host provides no OCI backend (Linux + runc/crun)",
         );
     }
     run(
@@ -578,16 +522,17 @@ fn load_engine_for(
     Engine::build(graph, &host_backends(), &services).map_err(|e| fail(2, e))
 }
 
-/// `mvf run` and `mvf legacy run` accept disjoint sets of pipelines: no flag, variable or missing
-/// container runtime turns one into the other.
+/// `mvf run` executes native pipelines. A container pipeline is taken only by `mvf deploy`, and
+/// nothing converts one into the other.
 fn policy_gate(declared: ExecutionPolicy, command: ExecutionPolicy) -> Result<(), String> {
     match (declared, command) {
         (a, b) if a == b => Ok(()),
-        (ExecutionPolicy::LegacyNative, _) => Err(
-            "execution.legacy-native-refused: this pipeline declares `execution.policy: legacy-native`; `mvf run`, `mvf validate` and `mvf deploy` execute application nodes only as containers. For migration work use `mvf legacy run`".into(),
-        ),
-        (ExecutionPolicy::Containers, _) => Err(
-            "execution.containers-only: this pipeline is container-only and cannot be run natively; use `mvf run`".into(),
+        (ExecutionPolicy::Containers, _) => Err(format!(
+            "execution.containers-removed: this pipeline declares `execution.policy: containers`; MVF runs nodes as native processes. {}",
+            mvf_contract::CONTAINERS_REMOVED
+        )),
+        (ExecutionPolicy::Native, _) => Err(
+            "execution.containers-only: `mvf deploy` and `mvf bundle` still take only container pipelines; native bundles are #44".into(),
         ),
     }
 }
@@ -599,74 +544,6 @@ enum Mode {
     Serial,
     /// Stage-parallel with bounded inter-stage queues.
     Pipelined,
-}
-
-fn import_legacy(
-    legacy: &Path,
-    out: Option<PathBuf>,
-    modules: Vec<PathBuf>,
-    force: bool,
-) -> ExitCode {
-    let source = if legacy.is_dir() {
-        legacy.join("pipeline.json")
-    } else {
-        legacy.to_path_buf()
-    };
-    let text = match std::fs::read_to_string(&source) {
-        Ok(t) => t,
-        Err(e) => return fail(2, format!("{}: {e}", source.display())),
-    };
-    let doc: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(d) => d,
-        Err(e) => return fail(2, format!("{}: {e}", source.display())),
-    };
-    let out = out.unwrap_or_else(|| {
-        source
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join("pipeline.yaml")
-    });
-    if out.exists() && !force {
-        return fail(
-            2,
-            format!("{} exists (pass --force to overwrite)", out.display()),
-        );
-    }
-    let args = PipelineArgs {
-        pipeline: out.clone(),
-        modules,
-        arena_slot_size: None,
-        arena_slots: None,
-        bindings: None,
-    };
-    let (converted, report, header) = match import::convert(&doc, &resolver(&args)) {
-        Ok(c) => c,
-        Err(e) => return fail(2, format!("{}: {e}", source.display())),
-    };
-    if let Err(e) = std::fs::write(&out, import::yaml(&converted, &source, &header)) {
-        return fail(2, format!("{}: {e}", out.display()));
-    }
-    println!("wrote {} (from {})", out.display(), source.display());
-    for (from, to) in &report.renamed {
-        println!("  id      {from} -> {to}");
-    }
-    for (node, module, builtin) in &report.builtins {
-        println!("  builtin {node}: {module} -> {builtin}");
-    }
-    for note in &report.notes {
-        println!("  note    {note}");
-    }
-    for (node, module, hint) in &report.unresolved {
-        println!("  MISSING {node}: module `{module}` has no contract here: {hint}");
-    }
-    if !report.unresolved.is_empty() {
-        eprintln!(
-            "{} module(s) cannot run under mvf yet; the pipeline was written but does not validate",
-            report.unresolved.len()
-        );
-        return ExitCode::from(1);
-    }
-    validate(&args, ExecutionPolicy::LegacyNative)
 }
 
 fn validate(args: &PipelineArgs, policy: ExecutionPolicy) -> ExitCode {

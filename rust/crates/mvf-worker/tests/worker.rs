@@ -23,7 +23,7 @@ fn registry() -> BackendRegistry {
 /// `cam → <node> → sink`, wiring the node's `out` port to the sink's `sink_port`.
 fn pipeline(node_ref: &str, out: &str, sink_port: &str, cycles: u64) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: w }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 4, height: 2 }} }}\n    - {{ id: w, {node_ref} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: w.frame }}\n      - {{ from: w.{out}, to: sink.{sink_port} }}\n  run: {{ maxCycles: {cycles} }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: w }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 4, height: 2 }} }}\n    - {{ id: w, {node_ref} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: w.frame }}\n      - {{ from: w.{out}, to: sink.{sink_port} }}\n  run: {{ maxCycles: {cycles} }}\n"
     )
 }
 
@@ -178,7 +178,7 @@ fn existing_sdk_modules_run_unchanged() {
     assert_eq!(labels, ["ok", "ok", "ok"]);
 
     // Analyzer: derived frame + classification + JSON metadata from one reply.
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: a }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: w, module: py.brightness-analyzer }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.frame, to: sink.frame }\n      - { from: w.class, to: sink.class }\n      - { from: w.meta, to: sink.json }\n  run: { maxCycles: 2 }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: a }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: w, module: py.brightness-analyzer }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: w.frame }\n      - { from: w.frame, to: sink.frame }\n      - { from: w.class, to: sink.class }\n      - { from: w.meta, to: sink.json }\n  run: { maxCycles: 2 }\n";
     let (report, services) = run(text);
     assert_eq!(report.cycles_completed, 2, "{:?}", report.end);
     let ports: Vec<String> = services

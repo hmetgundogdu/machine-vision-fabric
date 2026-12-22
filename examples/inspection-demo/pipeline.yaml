@@ -1,4 +1,4 @@
-# Rust twin of packages/inspection-demo (issue #25). Same frames, same Python modules, same graph:
+# . Same frames, same Python modules, same graph:
 # `cycle` owns iteration (forever: the folder source is rewound when it runs dry); every frame fans
 # out five ways from `fork` — inverted and archived (Python), classified black/ok (Python) and routed
 # by `route` (switch) to saveBlack/saveOk, and counted by the stateful frame counter (Python) whose
@@ -8,15 +8,13 @@
 # Differences from the .NET document, all syntactic: node ids are lower-case (`save-black`), data and
 # loop edges are separate lists, and the folder source states its simulator camera id explicitly.
 #
-#   mvf legacy run examples/inspection-demo/pipeline.yaml --max-cycles 200
+#   mvf run examples/inspection-demo/pipeline.yaml --max-cycles 200
 apiVersion: mvf.dev/v1alpha1
 kind: Pipeline
 metadata:
   name: inspection-demo
-  description: Rust twin of packages/inspection-demo — fork, switch, value, loop and three Python modules.
+  description: fork, switch, value, loop and three Python modules.
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cycle
       primitive: loop
@@ -31,7 +29,7 @@ spec:
     - id: cam
       builtin: folder-source
       config:
-        sourceFolder: ../../packages/multilang-demo/assets/frames
+        sourceFolder: ../frames
         frameIntervalMs: 250
         cameraId: sim-cam-1
       bindings:

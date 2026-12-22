@@ -52,7 +52,7 @@ impl Line {
     /// Starts a run on its own thread, registered under the line's directory.
     fn start(&self) -> Run {
         let text = format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: egress }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: {0}, height: {0}, channels: 3, frames: 1000000, intervalMs: {1}, seed: 424242, arena: true }} }}\n    - {{ id: pass, {2} }}\n    - {{ id: count, builtin: counter }}\n    - {{ id: sink, builtin: record }}\n    - {{ id: secret, primitive: value, config: {{ type: string, literal: {SECRET} }} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: cam.frame, to: count.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n      - {{ from: count.count, to: sink.json }}\n",
+            "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: egress }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: {0}, height: {0}, channels: 3, frames: 1000000, intervalMs: {1}, seed: 424242, arena: true }} }}\n    - {{ id: pass, {2} }}\n    - {{ id: count, builtin: counter }}\n    - {{ id: sink, builtin: record }}\n    - {{ id: secret, primitive: value, config: {{ type: string, literal: {SECRET} }} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: cam.frame, to: count.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n      - {{ from: count.count, to: sink.json }}\n",
             self.size, self.interval_ms, self.pass
         );
         let graph = build_graph(&text, &HostResolver::new(&self.dir)).expect("graph");

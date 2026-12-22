@@ -6,8 +6,6 @@ kind: Pipeline
 metadata:
   name: python-worker
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cam
       builtin: synthetic-source

@@ -6,8 +6,6 @@ metadata:
   name: live-update
   description: Continuous synthetic camera -> replaceable processor -> Python classifier -> recorder.
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cam
       builtin: synthetic-source

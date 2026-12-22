@@ -1,6 +1,5 @@
-//! Container-only execution (#39): the policy is enforced when the graph is validated and again by
-//! the engine, and nothing — not a missing container runtime, not a restart, not a live
-//! replacement — turns into native execution.
+//! Execution policy: native is the default; a `containers` pipeline (bundle and deploy, until #45)
+//! never turns into native execution. Enforced when the graph is validated and again by the engine.
 
 use mvf_contract::{ExecutionPolicy, parse_contract};
 use mvf_engine::{
@@ -39,10 +38,11 @@ fn oci() -> String {
 }
 
 #[test]
-fn containers_is_the_default_and_native_nodes_do_not_validate() {
-    // A builtin source, without any `execution` section.
+fn a_containers_pipeline_does_not_validate_native_nodes() {
+    let containers = "  execution: { policy: containers }\n";
+    // A builtin source.
     let err = build_graph(
-        &pipeline("", "builtin: synthetic-source"),
+        &pipeline(containers, "builtin: synthetic-source"),
         &HostResolver::new("."),
     )
     .expect_err("a builtin is native code");
@@ -52,7 +52,10 @@ fn containers_is_the_default_and_native_nodes_do_not_validate() {
     for (name, artifacts) in [("worker", WORKER), ("both", both.as_str())] {
         let dir = package(name, artifacts);
         let err = build_graph(
-            &pipeline("", "contract: cam.yaml"),
+            &pipeline(
+                "  execution: { policy: containers }\n",
+                "contract: cam.yaml",
+            ),
             &HostResolver::new(&dir),
         )
         .expect_err("a worker artifact");
@@ -62,7 +65,10 @@ fn containers_is_the_default_and_native_nodes_do_not_validate() {
     // The primitive in the same graph is engine infrastructure and stays allowed.
     let dir = package("oci", &oci());
     let graph = build_graph(
-        &pipeline("", "contract: cam.yaml"),
+        &pipeline(
+            "  execution: { policy: containers }\n",
+            "contract: cam.yaml",
+        ),
         &HostResolver::new(&dir),
     )
     .expect("container-only graph");
@@ -73,7 +79,10 @@ fn containers_is_the_default_and_native_nodes_do_not_validate() {
 fn a_host_without_a_container_runtime_fails_instead_of_running_natively() {
     let dir = package("no-runtime", &oci());
     let graph = build_graph(
-        &pipeline("", "contract: cam.yaml"),
+        &pipeline(
+            "  execution: { policy: containers }\n",
+            "contract: cam.yaml",
+        ),
         &HostResolver::new(&dir),
     )
     .expect("graph");
@@ -121,18 +130,30 @@ fn the_engine_refuses_native_contracts_even_when_the_graph_check_is_bypassed() {
         "{}",
         err.message
     );
-    attempt(&containers.under(ExecutionPolicy::LegacyNative)).expect("the explicit legacy policy");
+    attempt(&containers.under(ExecutionPolicy::Native)).expect("the native policy");
 }
 
 #[test]
-fn a_legacy_pipeline_says_so_and_still_runs() {
-    let text = pipeline(
-        "  execution: { policy: legacy-native }\n",
-        "builtin: synthetic-source",
-    );
+fn native_is_the_default() {
+    let text = pipeline("", "builtin: synthetic-source");
     let graph = build_graph(&text, &HostResolver::new(".")).expect("graph");
     let mut engine =
         Engine::build(graph, &default_backends(), &HostServices::default()).expect("engine");
     let report = engine.run(&RunOptions::default(), &mut NullObserver);
     assert_eq!(report.cycles_completed, 1);
+}
+
+#[test]
+fn the_default_refuses_a_container_artifact_and_says_where_containers_went() {
+    let dir = package("native-oci", &oci());
+    let err = build_graph(
+        &pipeline("", "contract: cam.yaml"),
+        &HostResolver::new(&dir),
+    )
+    .expect_err("an OCI artifact");
+    assert_eq!(err.codes(), ["graph.execution.containers-removed"]);
+    assert!(
+        err.to_string().contains("archive/container-runtime"),
+        "{err}"
+    );
 }
