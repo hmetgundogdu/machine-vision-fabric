@@ -7,40 +7,48 @@
 
 Writing a vision script is easy. Keeping it running on ten edge PCs is not: installing
 dependencies, starting after a reboot, changing a threshold, updating without breaking the line.
-MVF is being built to do that part: nodes in Python, C++ or C#, connected in a strict typed graph,
-shipped as native bundles. No containers. The plan is
-[issue #40](https://github.com/hmetgundogdu/machine-vision-fabric/issues/40).
+MVF is being built to do that part
+([plan](https://github.com/hmetgundogdu/machine-vision-fabric/issues/40)).
 
-`main` is between releases: the commands below run from a checkout.
+- **Write** nodes in Python, C++ or C#, each with its own dependencies.
+- **Connect** them in one YAML file.
+- **Run** them natively. No containers.
 
 ## Example
 
+```python
+# nodes/inspect/main.py
+from mvf_sdk import node, Image, Result
+
+@node
+def inspect(image: Image, threshold: float = 0.8) -> Result:
+    score = image.numpy().mean() / 255
+    return Result(ok=score > threshold, score=score)
+```
+
 ```yaml
-# examples/basic/pipeline.yaml: camera -> invert -> record
-apiVersion: mvf.dev/v1alpha1
-kind: Pipeline
-metadata: { name: basic }
-spec:
-  nodes:
-    - { id: cam, builtin: synthetic-source, config: { width: 4, height: 2, frames: 100 } }
-    - { id: invert, builtin: invert }
-    - { id: sink, builtin: record }
-  edges:
-    data:
-      - { from: cam.frame, to: invert.frame }
-      - { from: invert.frame, to: sink.frame }
-  run: { maxCycles: 5 }
+# mvf.yaml
+name: knob-line
+version: 1.0.0
+
+nodes:
+  camera:  { path: nodes/camera }
+  inspect: { path: nodes/inspect, config: { threshold: 0.5 } }
+  plc:     { path: nodes/plc }
+
+flow:
+  - camera -> inspect -> plc
 ```
 
 ```bash
-cargo build --release --manifest-path rust/Cargo.toml -p mvf-cli
-rust/target/release/mvf validate examples/basic/pipeline.yaml
-rust/target/release/mvf run examples/basic/pipeline.yaml
+mvf new knob-line   # this project, with a simulated camera
+cd knob-line
+mvf run             # check, prepare, start; Ctrl+C stops
 ```
 
 ## Learn more
 
-[Install](docs/install.md) · [Write a node](docs/nodes.md) · [Project file](docs/project.md) ·
+[Install](docs/install.md) · [Write a node](docs/nodes.md) · [mvf.yaml](docs/project.md) ·
 [Deploy](docs/deploy.md) · [Remote access](docs/agent.md) · [Architecture](docs/architecture.md)
 
 [Apache-2.0](LICENSE)

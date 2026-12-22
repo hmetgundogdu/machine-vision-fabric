@@ -15,7 +15,7 @@ fn mvf() -> Command {
 fn validate_accepts_the_examples() {
     for example in ["basic", "gated", "python-worker"] {
         let out = mvf()
-            .args(["validate"])
+            .args(["check"])
             .arg(examples().join(example).join("pipeline.yaml"))
             .output()
             .expect("spawn");
@@ -86,7 +86,7 @@ fn invalid_pipeline_exits_with_code_2_and_names_the_problem() {
         "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bad }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source }\n    - { id: gate, builtin: brightness-gate }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: gate.frame }\n      - { from: gate.class, to: sink.frame }\n",
     )
     .expect("write");
-    let out = mvf().args(["validate"]).arg(&file).output().expect("spawn");
+    let out = mvf().args(["check"]).arg(&file).output().expect("spawn");
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("graph.edge.type-mismatch"));
     let _ = std::fs::remove_dir_all(dir);
@@ -1076,50 +1076,4 @@ fn manage_tui_print_renders_a_running_pipeline_without_a_terminal() {
             .success()
     );
     assert!(run.wait().expect("wait").success());
-}
-
-/// `mvf up -d` leaves a native line running and `mvf down` stops it, with nothing but `mvf`.
-#[test]
-fn up_leaves_a_line_running_and_down_stops_it() {
-    let dir = std::env::temp_dir().join(format!("mvf-cli-up-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("pipeline.yaml"),
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: upline }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1000000, intervalMs: 5 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: sink.frame }\n",
-    )
-    .expect("pipeline");
-    std::fs::write(
-        dir.join("mvf.yaml"),
-        "name: upline\npipeline: pipeline.yaml\n",
-    )
-    .expect("project");
-    let run = |args: &[&str]| {
-        let status = mvf()
-            .args(args)
-            .current_dir(&dir)
-            .env("MVF_RUNTIME_DIR", dir.join("run"))
-            // Not captured: a detached line must not hold a pipe of this test.
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("mvf");
-        status.success()
-    };
-    let listed = || {
-        let out = mvf()
-            .args(["manage", "list", "--json"])
-            .env("MVF_RUNTIME_DIR", dir.join("run"))
-            .output()
-            .expect("list");
-        String::from_utf8_lossy(&out.stdout).contains("upline")
-    };
-    assert!(run(&["up", "-d"]), "up");
-    assert!(listed(), "the line runs after `up -d` returned");
-    assert!(!run(&["up", "-d"]), "a second `up` is refused");
-    assert!(run(&["down"]), "down");
-    assert!(!listed(), "the line is gone");
-    assert!(run(&["down"]), "stopping a stopped line is not an error");
-    let _ = std::fs::remove_dir_all(&dir);
 }

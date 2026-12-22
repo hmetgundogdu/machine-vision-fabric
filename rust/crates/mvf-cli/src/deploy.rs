@@ -674,6 +674,7 @@ fn pipeline_args(pipeline: &Path, modules: Vec<PathBuf>) -> PipelineArgs {
         pipeline: pipeline.to_path_buf(),
         modules,
         arena_slot_size: None,
+        project: None,
         arena_slots: None,
         bindings: None,
     }

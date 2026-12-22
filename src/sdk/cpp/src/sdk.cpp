@@ -737,7 +737,22 @@ void log(const std::string& message, const std::string& level) {
     wire().log(level, message);
 }
 
+namespace {
+// `MVF_DESCRIBE=1`: print the node's ports for `mvf check` and exit without serving.
+bool describe(const char* declaration) {
+    const char* asked = std::getenv("MVF_DESCRIBE");
+    if (asked == nullptr || std::string_view(asked) != "1") {
+        return false;
+    }
+    std::cout << declaration << std::endl;
+    return true;
+}
+}  // namespace
+
 int run_classifier(const std::string& module_id, ClassifyFn classify, ModuleHooks hooks) {
+    if (describe(R"({"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"class","type":"classification"}]})")) {
+        return 0;
+    }
     const bool writable = static_cast<bool>(hooks.on_checkpoint) || static_cast<bool>(hooks.on_restore);
     ExecuteFn on_execute = [classify = std::move(classify)](const Request& req, uint8_t* base,
                                                             Reply& reply) {
@@ -748,6 +763,9 @@ int run_classifier(const std::string& module_id, ClassifyFn classify, ModuleHook
 }
 
 int run_processor(const std::string& module_id, TransformFn transform, ModuleHooks hooks) {
+    if (describe(R"({"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"}]})")) {
+        return 0;
+    }
     ExecuteFn on_execute = [transform = std::move(transform)](const Request& req, uint8_t* base,
                                                              Reply& reply) {
         Payload p = read_input(base, req.input);
@@ -762,6 +780,9 @@ int run_processor(const std::string& module_id, TransformFn transform, ModuleHoo
 }
 
 int run_analyzer(const std::string& module_id, AnalyzeFn analyze, ModuleHooks hooks) {
+    if (describe(R"({"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"},{"name":"class","type":"classification"},{"name":"result","type":"json"}]})")) {
+        return 0;
+    }
     ExecuteFn on_execute = [analyze = std::move(analyze)](const Request& req, uint8_t* base,
                                                          Reply& reply) {
         Payload p = read_input(base, req.input);

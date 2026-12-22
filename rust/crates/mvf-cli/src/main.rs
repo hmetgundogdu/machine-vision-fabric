@@ -12,7 +12,9 @@ mod deploy;
 mod image;
 mod manage;
 mod module;
+mod new;
 mod project;
+mod pyenv;
 mod tui;
 mod volume;
 
@@ -32,7 +34,7 @@ use mvf_worker::WorkerBackend;
 #[command(
     name = "mvf",
     version,
-    about = "MachineVisionFabric runtime: validate, run and manage pipelines"
+    about = "MachineVisionFabric runtime: create, check, run and manage vision lines"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -41,8 +43,12 @@ struct Cli {
 
 #[derive(Debug, Args)]
 struct PipelineArgs {
-    /// Pipeline YAML file.
+    /// Project directory, `mvf.yaml`, or a pipeline file. Default: the current directory.
+    #[arg(default_value = ".")]
     pipeline: PathBuf,
+    /// The compiled project, when `pipeline` names one.
+    #[arg(skip)]
+    project: Option<std::sync::Arc<project::Compiled>>,
     /// Module root searched for `<dir>/node.yaml` (repeatable). Default: the nearest `modules/`
     /// directory above the pipeline, plus `MVF_MODULE_PATH`.
     #[arg(long = "modules")]
@@ -144,31 +150,17 @@ enum Command {
         /// Contract YAML file.
         file: PathBuf,
     },
-    /// Validate a pipeline: YAML, contracts, typed edges and backend negotiation.
-    Validate {
+    /// Create a project that already runs, with a simulated camera.
+    New {
+        /// Directory to create; its name is the project's name.
+        directory: PathBuf,
+    },
+    /// Find every mistake in a project or pipeline without starting the line.
+    Check {
         #[command(flatten)]
         args: PipelineArgs,
     },
-    /// Start the project in this directory (`mvf.yaml`): the line and its live stream. Ctrl+C
-    /// stops it.
-    Up {
-        /// The project file.
-        #[arg(short, long, default_value = project::PROJECT_FILE)]
-        file: PathBuf,
-        /// Leave it running in the background.
-        #[arg(short, long, conflicts_with = "tui")]
-        detach: bool,
-        /// Show the terminal panel; `q` stops the line.
-        #[arg(long)]
-        tui: bool,
-    },
-    /// Stop a line started with `mvf up -d`. Its volumes and live edits stay.
-    Down {
-        /// The project file.
-        #[arg(short, long, default_value = project::PROJECT_FILE)]
-        file: PathBuf,
-    },
-    /// Run a pipeline until a limit, source exhaustion, failure or Ctrl+C.
+    /// Run a project (or a pipeline) until a limit, the end of its source, failure or Ctrl+C.
     Run(Box<RunArgs>),
     /// List the builtins and backends this host provides.
     Host,
@@ -239,10 +231,26 @@ fn main() -> ExitCode {
     }
     match cli.command {
         Command::Contract { file } => contract(&file),
-        Command::Validate { args } => validate(&args, ExecutionPolicy::Native),
-        Command::Up { file, detach, tui } => project::up(&file, detach, tui),
-        Command::Down { file } => project::down(&file),
-        Command::Run(args) => {
+        Command::New { directory } => match new::create(&directory) {
+            Ok(()) => {
+                println!(
+                    "created {0}; try:\n  cd {0}\n  mvf run",
+                    directory.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(2, e),
+        },
+        Command::Check { mut args } => {
+            if let Err(code) = open_project(&mut args) {
+                return code;
+            }
+            validate(&args, ExecutionPolicy::Native)
+        }
+        Command::Run(mut args) => {
+            if let Err(code) = open_project(&mut args.args) {
+                return code;
+            }
             let policy = if args.containers {
                 ExecutionPolicy::Containers
             } else {
@@ -265,6 +273,16 @@ fn main() -> ExitCode {
             command,
         ),
     }
+}
+
+/// Compiles the project `args` names, if it names one.
+fn open_project(args: &mut PipelineArgs) -> Result<(), ExitCode> {
+    if let Some(file) = project::file_of(&args.pipeline) {
+        let compiled = project::compile(&file).map_err(|e| fail(2, e))?;
+        args.pipeline = file;
+        args.project = Some(std::sync::Arc::new(compiled));
+    }
+    Ok(())
 }
 
 fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
@@ -292,6 +310,12 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         allow_uploads,
         trust_signer,
     } = command;
+    // A project that publishes a stream is managed; the gateway starts with the line.
+    let published = args.project.as_ref().and_then(|p| p.egress.clone());
+    let (manage, egress, egress_node) = match published {
+        Some(e) => (true, true, e.nodes),
+        None => (manage, egress, egress_node),
+    };
     if !egress && !egress_node.is_empty() {
         return fail(2, "--egress-node needs --egress");
     }
@@ -349,7 +373,18 @@ fn gpu_context() -> Option<mvf_compute::GpuContext> {
 /// hardware adapter exists (`MVF_DISABLE_GPU=1` turns it off); the daemonless OCI backend on Linux
 /// when `runc`/`crun` is installed (images from `MVF_STORE`, state under `~/.mvf/state`).
 fn host_backends() -> BackendRegistry {
-    let mut registry = default_backends().with(WorkerBackend::from_env());
+    backends_for(None)
+}
+
+/// [`host_backends`], with each project node in its own environment.
+fn backends_for(
+    node_env: Option<&std::collections::BTreeMap<String, mvf_worker::NodeEnv>>,
+) -> BackendRegistry {
+    let mut worker = WorkerBackend::from_env();
+    for (id, env) in node_env.into_iter().flatten() {
+        worker = worker.with_node_env(id, env.clone());
+    }
+    let mut registry = default_backends().with(worker);
     if let Some(gpu) = gpu_context() {
         registry = registry.with(mvf_compute::ComputeBackend::new(gpu));
     }
@@ -487,11 +522,17 @@ fn load_engine_for(
     pipelined_queue: Option<usize>,
     held: usize,
 ) -> Result<Engine, ExitCode> {
-    let text = std::fs::read_to_string(&args.pipeline)
-        .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
-    let doc = mvf_graph::parse_document(&text).map_err(|e| fail(2, e))?;
-    policy_gate(doc.spec.execution.policy, policy).map_err(|e| fail(2, e))?;
-    let graph = mvf_graph::build_from_document(&doc, &resolver(args)).map_err(|e| fail(2, e))?;
+    let graph = match &args.project {
+        Some(project) => mvf_graph::build_from_document(&project.pipeline, &project.resolver),
+        None => {
+            let text = std::fs::read_to_string(&args.pipeline)
+                .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
+            let doc = mvf_graph::parse_document(&text).map_err(|e| fail(2, e))?;
+            policy_gate(doc.spec.execution.policy, policy).map_err(|e| fail(2, e))?;
+            mvf_graph::build_from_document(&doc, &resolver(args))
+        }
+    }
+    .map_err(|e| fail(2, e))?;
     let mut services = services.clone();
     if let Some(queue) = pipelined_queue
         && args.arena_slots.is_none()
@@ -519,7 +560,8 @@ fn load_engine_for(
             ));
         }
     }
-    Engine::build(graph, &host_backends(), &services).map_err(|e| fail(2, e))
+    let node_env = args.project.as_ref().map(|p| &p.node_env);
+    Engine::build(graph, &backends_for(node_env), &services).map_err(|e| fail(2, e))
 }
 
 /// `mvf run` executes native pipelines. A container pipeline is taken only by `mvf deploy`, and
@@ -1041,6 +1083,17 @@ fn run(
                             (true, n) => format!("signed by {n} trusted signer(s) only"),
                         }
                     );
+                    if let (Some(project), Some(dir)) = (&args.project, &services.package_dir)
+                        && let Some(published) = &project.egress
+                    {
+                        match project::gateway(published, dir, server.endpoint()) {
+                            Ok(_) => {
+                                eprintln!("  live stream: {}", published.listen.join("  "));
+                            }
+                            // The line is what matters; it goes on without viewers.
+                            Err(why) => eprintln!("warning: {why}"),
+                        }
+                    }
                     let tap = mvf_management::Tap::new(
                         feed.clone(),
                         engine.graph().nodes.iter().map(|n| n.id.clone()),

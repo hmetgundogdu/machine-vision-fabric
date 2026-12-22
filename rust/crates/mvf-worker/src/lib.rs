@@ -40,11 +40,23 @@ use mvf_memory::{ArenaError, MediaType};
 use crate::process::{LaunchSpec, WaitError, WorkerProcess};
 use crate::protocol::ChildMessage;
 
+/// The private environment of one node: its own interpreter and packages.
+#[derive(Debug, Clone, Default)]
+pub struct NodeEnv {
+    /// Python interpreter (`None`: the backend's).
+    pub python: Option<OsString>,
+    /// `PYTHONPATH` entries, the SDK included.
+    pub python_path: Vec<PathBuf>,
+    /// More environment variables.
+    pub env: Vec<(String, OsString)>,
+}
+
 /// The worker backend.
 #[derive(Debug, Clone)]
 pub struct WorkerBackend {
     python: OsString,
     python_sdk: Option<PathBuf>,
+    node_env: std::collections::HashMap<String, NodeEnv>,
     verify_inputs: bool,
     warm_spares: usize,
     isolate_arenas: bool,
@@ -69,6 +81,7 @@ impl WorkerBackend {
         Self {
             python: std::env::var_os("MVF_PYTHON").unwrap_or_else(|| default.into()),
             python_sdk: std::env::var_os("MVF_PYTHON_SDK").map(PathBuf::from),
+            node_env: Default::default(),
             verify_inputs: std::env::var_os("MVF_VERIFY_INPUTS").is_some_and(|v| v == "1"),
             warm_spares: std::env::var("MVF_WARM_SPARES")
                 .ok()
@@ -119,6 +132,12 @@ impl WorkerBackend {
     /// discovering `src/sdk/python` above each module (also `MVF_PYTHON_SDK`).
     pub fn with_python_sdk(mut self, sdk: impl Into<PathBuf>) -> Self {
         self.python_sdk = Some(sdk.into());
+        self
+    }
+
+    /// Runs the node `id` in `env` instead of the backend's interpreter and SDK.
+    pub fn with_node_env(mut self, id: impl Into<String>, env: NodeEnv) -> Self {
+        self.node_env.insert(id.into(), env);
         self
     }
 
@@ -213,23 +232,38 @@ impl ExecutionBackend for WorkerBackend {
         let mapping = PortMapping::from_contract(request.contract)?;
 
         let mut env = vec![("PYTHONUNBUFFERED".to_string(), OsString::from("1"))];
+        let own = self.node_env.get(request.node_id);
         let (program, args) = match runtime {
-            WorkerRuntime::Python => {
-                if let Some(sdk) = self.sdk_for(&contract_dir) {
-                    let mut path = sdk.into_os_string();
-                    if let Some(existing) = std::env::var_os("PYTHONPATH") {
-                        path.push(if cfg!(windows) { ";" } else { ":" });
-                        path.push(existing);
-                    }
-                    env.push(("PYTHONPATH".into(), path));
+            WorkerRuntime::Python | WorkerRuntime::PythonNode => {
+                let mut paths: Vec<PathBuf> = match own {
+                    Some(own) => own.python_path.clone(),
+                    None => self.sdk_for(&contract_dir).into_iter().collect(),
+                };
+                if let Some(existing) = std::env::var_os("PYTHONPATH") {
+                    paths.extend(std::env::split_paths(&existing));
                 }
-                (
-                    self.python.clone(),
-                    vec![entry_path.clone().into_os_string()],
-                )
+                if !paths.is_empty() {
+                    let joined = std::env::join_paths(paths).map_err(|e| {
+                        NodeError::new(NodeErrorKind::StartFailed, format!("PYTHONPATH: {e}"))
+                    })?;
+                    env.push(("PYTHONPATH".into(), joined));
+                }
+                let python = own
+                    .and_then(|o| o.python.clone())
+                    .unwrap_or_else(|| self.python.clone());
+                let mut args = Vec::new();
+                if *runtime == WorkerRuntime::PythonNode {
+                    args.extend(["-m".into(), "mvf_sdk.host".into()]);
+                    env.push(("MVF_NODE_ID".into(), request.node_id.into()));
+                }
+                args.push(entry_path.clone().into_os_string());
+                (python, args)
             }
             WorkerRuntime::Executable => (entry_path.clone().into_os_string(), vec![]),
         };
+        if let Some(own) = own {
+            env.extend(own.env.iter().cloned());
+        }
         let _ = mapping;
         let display = display_plan(request, &self.session)?;
         env.extend(display.env);

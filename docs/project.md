@@ -1,26 +1,80 @@
-# One command for a line: `mvf.yaml`, `mvf up`, `mvf down`
+# mvf.yaml
 
-```bash
-mvf up              # start in this terminal; Ctrl+C stops it
-mvf up --tui        # the same with the terminal panel; q stops
-mvf up -d           # leave it running; `mvf manage tui` shows it
-mvf down            # stop it; volumes and live edits stay
+The only YAML file you write. It names the nodes and connects them.
+
+```text
+knob-line/
+├── mvf.yaml
+├── nodes/
+│   ├── camera/     main.py, pyproject.toml, requirements.lock
+│   ├── inspect/    main.py, pyproject.toml, requirements.lock
+│   └── plc/        plc.exe
+└── models/
+    └── knob.onnx
 ```
 
 ```yaml
-name: gasleak
-pipeline: pipelines/line.yaml
-config:                                   # fields that differ from the pipeline's
-  camera: { loop: true }
-run: [--mode, pipelined]                  # more `mvf run` arguments
-egress:                                   # the live stream; nothing is published without this
-  nodes: [camera, inspect]                # whose outputs may leave; every node's state does
-  listen: ["ws://127.0.0.1:8091"]
-  args: []                                # more `mvf-egress serve` arguments, such as --pki DIR
+# yaml-language-server: $schema=https://raw.githubusercontent.com/hmetgundogdu/machine-vision-fabric/main/schemas/mvf.schema.json
+name: knob-line
+version: 1.0.0
+
+nodes:
+  camera:  { path: nodes/camera }
+  inspect: { path: nodes/inspect, config: { model: models/knob.onnx, threshold: 0.8 } }
+  plc:     { path: nodes/plc, run: plc }
+
+flow:
+  - camera -> inspect -> plc
 ```
 
-Only `name` and `pipeline` are required. Paths are relative to the file. An unknown key is an error.
+```bash
+mvf check           # every mistake, with file and line; starts nothing
+mvf run             # in the project directory, or `mvf run <dir>`
+mvf run --tui       # with the terminal panel
+```
 
-`up` starts `mvf run` for the pipeline, so there is no second way of running anything. With `-d`
-it returns once every node is ready, and the logs are in `.mvf/up/`. `up` does not restart a line
-after a reboot; that is the agent's job ([issue #46](https://github.com/hmetgundogdu/machine-vision-fabric/issues/46)).
+## Nodes
+
+| Key | Meaning |
+|---|---|
+| `path` | The node's directory: `main.py` with one `@node`, or a program named by `run`. |
+| `run` | An executable inside `path` (`.exe` may be left out on Windows). |
+| `builtin`, `primitive` | A host builtin, or `fork`, `if`, `switch`, `select`, `value`, `loop` ([primitives](reference/graph-primitives.md)). |
+| `config` | Checked against what the node declares. Paths are relative to the project. |
+| `onError`, `backpressure`, `parallelism`, `bindings`, `storage`, `network` | As in the [node contract](reference/node-contract.md). |
+
+A `node.yaml` in the node's directory replaces the node's own declaration. It is for programs that
+do not use the SDK.
+
+## Flow
+
+`a -> b` connects the two nodes when exactly one output of `a` fits an input of `b`. Otherwise the
+error lists the pairs, and you write one: `a.result -> b.left`. MVF never guesses.
+
+The same lines express the rest:
+
+- a `control` output makes a control edge;
+- an edge into a `loop` primitive closes the loop: `plc -> cycle`;
+- the ports of `fork`, `switch`, `if` and `select` are named by their edges, so write them:
+  `route.ok -> save.image`.
+
+## Optional sections
+
+```yaml
+volumes: [ { name: results, type: persistent } ]
+run: { maxCycles: 100 }
+egress:                                   # a live stream; nothing is published without this
+  nodes: [camera, inspect]                # whose outputs may leave; every node's state does
+  listen: ["ws://127.0.0.1:8091"]
+```
+
+`mvf run` also takes a pipeline file (`kind: Pipeline`), the typed form this file compiles to.
+
+## Python environments
+
+`mvf run` prepares, for each Python node, a private `site-packages` under `.mvf/env/` from the
+node's `requirements.lock`. When `pyproject.toml` changes, the lock is written again; commit it.
+Two nodes may use conflicting versions.
+
+The interpreter is CPython 3.12, downloaded once per user and checked against a pinned SHA-256.
+`MVF_PYTHON` names another one (3.11 or newer).
