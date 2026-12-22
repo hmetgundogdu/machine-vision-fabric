@@ -54,6 +54,9 @@ pub struct State {
     pub running: bool,
     #[serde(default)]
     pub pid: Option<u32>,
+    /// Why the last install failed, while nothing is installed.
+    #[serde(default)]
+    pub failure: Option<String>,
 }
 
 /// What a line may use; kept with the line, not with a version.
@@ -128,6 +131,8 @@ pub struct Status {
     pub deadline_misses: u64,
     pub disk_mib: u64,
     pub over_quota: bool,
+    /// Why the last install failed.
+    pub error: Option<String>,
 }
 
 impl std::fmt::Display for Status {
@@ -152,7 +157,25 @@ impl std::fmt::Display for Status {
         if self.over_quota {
             write!(f, "; over its disk quota ({} MiB)", self.disk_mib)?;
         }
+        if let Some(error) = &self.error {
+            write!(
+                f,
+                "\n  the last install failed: {error}\n  read it with `mvf agent logs {0}`; drop the line with `mvf agent remove {0}`",
+                self.name
+            )?;
+        }
         Ok(())
+    }
+}
+
+/// What a Windows exit code of a crashed process means. A crash writes no log of its own.
+fn crash_hint(code: Option<i32>) -> &'static str {
+    match code.map(|c| c as u32) {
+        Some(0xc000_0005) if cfg!(windows) => {
+            ": the process crashed (access violation). The Windows Application event log names the module that failed"
+        }
+        Some(0xc000_0135) if cfg!(windows) => ": a DLL it needs was not found",
+        _ => "",
     }
 }
 
@@ -242,7 +265,22 @@ impl Line {
     pub fn installed(name: &str) -> Result<Self, String> {
         let line = Self::open(name)?;
         if line.state.current.is_none() {
-            return Err(format!("`{name}` is not installed"));
+            return Err(match &line.state.failure {
+                Some(why) => format!(
+                    "`{name}` is not installed: the last install failed: {why}\nread it with `mvf agent logs {name}`, then add it again"
+                ),
+                None => format!("`{name}` is not installed"),
+            });
+        }
+        Ok(line)
+    }
+
+    /// The line `name` if anything of it is on this PC, installed or not: what a failed install
+    /// leaves can still be seen, stopped and removed.
+    pub fn present(name: &str) -> Result<Self, String> {
+        let line = Self::open(name)?;
+        if !line.dir.join("state.json").is_file() {
+            return Err(format!("there is no line `{name}`"));
         }
         Ok(line)
     }
@@ -426,7 +464,10 @@ impl Line {
                 return if status.success() {
                     Ok(())
                 } else {
-                    Err(format!("the line did not start ({status})"))
+                    Err(format!(
+                        "the line did not start ({status}){}",
+                        crash_hint(status.code())
+                    ))
                 };
             }
             if registered(child.id()).is_some_and(|(_, s)| s["status"] == "running") {
@@ -507,6 +548,7 @@ impl Line {
         match self.start() {
             Ok(()) => {
                 self.state.previous = before;
+                self.state.failure = None;
                 self.save()?;
                 self.retain();
                 Ok(format!("{}: {version} running", self.name))
@@ -514,7 +556,13 @@ impl Line {
             Err(why) => {
                 self.state.current = before.clone();
                 self.state.running = was_running;
+                // The first line says what happened; the rest is in the line's log.
+                self.state.failure = before
+                    .is_none()
+                    .then(|| why.lines().next().unwrap_or_default().to_string());
                 self.save()?;
+                // Nothing of the version that did not start stays on disk.
+                self.retain();
                 let back = match before {
                     Some(old) if was_running => match self.start() {
                         Ok(()) => format!("rolled back: {} is running again", old.version),
@@ -598,6 +646,7 @@ impl Line {
             (Some((_, s)), _) => s["status"].as_str().unwrap_or("running").to_string(),
             (None, true) if self.state.failures >= MAX_FAILURES => "failed".into(),
             (None, true) => "down".into(),
+            (None, false) if self.state.current.is_none() => "failed".into(),
             (None, false) => "stopped".into(),
         };
         let disk_mib = size_of(&self.dir) / (1024 * 1024);
@@ -611,6 +660,11 @@ impl Line {
             result_fps: None,
             p99_us: None,
             deadline_misses: 0,
+            error: self
+                .state
+                .failure
+                .clone()
+                .filter(|_| self.state.current.is_none()),
             disk_mib,
             over_quota: disk_mib
                 > self
@@ -918,7 +972,9 @@ impl Line {
     pub fn remove(&mut self) -> Result<String, String> {
         self.stop()?;
         let versions = self.dir.join("versions");
-        std::fs::remove_dir_all(&versions).map_err(io(&versions))?;
+        if versions.is_dir() {
+            std::fs::remove_dir_all(&versions).map_err(io(&versions))?;
+        }
         for name in [
             "state.json",
             "line.log",
@@ -970,7 +1026,7 @@ fn health(snapshot: &Value, status: &mut Status) {
     }
 }
 
-/// The names of the installed lines.
+/// The names of the lines on this PC, including one whose install failed.
 pub fn names() -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root())
         .into_iter()
