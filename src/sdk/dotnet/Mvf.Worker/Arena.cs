@@ -5,7 +5,7 @@ namespace Mvf.Worker;
 
 /// <summary>
 /// The shared-memory arena at MVF_ARENA_PATH, mapped once. Slots are
-/// <c>[192-byte descriptor | payload bytes]</c> (docs/data-plane-design.md).
+/// <c>[192-byte descriptor | payload bytes]</c> (docs/architecture.md).
 /// </summary>
 internal sealed unsafe class Arena : IDisposable
 {

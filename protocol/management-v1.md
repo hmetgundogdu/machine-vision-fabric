@@ -2,7 +2,7 @@
 
 How a client observes and commands a running MVF runtime: the graph, its live state, events and
 logs, and authorized commands that go through the engine's own validation
-([ADR-0007](../docs/rust-runtime/adr-0007-runtime-management.md)).
+([ADR-0007](../docs/adr/0007-runtime-management.md)).
 
 Reference implementations:
 - `rust/crates/mvf-management`: the server and client;
@@ -316,4 +316,4 @@ given.
 - **Clients:** at most 8. On Unix a write blocked for 2 s drops that client. On Windows a stuck
   client holds only its own thread.
 - **Measured overhead:** about 15 ns per node event on the engine thread. A watching client
-  receives about 20 KiB/s ([stage 24](../docs/rust-runtime/stages/24.md)).
+  receives about 20 KiB/s ([stage 24](https://github.com/hmetgundogdu/machine-vision-fabric/blob/archive/container-runtime/docs/rust-runtime/stages/24.md)).

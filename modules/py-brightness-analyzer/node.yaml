@@ -1,4 +1,3 @@
-# Universal Node Contract for the Rust runtime (issue #10). The .NET engine keeps using module.json.
 apiVersion: mvf.dev/v1alpha1
 kind: NodeContract
 metadata:

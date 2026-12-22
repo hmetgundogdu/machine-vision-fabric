@@ -4,7 +4,7 @@
 # SIGKILL, and the same image under ordinary OCI tooling. Needs `containers-lab.sh build` first.
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-LAB=$REPO/rust/examples/containers
+LAB=$REPO/examples/containers
 MVF=${MVF:-mvf}
 WORK=${WORK:-/var/lib/mvf-lab}
 T=$(mktemp -d /var/lib/mvf-lab/deploy.XXXX)

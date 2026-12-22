@@ -1,10 +1,9 @@
-# Universal Node Contract for the Rust runtime (issue #10). The .NET engine keeps using module.json.
 apiVersion: mvf.dev/v1alpha1
 kind: NodeContract
 metadata:
   id: py.bench-touch
   version: 1.0.0
-  description: Data-plane benchmark module (same module the .NET bench rig uses).
+  description: Data-plane benchmark module.
 spec:
   ports:
     inputs:

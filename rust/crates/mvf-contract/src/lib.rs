@@ -10,7 +10,7 @@
 //! - [`validate`] — semantic validation with stable error codes and field paths;
 //! - [`negotiate`] — backend capability negotiation (reject, never silently weaken).
 //!
-//! See `docs/rust-runtime/node-contract.md` for the specification.
+//! See `docs/reference/node-contract.md` for the specification.
 
 pub mod model;
 pub mod negotiate;

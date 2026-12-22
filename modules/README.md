@@ -17,7 +17,3 @@ contract, and `mvf run` searches the nearest `modules/` above a pipeline, or `--
   `src/sdk/dotnet/examples`).
 - **C++ nodes** use `src/sdk/cpp`.
 
-The legacy .NET in-process integrations (Cognex camera, dark-frame filter, black-screen check,
-folder source, dataset writer, synthetic camera) are archived with the legacy runtime: branch
-`archive/dotnet-legacy`, tag `dotnet-legacy-final` (#34). The folder source and dataset writer are
-`mvf` builtins. The others need a `Mvf.Worker` port to run under `mvf`.

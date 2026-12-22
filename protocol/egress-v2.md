@@ -1,8 +1,7 @@
 # Egress records, version 2
 
 The live stream of a run, as served by `mvf-egress`. Why it is built this way:
-[ADR-0009](../docs/rust-runtime/adr-0009-egress.md). The bytes are those of the .NET runtime's version 2; its
-TypeScript client (`clients/mvf-egress-client` on `archive/dotnet-legacy`) reads them unchanged.
+[ADR-0009](../docs/adr/0009-egress.md).
 
 ## Transport
 

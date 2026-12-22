@@ -25,13 +25,13 @@ docker run --rm --platform "$PLATFORM" --privileged --cgroupns=host --shm-size=5
     command -v python3 >/dev/null && { echo "python3 present on test host"; exit 1; } || echo "python3: absent"
     echo "kernel: $(uname -srm)"; runc --version | head -1
     MVF=/target/release/mvf; export MVF_STORE=/root/.mvf/store
-    W=/tmp/p0; mkdir -p $W/candidates; cp -r /src/rust/examples/p0/nodes /src/rust/examples/p0/pipeline-linux.yaml $W/
+    W=/tmp/p0; mkdir -p $W/candidates; cp -r /src/examples/p0/nodes /src/examples/p0/pipeline-linux.yaml $W/
     $MVF image import /fixtures/python.tar --name python:base >/dev/null
     pkg() { $MVF image package --base python:base --name "mvf/p0-$1:1" --module "$2" --entry "$3" \
               --sdk /src/src/sdk/python/mvf_sdk --contract-out "$W/candidates/$1.yaml"; }
     pkg classifier /src/modules/py-brightness-classifier classifier.py
-    pkg never-ready /src/rust/examples/p0/candidates/never-ready never_ready.py
-    pkg crash /src/rust/examples/p0/candidates/crash-classifier crash.py
+    pkg never-ready /src/examples/p0/candidates/never-ready never_ready.py
+    pkg crash /src/examples/p0/candidates/crash-classifier crash.py
     cat > $W/updates.yaml <<EOF
 apiVersion: mvf.dev/v1alpha1
 kind: UpdatePlan

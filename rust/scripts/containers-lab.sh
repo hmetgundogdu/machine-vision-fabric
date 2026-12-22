@@ -4,7 +4,7 @@
 #   rust/scripts/containers-lab.sh [build|run|all]       (MVF=path/to/mvf)
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-LAB=$REPO/rust/examples/containers
+LAB=$REPO/examples/containers
 MVF=${MVF:-mvf}
 WORK=${WORK:-/var/lib/mvf-lab}
 export MVF_STORE=$WORK/store MVF_STORAGE_DIR=$WORK/storage

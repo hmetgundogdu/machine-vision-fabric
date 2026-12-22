@@ -13,7 +13,7 @@ Payload bytes are NOT part of this contract — they live in the **shared-memory
 engine sets the child's `MVF_ARENA_PATH` env var to a memory-mapped file; a payload's `shm` handle
 `{offset}` points at a slot. Each slot is `[descriptor header | payload bytes]`: the child reads the
 **typed descriptor** (media type, dtype, shape, length — see `PayloadDescriptor` /
-`docs/data-plane-design.md`) from the header at `offset`, then reads the payload at
+`docs/architecture.md`) from the header at `offset`, then reads the payload at
 `offset + 192` **in place** (zero copy). There is **no base64**; bytes never travel inline.
 
 ## Messages
