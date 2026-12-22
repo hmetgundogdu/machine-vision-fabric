@@ -48,6 +48,8 @@ jobs:
   cpp-sdk:
     name: C++ SDK (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # GitHub often has no macOS runner to give: the release goes out without that file then.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +82,8 @@ jobs:
   cli:
     name: CLI (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    # GitHub often has no macOS runner to give: the release goes out without that file then.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     strategy:
       fail-fast: false
       matrix:
