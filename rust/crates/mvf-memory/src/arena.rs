@@ -22,7 +22,7 @@
 //! processes map the same file **read-write** (output slots must be writable), so the host cannot
 //! *enforce* that a misbehaving native worker leaves leased slots alone; the protocol forbids it and
 //! the host re-validates every header it reads. This is documented as a trust assumption for workers
-//! sharing an arena (see `docs/rust-runtime/stages/04.md`).
+//! sharing an arena.
 
 use std::fs::{File, OpenOptions};
 use std::mem::ManuallyDrop;

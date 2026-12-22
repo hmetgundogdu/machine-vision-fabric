@@ -27,7 +27,7 @@ fn gpu() -> Option<GpuContext> {
 }
 
 fn examples() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/gpu")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/gpu")
 }
 
 fn bytes(n: usize, seed: u32) -> Vec<u8> {

@@ -1,6 +1,5 @@
 //! Graph primitives: `fork`, `if`, `switch`, `select`, `value`, `loop` — graph semantics that need no
-//! module, with the .NET reference behaviour (`*PrimitiveNodeRunner`, `docs/value-and-select-design.md`,
-//! `docs/loop-and-running-state-design.md`).
+//! module (`docs/reference/graph-primitives.md`).
 //!
 //! A primitive gets a **synthesized** Universal Node Contract, so it is typed and validated exactly
 //! like any other node: `fork`/`switch` outputs are the ports their outgoing edges name, `select` and

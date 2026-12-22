@@ -1,7 +1,5 @@
 <Solution>
-  <!-- The .NET worker SDK for the Rust runtime (#32) and its examples. The legacy .NET runtime
-       (engine, CLI, in-process SDK and modules) is archived: branch archive/dotnet-legacy, tag
-       dotnet-legacy-final (#34). -->
+  <!-- The C# worker SDK and its examples. -->
   <Folder Name="/src/sdk/">
     <Project Path="src/sdk/dotnet/Mvf.Worker/Mvf.Worker.csproj" />
   </Folder>

@@ -2,7 +2,7 @@
 # #30: run the Display Fabric demo on this desktop (macOS, Linux with X11/Wayland).
 #   rust/scripts/display-demo.sh [--max-cycles N]
 # Builds release binaries, packages the Rust cube node, starts mvf-display-host in this session
-# and runs rust/examples/display-demo. Ctrl+C stops both.
+# and runs examples/display-demo. Ctrl+C stops both.
 set -euo pipefail
 RUST=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$RUST"
