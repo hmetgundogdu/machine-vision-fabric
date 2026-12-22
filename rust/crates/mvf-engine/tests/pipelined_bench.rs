@@ -34,7 +34,7 @@ fn bench_pipelined_sampling() {
     if std::env::var_os("MVF_PIPE_BENCH").is_none_or(|v| v != "1") {
         return;
     }
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bench }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 48, channels: 3, frames: 50000 } }\n    - { id: inv, builtin: invert }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: inv.frame }\n      - { from: inv.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bench }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 48, channels: 3, frames: 50000 } }\n    - { id: inv, builtin: invert }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: inv.frame }\n      - { from: inv.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n";
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let options = RunOptions {
         pipelined: true,

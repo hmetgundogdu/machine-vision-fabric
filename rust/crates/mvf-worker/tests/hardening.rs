@@ -79,7 +79,7 @@ fn orphan_host_helper() {
     if std::env::var_os("MVF_ORPHAN_HELPER").is_none() {
         return;
     }
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: orphan }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1 } }\n    - { id: deaf, contract: deaf.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: deaf.frame }\n      - { from: deaf.class, to: sink.class }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: orphan }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 1 } }\n    - { id: deaf, contract: deaf.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: deaf.frame }\n      - { from: deaf.class, to: sink.class }\n";
     let s = HostServices::default();
     let mut e = engine(text, WorkerBackend::from_env(), &s);
     e.start(&CancellationToken::new()).expect("start");
@@ -143,7 +143,7 @@ fn a_killed_host_takes_its_workers_with_it() {
 
 fn crash_pipeline(camera: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: warm }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 8, sourceId: {camera} }} }}\n    - {{ id: pace, builtin: fault, config: {{ delayMs: 150 }} }}\n    - {{ id: w, contract: slow-crash.yaml, onError: {{ mode: restart, limit: 2, backoffMs: 1 }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pace.frame }}\n      - {{ from: pace.frame, to: w.frame }}\n      - {{ from: w.class, to: sink.class }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: warm }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 8, sourceId: {camera} }} }}\n    - {{ id: pace, builtin: fault, config: {{ delayMs: 150 }} }}\n    - {{ id: w, contract: slow-crash.yaml, onError: {{ mode: restart, limit: 2, backoffMs: 1 }} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pace.frame }}\n      - {{ from: pace.frame, to: w.frame }}\n      - {{ from: w.class, to: sink.class }}\n"
     )
 }
 
@@ -219,7 +219,7 @@ fn a_restart_takes_a_warm_spare_instead_of_paying_the_cold_start() {
 
 fn snoop_pipeline(contract: &str, secret_dir: &Path) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: snoop }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: secret, builtin: folder-source, config: {{ sourceFolder: '{}', arena: true }} }}\n    - {{ id: vault, builtin: record }}\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 4, arena: true }} }}\n    - {{ id: spy, contract: {contract} }}\n    - {{ id: out, builtin: record }}\n  edges:\n    data:\n      - {{ from: secret.frame, to: vault.frame }}\n      - {{ from: cam.frame, to: spy.frame }}\n      - {{ from: spy.class, to: out.class }}\n",
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: snoop }}\nspec:\n  nodes:\n    - {{ id: secret, builtin: folder-source, config: {{ sourceFolder: '{}', arena: true }} }}\n    - {{ id: vault, builtin: record }}\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 4, arena: true }} }}\n    - {{ id: spy, contract: {contract} }}\n    - {{ id: out, builtin: record }}\n  edges:\n    data:\n      - {{ from: secret.frame, to: vault.frame }}\n      - {{ from: cam.frame, to: spy.frame }}\n      - {{ from: spy.class, to: out.class }}\n",
         secret_dir.display()
     )
 }
@@ -289,7 +289,7 @@ fn a_private_arena_keeps_other_nodes_payloads_out_of_a_workers_reach() {
 
 #[test]
 fn a_private_arena_still_runs_processors_and_hands_outputs_downstream() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: priv }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 6, arena: true } }\n    - { id: inv, module: py.invert-transformer }\n    - { id: cls, module: py.brightness-classifier }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: inv.frame }\n      - { from: inv.frame, to: cls.frame }\n      - { from: inv.frame, to: sink.frame }\n      - { from: cls.class, to: sink.class }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: priv }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { frames: 6, arena: true } }\n    - { id: inv, module: py.invert-transformer }\n    - { id: cls, module: py.brightness-classifier }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: inv.frame }\n      - { from: inv.frame, to: cls.frame }\n      - { from: inv.frame, to: sink.frame }\n      - { from: cls.class, to: sink.class }\n";
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let run = |isolated: bool| {
         let s = HostServices::default();
@@ -344,7 +344,7 @@ fn a_private_arena_still_runs_processors_and_hands_outputs_downstream() {
 
 #[test]
 fn a_python_source_worker_drives_the_graph_and_ends_when_exhausted() {
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: src }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: src, contract: counting-source.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: src.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: src }\nspec:\n  nodes:\n    - { id: src, contract: counting-source.yaml }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: src.frame, to: sink.frame }\n";
     let s = HostServices::default();
     let r =
         engine(text, WorkerBackend::from_env(), &s).run(&RunOptions::default(), &mut NullObserver);
@@ -452,7 +452,7 @@ fn ftp_upload(addr: &str, user: &str, files: &[Vec<u8>]) -> Result<Vec<u128>, St
 #[test]
 fn an_ftp_source_turns_each_uploaded_image_into_a_typed_frame() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: ftp }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: ftp, module: py.ftp-source, config: { port: 2181, passiveRange: 50180-50189, maxFiles: 24 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: ftp.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: ftp }\nspec:\n  nodes:\n    - { id: ftp, module: py.ftp-source, config: { port: 2181, passiveRange: 50180-50189, maxFiles: 24 } }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: ftp.frame, to: sink.frame }\n";
     let resolver = HostResolver::new(fixtures()).with_module_root(repo.join("modules"));
     let graph = build_graph(text, &resolver).expect("graph");
     let s = HostServices::default();

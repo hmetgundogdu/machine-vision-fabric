@@ -4,8 +4,6 @@ metadata:
   name: p0-gpu
   description: P0 integrated graph - camera, GPU preprocessing chain, live-replaceable detector, PLC simulator, exactly-once recorder.
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - { id: cam, builtin: synthetic-source, config: { width: 1280, height: 720, frames: 900, intervalMs: 4, arena: true } }
     - { id: pre, contract: nodes/gpu-invert.yaml }

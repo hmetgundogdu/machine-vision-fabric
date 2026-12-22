@@ -100,12 +100,15 @@ impl BackendRegistry {
                 .artifacts
                 .iter()
                 .enumerate()
-                .filter(|(_, a)| a.backend() != BackendKind::Oci)
+                .filter(|(_, a)| self.policy.refuses(a.backend()))
                 .map(|(artifact_index, a)| Rejection {
                     artifact_index,
                     backend: a.backend(),
                     reasons: vec![RejectionReason {
-                        code: "negotiation.native-execution-forbidden",
+                        code: match self.policy {
+                            ExecutionPolicy::Native => "negotiation.containers-removed",
+                            ExecutionPolicy::Containers => "negotiation.native-execution-forbidden",
+                        },
                         message: message.clone(),
                     }],
                 })

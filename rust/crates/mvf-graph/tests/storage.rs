@@ -40,7 +40,7 @@ impl ContractResolver for Contracts {
 
 fn pipeline(volumes: &str, nodes: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  execution:\n    policy: legacy-native\n  volumes:\n{volumes}  nodes:\n    - {{ id: cam, builtin: cam }}\n{nodes}"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: plant }}\nspec:\n  volumes:\n{volumes}  nodes:\n    - {{ id: cam, builtin: cam }}\n{nodes}"
     )
 }
 

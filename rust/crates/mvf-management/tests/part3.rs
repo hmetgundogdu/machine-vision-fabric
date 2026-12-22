@@ -26,7 +26,7 @@ fn temp(name: &str) -> PathBuf {
 
 fn pipeline(width: u64, height: u64, channels: u64, interval_ms: u64) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: part3 }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: {width}, height: {height}, channels: {channels}, frames: 1000000, intervalMs: {interval_ms} }} }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: part3 }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: {width}, height: {height}, channels: {channels}, frames: 1000000, intervalMs: {interval_ms} }} }}\n    - {{ id: pass, builtin: passthrough }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: pass.frame }}\n      - {{ from: pass.frame, to: sink.frame }}\n"
     )
 }
 
@@ -628,7 +628,7 @@ fn bench_previews_and_uploads() {
         return;
     }
     // Engine cost of an opted-in node: 50k cycles of 64x48 RGB, previews off vs on (2 fps).
-    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bench }\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 48, channels: 3, frames: 50000 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n";
+    let text = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: bench }\nspec:\n  nodes:\n    - { id: cam, builtin: synthetic-source, config: { width: 64, height: 48, channels: 3, frames: 50000 } }\n    - { id: pass, builtin: passthrough }\n    - { id: sink, builtin: record }\n  edges:\n    data:\n      - { from: cam.frame, to: pass.frame }\n      - { from: pass.frame, to: sink.frame }\n";
     for previews in [false, true, false, true] {
         let mut rt = runtime(
             "bench-preview",

@@ -87,7 +87,7 @@ pub struct PipelineSpec {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ExecutionSpec {
-    /// `containers` (default) or `legacy-native`.
+    /// `native` (default) or `containers`.
     #[serde(default)]
     pub policy: ExecutionPolicy,
 }
@@ -762,7 +762,11 @@ pub fn build_from_document(
             && let Some((_, contract)) = &resolved
             && let Some(why) = spec.execution.policy.violation(contract)
         {
-            issue("graph.execution.native-node", path.clone(), why);
+            let code = match spec.execution.policy {
+                ExecutionPolicy::Native => "graph.execution.containers-removed",
+                ExecutionPolicy::Containers => "graph.execution.native-node",
+            };
+            issue(code, path.clone(), why);
         }
         let bindings = node.bindings.clone().unwrap_or_default();
         for (field, binding) in &bindings {

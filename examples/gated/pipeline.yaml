@@ -4,8 +4,6 @@ kind: Pipeline
 metadata:
   name: gated
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cam
       builtin: synthetic-source

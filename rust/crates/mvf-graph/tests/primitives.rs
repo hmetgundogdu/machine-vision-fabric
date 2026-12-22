@@ -58,7 +58,7 @@ fn fixtures() -> Fixtures {
 
 fn pipeline(nodes: &str, data: &str, control: &str, loop_edges: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes: [{nodes}]\n  edges:\n    data: [{data}]\n    control: [{control}]\n    loop: [{loop_edges}]\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  nodes: [{nodes}]\n  edges:\n    data: [{data}]\n    control: [{control}]\n    loop: [{loop_edges}]\n"
     )
 }
 

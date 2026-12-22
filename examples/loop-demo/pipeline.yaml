@@ -1,18 +1,16 @@
-# Rust twin of packages/loop-demo (issue #25): `cycle` owns iteration (mode forever — the folder
+# `cycle` owns iteration (mode forever — the folder
 # source is rewound when it runs dry, no `loop: true` flag on the source); the tail closes back into
 # the loop with a node-level edge (`save -> cycle`, ids only, it moves no value). `threshold` is a
 # live `value`; `cam.frameIntervalMs` is a live module binding (editing it reopens the source, which
 # restarts at frame 0). Pause/resume and edits are scripted with `--updates updates.yaml`.
 #
-#   mvf legacy run examples/loop-demo/pipeline.yaml --max-cycles 200 --updates examples/loop-demo/updates.yaml
+#   mvf run examples/loop-demo/pipeline.yaml --max-cycles 200 --updates examples/loop-demo/updates.yaml
 apiVersion: mvf.dev/v1alpha1
 kind: Pipeline
 metadata:
   name: loop-demo
-  description: Rust twin of packages/loop-demo — the loop primitive, live value and module binding.
+  description: the loop primitive, live value and module binding.
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cycle
       primitive: loop
@@ -20,7 +18,7 @@ spec:
     - id: cam
       builtin: folder-source
       config:
-        sourceFolder: ../../packages/multilang-demo/assets/frames
+        sourceFolder: ../frames
         frameIntervalMs: 300
         cameraId: sim-cam-1
       bindings:

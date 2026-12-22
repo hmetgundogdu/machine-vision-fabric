@@ -21,7 +21,6 @@ apiVersion: mvf.dev/v1alpha1
 kind: Pipeline
 metadata: { name: basic }
 spec:
-  execution: { policy: legacy-native }
   nodes:
     - { id: cam, builtin: synthetic-source, config: { width: 4, height: 2, frames: 100 } }
     - { id: invert, builtin: invert }
@@ -35,8 +34,8 @@ spec:
 
 ```bash
 cargo build --release --manifest-path rust/Cargo.toml -p mvf-cli
-rust/target/release/mvf legacy validate examples/basic/pipeline.yaml
-rust/target/release/mvf legacy run examples/basic/pipeline.yaml
+rust/target/release/mvf validate examples/basic/pipeline.yaml
+rust/target/release/mvf run examples/basic/pipeline.yaml
 ```
 
 ## Learn more

@@ -1,4 +1,4 @@
-# Rust twin of packages/value-demo (issue #25): `cameras` publishes a candidate list (a stand-in for a
+# `cameras` publishes a candidate list (a stand-in for a
 # discovery module); `pick-one` resolves its criterion from its own binding `camera.serial` (the .NET
 # CLI would ask an operator on the first run; this host is unattended, so bind it first:
 # `MVF_BINDING_CAMERA_SERIAL=DEF456` or `.mvf/bindings.json`); `pick-protocol` takes its criterion
@@ -6,20 +6,18 @@
 #
 # The selections are recorded so the outputs can be compared with the .NET engine.
 #
-#   MVF_BINDING_CAMERA_SERIAL=DEF456 mvf legacy run examples/value-demo/pipeline.yaml --max-cycles 4
+#   MVF_BINDING_CAMERA_SERIAL=DEF456 mvf run examples/value-demo/pipeline.yaml --max-cycles 4
 apiVersion: mvf.dev/v1alpha1
 kind: Pipeline
 metadata:
   name: value-demo
-  description: Rust twin of packages/value-demo — value and select primitives with bindings.
+  description: value and select primitives with bindings.
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cam
       builtin: folder-source
       config:
-        sourceFolder: ../../packages/multilang-demo/assets/frames
+        sourceFolder: ../frames
         loop: true
         frameIntervalMs: 300
         cameraId: sim-cam-1

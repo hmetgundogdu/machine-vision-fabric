@@ -848,53 +848,6 @@ pub fn stop(name: &str) -> Result<String, String> {
     Ok(format!("{name}: stopped"))
 }
 
-/// A deployment's running engine.
-#[derive(Debug)]
-pub struct Running {
-    /// Its management endpoint.
-    pub endpoint: String,
-    /// The deployment's directory.
-    pub dir: PathBuf,
-    /// Its log.
-    pub log: PathBuf,
-    pid: u32,
-}
-
-impl Running {
-    pub fn alive(&self) -> bool {
-        process_alive(self.pid)
-    }
-}
-
-/// The running engine of `name`.
-pub fn running(name: &str) -> Result<Running, String> {
-    let d = Deployment::existing(name)?;
-    let log = d.log_path();
-    match (d.endpoint(), d.state.pid) {
-        (Some(endpoint), Some(pid)) => Ok(Running {
-            endpoint,
-            dir: d.dir,
-            log,
-            pid,
-        }),
-        _ => Err(format!(
-            "{name}: the line ended at once:\n{}",
-            d.log_since(0)
-        )),
-    }
-}
-
-/// An empty directory next to the deployments to put a package together in.
-pub fn scratch(name: &str) -> Result<PathBuf, String> {
-    if !is_valid_id(name) {
-        return Err(format!("`{name}` is not a valid deployment name"));
-    }
-    let dir = root().join(format!(".{name}.{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Ok(dir)
-}
-
 fn execute(command: DeployCommand) -> Result<String, String> {
     match command {
         DeployCommand::Apply {

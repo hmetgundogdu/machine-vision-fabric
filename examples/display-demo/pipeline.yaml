@@ -13,8 +13,6 @@ metadata:
   name: display-demo
   description: Camera preview and 3D inspector through Display Fabric managed surfaces.
 spec:
-  execution:
-    policy: legacy-native
   nodes:
     - id: cam
       builtin: synthetic-source

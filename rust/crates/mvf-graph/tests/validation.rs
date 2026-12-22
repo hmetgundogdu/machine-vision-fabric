@@ -64,7 +64,7 @@ impl ContractResolver for Fixtures {
 
 fn pipeline(nodes: &str, data: &str, control: &str) -> String {
     format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  execution:\n    policy: legacy-native\n  nodes:\n{nodes}\n  edges:\n    data: [{data}]\n    control: [{control}]\n"
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: t }}\nspec:\n  nodes:\n{nodes}\n  edges:\n    data: [{data}]\n    control: [{control}]\n"
     )
 }
 
@@ -250,7 +250,7 @@ fn rejects_malformed_endpoints_and_unknown_fields() {
     );
     assert_eq!(codes(&unknown), vec!["yaml.schema"]);
 
-    let collapsed = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: t }\nspec:\n  execution:\n    policy: legacy-native\n  nodes: []\n  edges: [ { from: a.b, to: c.d } ]\n";
+    let collapsed = "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: { name: t }\nspec:\n  nodes: []\n  edges: [ { from: a.b, to: c.d } ]\n";
     assert_eq!(
         codes(collapsed),
         vec!["yaml.schema"],
@@ -260,7 +260,7 @@ fn rejects_malformed_endpoints_and_unknown_fields() {
 
 #[test]
 fn rejects_zero_cycle_bound_and_bad_versions() {
-    let text = "apiVersion: mvf.dev/v2\nkind: Pipe\nmetadata: { name: t }\nspec:\n  execution:\n    policy: legacy-native\n  nodes: [ { id: cam, builtin: source } ]\n  run: { maxCycles: 0 }\n";
+    let text = "apiVersion: mvf.dev/v2\nkind: Pipe\nmetadata: { name: t }\nspec:\n  nodes: [ { id: cam, builtin: source } ]\n  run: { maxCycles: 0 }\n";
     let c = codes(text);
     for expected in [
         "graph.api-version.unsupported",

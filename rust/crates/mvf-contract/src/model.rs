@@ -850,48 +850,58 @@ impl BackendKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExecutionPolicy {
-    /// Every application node runs as an OCI container. There is no fallback to any other backend:
-    /// where containers are unavailable the pipeline does not start.
+    /// Host processes, in-process builtins and compute kernels. The only way `mvf run` executes.
     #[default]
+    Native,
+    /// Every application node is an OCI container. Only `mvf bundle` and `mvf deploy` still take
+    /// such pipelines, until native bundles replace them (#44, #45).
     Containers,
-    /// Host processes, in-process builtins and compute kernels are allowed. Kept for migration and
-    /// as a behavioural reference; `mvf run` and `mvf deploy` refuse such pipelines.
-    LegacyNative,
 }
 
 impl ExecutionPolicy {
-    /// Stable name (`containers`, `legacy-native`).
+    /// Stable name (`native`, `containers`).
     pub fn as_str(self) -> &'static str {
         match self {
+            ExecutionPolicy::Native => "native",
             ExecutionPolicy::Containers => "containers",
-            ExecutionPolicy::LegacyNative => "legacy-native",
         }
     }
 
-    /// Why this policy refuses `contract` as an application node (`None` = allowed). A contract
-    /// that also lists a native artifact is refused outright: an alternative that may never run is
-    /// a fallback waiting to happen.
+    /// Why this policy refuses `contract` as an application node (`None` = allowed).
     pub fn violation(self, contract: &NodeContract) -> Option<String> {
-        if self == ExecutionPolicy::LegacyNative {
-            return None;
-        }
-        let native: Vec<&str> = contract
+        let refused: Vec<&str> = contract
             .spec
             .artifacts
             .iter()
             .map(Artifact::backend)
-            .filter(|b| *b != BackendKind::Oci)
+            .filter(|b| self.refuses(*b))
             .map(BackendKind::as_str)
             .collect();
-        (!native.is_empty()).then(|| {
-            format!(
-                "`{}` declares a native `{}` artifact; execution policy `containers` runs application nodes only as OCI images (publish the module with `mvf module publish`)",
+        (!refused.is_empty()).then(|| match self {
+            ExecutionPolicy::Native => format!(
+                "`{}` declares a container (`oci`) artifact; MVF runs nodes as native processes. {CONTAINERS_REMOVED}",
+                contract.metadata.id
+            ),
+            ExecutionPolicy::Containers => format!(
+                "`{}` declares a native `{}` artifact; a `containers` pipeline runs application nodes only as OCI images",
                 contract.metadata.id,
-                native.join("`, `")
-            )
+                refused.join("`, `")
+            ),
         })
     }
+
+    /// Whether this policy refuses artifacts of `backend`.
+    pub fn refuses(self, backend: BackendKind) -> bool {
+        match self {
+            ExecutionPolicy::Native => backend == BackendKind::Oci,
+            ExecutionPolicy::Containers => backend != BackendKind::Oci,
+        }
+    }
 }
+
+/// Where the last container runtime lives: said by every error about a container pipeline.
+pub const CONTAINERS_REMOVED: &str =
+    "The last container runtime is on the branch `archive/container-runtime` of the MVF repository";
 
 /// An executable artifact for one backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
