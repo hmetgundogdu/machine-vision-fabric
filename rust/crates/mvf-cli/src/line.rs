@@ -318,7 +318,9 @@ impl Line {
     fn preflight(&self, installed: &Installed) -> Result<(), String> {
         let home = self.version_dir(&installed.key);
         let site = self.site_file(installed)?;
-        project::compile(&home.join(project::PROJECT_FILE), site.as_deref()).map(|_| ())
+        project::compile(&home.join(project::PROJECT_FILE), site.as_deref())
+            .map(|_| ())
+            .map_err(String::from)
     }
 
     pub fn is_running(&self) -> bool {

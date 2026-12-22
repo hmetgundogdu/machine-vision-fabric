@@ -121,29 +121,72 @@ pub fn file_of(path: &Path) -> Option<PathBuf> {
     (path.file_name()? == PROJECT_FILE).then(|| path.to_path_buf())
 }
 
-/// Every mistake is reported as `file:line: what; how to fix it`.
+/// One mistake: where it is, a stable code, and what to do.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Diagnostic {
+    pub file: String,
+    pub line: usize,
+    pub code: String,
+    pub message: String,
+}
+
+/// Every mistake found, printed as `file:line: what; how to fix it [code]`.
+#[derive(Debug)]
+pub struct Diagnostics(pub Vec<Diagnostic>);
+
+impl std::fmt::Display for Diagnostics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lines: Vec<String> = self
+            .0
+            .iter()
+            .map(|d| format!("{}:{}: {} [{}]", d.file, d.line, d.message, d.code))
+            .collect();
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl From<Diagnostics> for String {
+    fn from(d: Diagnostics) -> String {
+        d.to_string()
+    }
+}
+
+/// A mistake that is not at a place inside the file.
+fn whole(file: &Path, code: &str, message: impl std::fmt::Display) -> Diagnostics {
+    Diagnostics(vec![Diagnostic {
+        file: file.display().to_string(),
+        line: 1,
+        code: code.into(),
+        message: message.to_string(),
+    }])
+}
+
 struct Report<'a> {
     file: &'a Path,
     text: &'a str,
-    errors: Vec<String>,
+    errors: Vec<Diagnostic>,
 }
 
 impl Report<'_> {
-    fn at(&mut self, path: &[&str], message: impl std::fmt::Display) {
+    fn at(&mut self, path: &[&str], code: &str, message: impl std::fmt::Display) {
         // The value itself may be what is missing: fall back to the closest line that exists.
         let line = (0..=path.len())
             .rev()
             .find_map(|n| yaml::line_of(self.text, &path[..n]))
             .unwrap_or(1);
-        self.errors
-            .push(format!("{}:{line}: {message}", self.file.display()));
+        self.errors.push(Diagnostic {
+            file: self.file.display().to_string(),
+            line,
+            code: code.into(),
+            message: message.to_string(),
+        });
     }
 
-    fn done(&mut self) -> Result<(), String> {
+    fn done(&mut self) -> Result<(), Diagnostics> {
         if self.errors.is_empty() {
             Ok(())
         } else {
-            Err(std::mem::take(&mut self.errors).join("\n"))
+            Err(Diagnostics(std::mem::take(&mut self.errors)))
         }
     }
 }
@@ -286,6 +329,7 @@ impl Builder<'_> {
         if !mvf_contract::validate::is_safe_relative_path(path) {
             self.report.at(
                 &at,
+                "project.path-outside",
                 format!("`{path}` leaves the project; use a relative path inside it"),
             );
             return None;
@@ -294,6 +338,7 @@ impl Builder<'_> {
         if !home.is_dir() {
             self.report.at(
                 &at,
+                "project.node-missing",
                 format!("node `{id}`: there is no directory `{path}`; create it or correct `path`"),
             );
             return None;
@@ -308,6 +353,7 @@ impl Builder<'_> {
                 } else {
                     self.report.at(
                         &["nodes", id, "run"],
+                        "project.file-missing",
                         format!("node `{id}`: there is no file `{path}/{run}`; build it first or correct `run`"),
                     );
                     return None;
@@ -317,6 +363,7 @@ impl Builder<'_> {
             None => {
                 self.report.at(
                     &at,
+                    "project.file-missing",
                     format!("node `{id}`: `{path}` has no `{PYTHON_ENTRY}`; add it, or name the program with `run`"),
                 );
                 return None;
@@ -339,7 +386,8 @@ impl Builder<'_> {
                     env.python_path = site.into_iter().chain([sdk]).collect();
                 }
                 Err(e) => {
-                    self.report.at(&at, format!("node `{id}`: {e}"));
+                    self.report
+                        .at(&at, "python.environment", format!("node `{id}`: {e}"));
                     return None;
                 }
             }
@@ -389,7 +437,8 @@ impl Builder<'_> {
                 Some(contract)
             }
             Err(e) => {
-                self.report.at(&at, format!("node `{id}`: {e}"));
+                self.report
+                    .at(&at, "project.declaration", format!("node `{id}`: {e}"));
                 None
             }
         }
@@ -404,6 +453,7 @@ impl Builder<'_> {
                     let known: Vec<&str> = fields.keys().map(String::as_str).collect();
                     self.report.at(
                         &at,
+                        "config.unknown",
                         format!(
                             "node `{id}` has no config `{key}`; it takes: {}",
                             if known.is_empty() {
@@ -416,6 +466,7 @@ impl Builder<'_> {
                 }
                 Some(field) if !field.accepts(value) => self.report.at(
                     &at,
+                    "config.type",
                     format!("node `{id}`: `{key}` must be a {}, not {value}", field.kind),
                 ),
                 Some(_) => {}
@@ -425,6 +476,7 @@ impl Builder<'_> {
             if field.required && !config.contains_key(key) {
                 self.report.at(
                     &["nodes", id, "config"],
+                    "config.required",
                     format!("node `{id}` needs `config: {{ {key}: <{}> }}`", field.kind),
                 );
             }
@@ -459,6 +511,7 @@ impl Builder<'_> {
                     None => {
                         self.report.at(
                             &["nodes", id],
+                            "project.node-kind",
                             format!("node `{id}` needs `path`, `builtin` or `primitive`"),
                         );
                         None
@@ -511,7 +564,11 @@ enum Edge {
 }
 
 /// One `from -> to` of the flow. Never guesses: the pair of ports must be the only one that fits.
-fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge, String> {
+fn connect(
+    nodes: &BTreeMap<String, Node>,
+    from: &str,
+    to: &str,
+) -> Result<Edge, (&'static str, String)> {
     let split = |end: &str| match end.split_once('.') {
         Some((node, port)) => (node.to_string(), Some(port.to_string())),
         None => (end.to_string(), None),
@@ -520,9 +577,12 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
     let find = |id: &str| {
         nodes.get(id).ok_or_else(|| {
             let known: Vec<&str> = nodes.keys().map(String::as_str).collect();
-            format!(
-                "there is no node `{id}`; the nodes are: {}",
-                known.join(", ")
+            (
+                "flow.unknown-node",
+                format!(
+                    "there is no node `{id}`; the nodes are: {}",
+                    known.join(", ")
+                ),
             )
         })
     };
@@ -533,8 +593,12 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
     let (outputs, inputs) = (ports(source, true), ports(target, false));
     // A primitive names its ports after its edges, so they have to be written out.
     let named = |port: &Option<String>, node: &str| {
-        port.clone()
-            .ok_or_else(|| format!("write the port of `{node}`, as in `{node}.<port>`"))
+        port.clone().ok_or_else(|| {
+            (
+                "flow.port",
+                format!("write the port of `{node}`, as in `{node}.<port>`"),
+            )
+        })
     };
     let pick =
         |list: &[(String, Channel, String)], port: &Option<String>, node: &str, side: &str| {
@@ -542,9 +606,12 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
                 Some(p) => {
                     let found: Vec<_> = list.iter().filter(|x| &x.0 == p).cloned().collect();
                     if found.is_empty() {
-                        Err(format!(
-                            "`{node}` has no {side} `{p}`; it has: {}",
-                            describe_ports(list)
+                        Err((
+                            "flow.port",
+                            format!(
+                                "`{node}` has no {side} `{p}`; it has: {}",
+                                describe_ports(list)
+                            ),
                         ))
                     } else {
                         Ok(found)
@@ -565,10 +632,13 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
             match fits.as_slice() {
                 [(o, i)] => (o.0.clone(), i.0.clone(), o.1),
                 [] => {
-                    return Err(format!(
-                        "no output of `{a}` fits an input of `{b}`: `{a}` gives {}; `{b}` takes {}",
-                        describe_ports(&outs),
-                        describe_ports(&ins)
+                    return Err((
+                        "flow.no-fit",
+                        format!(
+                            "no output of `{a}` fits an input of `{b}`: `{a}` gives {}; `{b}` takes {}",
+                            describe_ports(&outs),
+                            describe_ports(&ins)
+                        ),
                     ));
                 }
                 many => {
@@ -576,9 +646,12 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
                         .iter()
                         .map(|(o, i)| format!("`{a}.{} -> {b}.{}`", o.0, i.0))
                         .collect();
-                    return Err(format!(
-                        "`{a} -> {b}` is ambiguous; write one of {}",
-                        list.join(", ")
+                    return Err((
+                        "flow.ambiguous",
+                        format!(
+                            "`{a} -> {b}` is ambiguous; write one of {}",
+                            list.join(", ")
+                        ),
                     ));
                 }
             }
@@ -586,9 +659,9 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
         (Some(outputs), None) => {
             let outs = pick(&outputs, &out, &a, "output")?;
             let [o] = outs.as_slice() else {
-                return Err(format!(
-                    "write which output of `{a}`: {}",
-                    describe_ports(&outs)
+                return Err((
+                    "flow.port",
+                    format!("write which output of `{a}`: {}", describe_ports(&outs)),
                 ));
             };
             (o.0.clone(), named(&input, &b)?, o.1)
@@ -596,9 +669,9 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
         (None, Some(inputs)) => {
             let ins = pick(&inputs, &input, &b, "input")?;
             let [i] = ins.as_slice() else {
-                return Err(format!(
-                    "write which input of `{b}`: {}",
-                    describe_ports(&ins)
+                return Err((
+                    "flow.port",
+                    format!("write which input of `{b}`: {}", describe_ports(&ins)),
                 ));
             };
             (named(&out, &a)?, i.0.clone(), i.1)
@@ -634,24 +707,25 @@ fn overlay(project: &mut File, site: &Path) -> Result<(), String> {
 }
 
 /// Reads, prepares and validates the project of `file`.
-pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
+pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics> {
     let text = std::fs::read_to_string(file).map_err(|e| {
-        format!(
-            "{}: {e}\nrun this in a project directory, or make one with `mvf new <name>`",
-            file.display()
+        whole(
+            file,
+            "project.missing",
+            format!("{e}; run this in a project directory, or make one with `mvf new <name>`"),
         )
     })?;
     let mut parsed: File = yaml::from_str(&text, &yaml::YamlLimits::default())
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| whole(file, "project.yaml", e))?;
     if let Some(site) = site {
-        overlay(&mut parsed, site)?;
+        overlay(&mut parsed, site).map_err(|e| whole(site, "site.invalid", e))?;
     }
     let parent = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     // Not `canonicalize`: Python does not take Windows' `\\?\` paths.
-    let dir = std::path::absolute(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    let dir = std::path::absolute(parent).map_err(|e| whole(file, "project.missing", e))?;
     let mut builder = Builder {
         dir: dir.clone(),
         file: &parsed,
@@ -678,6 +752,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
         if ends.len() < 2 || ends.iter().any(|e| e.is_empty()) {
             builder.report.at(
                 &["flow", &index],
+                "flow.syntax",
                 format!("`{chain}` is not a connection; write `a -> b`"),
             );
             continue;
@@ -685,6 +760,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
         if ends[1..ends.len() - 1].iter().any(|e| e.contains('.')) {
             builder.report.at(
                 &["flow", &index],
+                "flow.syntax",
                 "a port in the middle of a chain could mean its input or its output; split the line",
             );
             continue;
@@ -700,7 +776,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
                     control_lines.push(line);
                 }
                 Ok(Edge::Loop(from, to)) => loops.push(json!({ "from": from, "to": to })),
-                Err(e) => builder.report.at(&["flow", &index], e),
+                Err((code, e)) => builder.report.at(&["flow", &index], code, e),
             }
         }
     }
@@ -723,14 +799,14 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
         "spec": spec,
     });
     let pipeline = mvf_graph::parse_document(&document.to_string())
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| whole(file, "project.yaml", e))?;
     let resolver = ProjectResolver {
         contracts: builder.contracts,
         host: HostResolver::new(&dir),
     };
     if let Err(error) = mvf_graph::build_from_document(&pipeline, &resolver) {
         let mvf_graph::GraphError::Invalid(issues) = &error else {
-            return Err(format!("{}: {error}", file.display()));
+            return Err(whole(file, "graph.invalid", &error));
         };
         let ids: Vec<&String> = parsed.nodes.keys().collect();
         for issue in issues {
@@ -741,13 +817,15 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
             let flow = index("spec.edges.data[")
                 .and_then(|i| data_lines.get(i))
                 .or_else(|| index("spec.edges.control[").and_then(|i| control_lines.get(i)));
-            let message = format!("{} ({})", issue.message, issue.code);
+            let message = issue.message.clone();
             if let Some(line) = flow {
-                builder.report.at(&["flow", &line.to_string()], message);
+                builder
+                    .report
+                    .at(&["flow", &line.to_string()], issue.code, message);
             } else if let Some(id) = index("spec.nodes[").and_then(|i| ids.get(i)) {
-                builder.report.at(&["nodes", id], message);
+                builder.report.at(&["nodes", id], issue.code, message);
             } else {
-                builder.report.at(&[], message);
+                builder.report.at(&[], issue.code, message);
             }
         }
         builder.report.done()?;

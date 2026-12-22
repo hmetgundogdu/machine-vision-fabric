@@ -77,6 +77,9 @@ pub struct BundleArgs {
     /// Sign the bundle with this key (`mvf keygen`); writes `<file>.sig` next to it.
     #[arg(long)]
     sign: Option<PathBuf>,
+    /// One JSON document: `{ok, file, manifest}` or `{ok: false, error}`.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -393,6 +396,8 @@ fn describe(m: &Manifest) -> String {
 }
 
 pub fn run(args: BundleArgs) -> ExitCode {
+    let json = args.json;
+    let mut written = None;
     let result = match args.command {
         Some(BundleCommand::Inspect { bundle }) => read(&bundle, None).map(|m| describe(&m)),
         Some(BundleCommand::Verify {
@@ -418,6 +423,10 @@ pub fn run(args: BundleArgs) -> ExitCode {
                 std::fs::write(signature_of(&out), signature.to_string())
                     .map_err(|e| e.to_string())?;
             }
+            written = Some(serde_json::json!({
+                "ok": true, "file": out, "id": manifest.id, "version": manifest.version,
+                "os": manifest.os, "arch": manifest.arch,
+            }));
             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
             Ok(format!(
                 "{}\n{} ({} MB)",
@@ -427,6 +436,20 @@ pub fn run(args: BundleArgs) -> ExitCode {
             ))
         }),
     };
+    if json {
+        let (document, code) = match &result {
+            Ok(text) => (
+                written.unwrap_or_else(|| serde_json::json!({ "ok": true, "text": text })),
+                ExitCode::SUCCESS,
+            ),
+            Err(e) => (
+                serde_json::json!({ "ok": false, "code": "bundle.failed", "error": e }),
+                ExitCode::from(2),
+            ),
+        };
+        println!("{document}");
+        return code;
+    }
     match result {
         Ok(text) => {
             println!("{text}");
