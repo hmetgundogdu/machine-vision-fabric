@@ -577,7 +577,13 @@ impl Door {
         let reply = match &self.remote {
             Some(remote) => {
                 // Sent again after a lost reply, the same command is not run twice.
-                value["id-once"] = json!(format!("{}-{}", std::process::id(), line::now_ms()));
+                static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                value["id-once"] = json!(format!(
+                    "{}-{}-{}",
+                    std::process::id(),
+                    line::now_ms(),
+                    SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                ));
                 remote.call(&value)?
             }
             None => match local::call(&endpoint(), &value) {

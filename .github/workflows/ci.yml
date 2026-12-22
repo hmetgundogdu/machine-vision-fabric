@@ -80,7 +80,7 @@ jobs:
         run: |
           dotnet publish ../src/sdk/dotnet/examples/InvertTransformer -c Release -o target/dotnet-sdk/InvertTransformer --nologo
           dotnet publish ../src/sdk/dotnet/examples/MeanAnalyzer -c Release -o target/dotnet-sdk/MeanAnalyzer --nologo
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
         env:
           MVF_REQUIRE_CPP: "1"
           MVF_REQUIRE_DOTNET: "1"
