@@ -1594,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-cli"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "clap",
  "ctrlc",
@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-compute"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "mvf-contract",
  "mvf-engine",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-contract"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "saphyr-parser",
  "semver",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-display"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "crc32fast",
  "libc",
@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-display-host"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "memmap2",
  "mvf-contract",
@@ -1674,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-engine"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "mvf-contract",
  "mvf-display",
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-graph"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "mvf-contract",
  "regex",
@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-ipc"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "libc",
  "mvf-engine",
@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-management"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "ed25519-dalek",
  "libc",
@@ -1729,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-memory"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "memmap2",
  "serde",
@@ -1738,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-remote"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "mvf-management",
  "rcgen",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-storage"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "libc",
  "mvf-contract",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-worker"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "libc",
  "mvf-contract",
