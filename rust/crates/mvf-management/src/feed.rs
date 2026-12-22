@@ -24,6 +24,8 @@ use crate::preview::{PreviewConfig, PreviewHub, Sampler};
 /// Feed sizing and budgets.
 #[derive(Debug, Clone)]
 pub struct FeedConfig {
+    /// A node execution longer than this counts as a missed deadline (`None`: not counted).
+    pub deadline_us: Option<u64>,
     /// Entries kept for subscribers that fall behind (default 4096).
     pub capacity: usize,
     /// How often node counters are published (default 100 ms).
@@ -42,6 +44,7 @@ impl Default for FeedConfig {
             capacity: 4096,
             publish_every: Duration::from_millis(100),
             logs_per_second: 200.0,
+            deadline_us: None,
             log_burst: 1000.0,
             recent: 50,
         }
@@ -507,6 +510,7 @@ struct NodeAcc {
     latency: Histogram,
     total_us: u64,
     window_executed: u64,
+    deadline_misses: u64,
     window_us: u64,
     window_max_us: u64,
     dirty: bool,
@@ -573,7 +577,8 @@ impl Tap {
             "restarts": acc.restarts,
             "dropped": acc.dropped,
             "lastSkip": acc.last_skip,
-            "latencyUs": {
+            "deadlineMisses": acc.deadline_misses,
+                "latencyUs": {
                 "p50": acc.latency.quantile(0.5),
                 "p95": acc.latency.quantile(0.95),
                 "p99": acc.latency.quantile(0.99),
@@ -720,6 +725,9 @@ impl Observer for Tap {
                 a.total_us += us;
                 a.latency.record(us);
                 a.window_executed += 1;
+                if self.feed.config.deadline_us.is_some_and(|limit| us > limit) {
+                    a.deadline_misses += 1;
+                }
                 a.window_us += us;
                 a.window_max_us = a.window_max_us.max(us);
             }

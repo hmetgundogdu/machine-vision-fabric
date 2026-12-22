@@ -50,12 +50,13 @@ mvf run             # check, prepare, start; Ctrl+C stops
 
 ```bash
 mvf bundle                                            # on your PC: makes one file
-mvf deploy apply knob-line-1.0.0-win-x64.mvf          # on the edge PC: check, switch, roll back if needed
+mvf agent install                                     # on the edge PC, once
+mvf agent add knob-line-1.0.0-win-x64.mvf             # starts now and after every reboot
 ```
 
 ## Learn more
 
 [Install](docs/install.md) · [Write a node](docs/nodes.md) · [mvf.yaml](docs/project.md) ·
-[Deploy](docs/deploy.md) · [Remote access](docs/agent.md) · [Architecture](docs/architecture.md)
+[Deploy](docs/deploy.md) · [Agent](docs/agent.md) · [Architecture](docs/architecture.md)
 
 [Apache-2.0](LICENSE)

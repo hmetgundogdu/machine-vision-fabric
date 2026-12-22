@@ -16,6 +16,7 @@
 //! contract's readiness budget → `execute`* → `shutdown` + bounded grace → kill. A handle that is
 //! dropped kills and reaps its child.
 
+pub mod limits;
 mod pool;
 pub mod process;
 pub mod protocol;
