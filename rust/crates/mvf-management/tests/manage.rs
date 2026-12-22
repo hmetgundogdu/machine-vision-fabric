@@ -585,6 +585,15 @@ fn an_independent_python_client_reads_the_same_api() {
                 .output()
                 .expect("python")
         });
+        // The run starts once the watcher is there; an interpreter can take seconds to start.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while m.server.clients() == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the client never connected"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         std::thread::sleep(Duration::from_millis(300));
         let r = engine.run(&RunOptions::default(), &mut tap);
         tap.finish(&r);

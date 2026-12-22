@@ -185,7 +185,10 @@ def main():
                 print("[%s] %s" % (msg["seq"], json.dumps(entry)), flush=True)
         elif msg["op"] in ("gap", "snapshot"):
             print("%s %s" % (msg["op"], json.dumps({k: v for k, v in msg.items() if k != "snapshot"})), flush=True)
-        if args.until_stopped and msg.get("op") == "entry" and msg["entry"].get("status") == "stopped":
+        # A watcher that arrives after the end gets it in the snapshot; no entry will follow.
+        if args.until_stopped and (
+                (msg.get("op") == "entry" and msg["entry"].get("status") == "stopped")
+                or (msg.get("op") == "snapshot" and msg["snapshot"].get("status") == "stopped")):
             return 0
 
 
