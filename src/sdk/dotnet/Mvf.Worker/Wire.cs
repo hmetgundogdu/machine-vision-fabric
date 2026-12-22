@@ -19,7 +19,6 @@ internal enum RequestType
 internal sealed class Request
 {
     public RequestType Type;
-    public JsonNode? Id; // v1: the id as sent, echoed back
     public ulong Rid; // v2: the correlation id
     public long Input = -1; // execute: the input slot; restore: the state slot
     public long Out = -1; // execute/checkpoint: the output slot

@@ -95,13 +95,6 @@ impl WorkerBackend {
         }
     }
 
-    /// Offers at most protocol `version` to children (1 = JSON lines only; 2 = binary frames when
-    /// the child speaks them, v1 otherwise).
-    pub fn with_protocol(mut self, version: u64) -> Self {
-        self.protocol = version;
-        self
-    }
-
     /// Overrides the probed session (tests; a host that knows better).
     pub fn with_session(mut self, session: mvf_display::Session) -> Self {
         self.session = session;
@@ -377,13 +370,9 @@ impl Launcher for ProcessLauncher {
     }
 }
 
-/// The protocol a host offers when the environment does not say (`MVF_PROTOCOL=1` keeps every
-/// child on v1: the rollback switch while v2 is being adopted).
+/// The protocol every host offers its children.
 pub fn offered_protocol() -> u64 {
-    match std::env::var("MVF_PROTOCOL").ok().as_deref() {
-        Some("1") => 1,
-        _ => 2,
-    }
+    2
 }
 
 /// A request's remaining budget for the v2 `deadline` field (0 = none).

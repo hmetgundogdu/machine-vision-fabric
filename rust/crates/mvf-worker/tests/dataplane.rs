@@ -273,7 +273,7 @@ fn cpp_sdk_worker_shares_the_arena_with_python_workers() {
     std::fs::write(
         dir.join("cpp-invert.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: cpp.invert-transformer, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry}, protocol: 1 }} ]\n  isolation: {{ minimum: process }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: cpp.invert-transformer, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry} }} ]\n  isolation: {{ minimum: process }}\n"
         ),
     )
     .expect("contract");

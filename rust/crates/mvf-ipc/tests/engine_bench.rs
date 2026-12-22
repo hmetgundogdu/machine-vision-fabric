@@ -71,7 +71,7 @@ fn run(case: &Case, modules: &[PathBuf], protocol: u64, frames: u64) -> Measured
         }),
         ..HostServices::default()
     };
-    let worker = mvf_worker::WorkerBackend::from_env().with_protocol(protocol);
+    let worker = mvf_worker::WorkerBackend::from_env();
     let cpu_before = children_cpu_us();
     let mut engine =
         Engine::build(graph, &default_backends().with(worker), &services).expect("build");
@@ -114,7 +114,7 @@ fn sdk_case(name: &'static str, candidates: &[PathBuf]) -> Option<Case> {
     let entry = binary.file_name().and_then(|n| n.to_str()).expect("name");
     std::fs::write(
         base.join("bench-invert.yaml"),
-        format!("apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: bench.invert, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry}, protocol: 1 }} ]\n"),
+        format!("apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: bench.invert, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry} }} ]\n"),
     )
     .expect("contract");
     Some(Case {
@@ -140,7 +140,7 @@ fn engine_round_trips_v1_vs_v2() {
     std::fs::copy(env!("CARGO_BIN_EXE_mvf-ipc-echo"), module.join(&echo)).expect("copy");
     std::fs::write(
         module.join("node.yaml"),
-        format!("apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.echo, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: value, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {echo}, protocol: 1 }} ]\n"),
+        format!("apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.echo, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: value, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {echo} }} ]\n"),
     )
     .expect("yaml");
     let modules = [dir.join("modules"), repo.join("modules")];
@@ -189,9 +189,8 @@ fn engine_round_trips_v1_vs_v2() {
         "ready ms",
         "child cpu us/fr"
     );
-    // v1 (always a reader thread), then v2 on the reader thread (`2t`) and on the direct path (`2`).
+    // The reader thread (`2t`) and the direct path (`2`).
     let rounds = [
-        (1, ReceivePath::Thread, "1"),
         (2, ReceivePath::Thread, "2t"),
         (2, ReceivePath::Direct, "2"),
     ];
