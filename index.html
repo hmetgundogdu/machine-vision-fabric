@@ -1,27 +1,69 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MachineVisionFabric — Roadmap</title>
-    <meta
-      name="description"
-      content="Roadmap for MachineVisionFabric: an open-source, edge-first polyglot pipeline engine — a strict typed graph of .NET/Python/C++ nodes over a zero-copy shared-memory data plane."
-    />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0d1117" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="MachineVisionFabric — Roadmap" />
-    <meta
-      property="og:description"
-      content="An open-source, edge-first polyglot pipeline engine — a strict typed graph of .NET/Python/C++ nodes over a zero-copy shared-memory data plane."
-    />
-    <meta name="twitter:card" content="summary" />
-    <script type="module" crossorigin src="./assets/index-BfxRgd0G.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DM9JVQFO.css">
-  </head>
-  <body>
-    <div id="root"></div>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MVF - machine vision lines on edge PCs</title>
+<meta name="description" content="Run machine vision lines on edge PCs, and manage them from anywhere.">
+<link rel="icon" href="favicon.svg">
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; background: #0b0e13; color: #c9d1d9; font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 2.4rem; margin: 0 0 4px; }
+h2 { margin: 48px 0 8px; }
+a { color: #4cc2ff; }
+code, pre { font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace; font-size: .9em; }
+pre { background: #0d1117; border: 1px solid #222a35; border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+figure { margin: 12px 0 0; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid #222a35; border-radius: 8px; }
+.links a { margin-right: 18px; }
+.note { color: #8b949e; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>MVF</h1>
+<p><strong>Run machine vision lines on edge PCs, and manage them from anywhere.</strong></p>
+<p class="links"><a href="https://github.com/hmetgundogdu/machine-vision-fabric">GitHub</a><a href="https://github.com/hmetgundogdu/machine-vision-fabric/releases/latest">Download</a><a href="https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/nodes.md">Write a node</a><a href="https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/deploy.md">Deploy</a></p>
+<ul>
+<li><strong>Write</strong> nodes in Python, C++ or C#, each with its own dependencies.</li>
+<li><strong>Connect</strong> them in one YAML file.</li>
+<li><strong>Ship</strong> one file. The edge PC needs no Python, no container runtime and no network.</li>
+<li><strong>Run</strong> it as a service: the agent starts the lines after every reboot, updates them and rolls back.</li>
+<li><strong>See</strong> every PC from one place with <a href="https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/fleet.md">fleet</a>; production does not depend on it.</li>
+<li><strong>Let a coding agent build the line</strong> with the <a href="https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/skills/mvf/SKILL.md">MVF skill</a>.</li>
+</ul>
+<pre>mvf new knob-line                                  # a project that already runs
+cd knob-line
+mvf run
+
+mvf bundle                                         # on your PC: one file
+mvf agent install                                  # on the edge PC, once
+mvf agent add knob-line-1.0.0-win-x64.mvf          # starts now and after every reboot</pre>
+<p class="note">Windows and Linux x64 downloads. The Windows files are not signed yet, so a managed PC may block them
+(<a href="https://github.com/hmetgundogdu/machine-vision-fabric/issues/63">#63</a>). What has not been tried on real hardware is listed in <a href="https://github.com/hmetgundogdu/machine-vision-fabric/issues/60">#60</a>.</p>
+<h2>The terminal dashboard</h2>
+<p class="note">Rendered from the dashboard's own screen buffer while the lines ran on a Windows PC with simulated cameras.</p>
+<h3>The live graph</h3>
+<p>A running line as a graph: what each node is, how often it ran and how long it takes. Data and control edges are drawn differently. <code>mvf run --tui</code>, or attach to a headless run with <code>mvf manage tui</code>.</p>
+<figure><a href="shots/graph.svg"><img src="shots/graph.svg" alt="The live graph: screenshot of the MVF terminal dashboard" loading="lazy"></a></figure>
+<h3>A new project</h3>
+<p><code>mvf new knob-line</code> then <code>mvf run</code>: a simulated camera, an inspection node and a stand-in PLC, in Python. The decisions appear in the log.</p>
+<figure><a href="shots/project.svg"><img src="shots/project.svg" alt="A new project: screenshot of the MVF terminal dashboard" loading="lazy"></a></figure>
+<h3>A node fails, the line goes on</h3>
+<p>The inspection node raises every few frames. With <code>run: { onError: { sources: fail, nodes: restart } }</code> it is restarted and the same frame is tried again: <code>!</code> counts failures, <code>r</code> restarts, <code>g</code> the generation.</p>
+<figure><a href="shots/failure.svg"><img src="shots/failure.svg" alt="A node fails, the line goes on: screenshot of the MVF terminal dashboard" loading="lazy"></a></figure>
+<h3>Why it failed</h3>
+<p>The node's page: ports, counters, latency percentiles, and its own events and log.</p>
+<figure><a href="shots/failure-detail.svg"><img src="shots/failure-detail.svg" alt="Why it failed: screenshot of the MVF terminal dashboard" loading="lazy"></a></figure>
+<h3>Change a value while it runs</h3>
+<p>Fields a node declares live can be edited from the dashboard or with <code>mvf manage command</code>. Here the camera interval was changed and kept.</p>
+<figure><a href="shots/edit.svg"><img src="shots/edit.svg" alt="Change a value while it runs: screenshot of the MVF terminal dashboard" loading="lazy"></a></figure>
+<h3>Keys</h3>
+<p><code>?</code> shows every key. The dashboard is ASCII only, so panel PC consoles draw it correctly.</p>
+<figure><a href="shots/help.svg"><img src="shots/help.svg" alt="Keys: screenshot of the MVF terminal dashboard" loading="lazy"></a></figure>
+<p class="note">Apache-2.0</p>
+</main>
+</body>
 </html>

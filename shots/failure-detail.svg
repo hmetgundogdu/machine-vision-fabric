@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1116 530" width="1116" height="530" font-family="Cascadia Mono,Consolas,DejaVu Sans Mono,Menlo,monospace" font-size="14">
+<rect width="100%" height="100%" rx="8" fill="#0d1117"/>
+<text x="12.0" y="23" fill="#ffffff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">M</text>
+<text x="20.4" y="23" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">VF</text>
+<text x="45.6" y="23" fill="#c9d1d9" font-weight="bold" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">knob-line</text>
+<rect x="129.6" y="10" width="100.8" height="17" fill="#ffff00"/>
+<text x="129.6" y="23" fill="#0d1117" xml:space="preserve" textLength="100.8" lengthAdjust="spacingAndGlyphs"> &gt;&gt; RUNNING </text>
+<text x="230.4" y="23" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">  cyc:</text>
+<text x="280.8" y="23" fill="#ffffff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">40</text>
+<text x="297.6" y="23" fill="#949494" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">  2.0/s</text>
+<text x="356.4" y="23" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">  t:</text>
+<text x="390.0" y="23" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">27.65s</text>
+<text x="440.4" y="23" fill="#8a8a8a" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">  mode:</text>
+<text x="499.2" y="23" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">serial</text>
+<text x="549.6" y="23" fill="#ff0000" xml:space="preserve" textLength="117.6" lengthAdjust="spacingAndGlyphs">  fail:7 rst:7</text>
+<text x="667.2" y="23" fill="#6c6c6c" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">  pid:17436</text>
+<text x="12.0" y="40" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">sel:</text>
+<text x="45.6" y="40" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">inspect</text>
+<text x="104.4" y="40" fill="#6c6c6c" xml:space="preserve" textLength="100.8" lengthAdjust="spacingAndGlyphs">  follow:off</text>
+<text x="205.2" y="40" fill="#00afff" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">   * src </text>
+<text x="280.8" y="40" fill="#af87d7" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">* compute </text>
+<text x="364.8" y="40" fill="#ff5faf" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">* classify </text>
+<text x="457.2" y="40" fill="#ffd700" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">* flow </text>
+<text x="516.0" y="40" fill="#00ffaf" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">* sink </text>
+<text x="574.8" y="40" fill="#87ffd7" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs">* value </text>
+<text x="642.0" y="40" fill="#6c6c6c" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs"> --- data  === control</text>
+<text x="12.0" y="57" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs"># NODE </text>
+<text x="70.8" y="57" fill="#c9d1d9" font-weight="bold" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">inspect</text>
+<text x="129.6" y="57" fill="#8a8a8a" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">  contract:</text>
+<text x="222.0" y="57" fill="#d0d0d0" xml:space="preserve" textLength="109.2" lengthAdjust="spacingAndGlyphs">inspect@1.0.0</text>
+<text x="331.2" y="57" fill="#8a8a8a" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">  backend:</text>
+<text x="415.2" y="57" fill="#d0d0d0" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">worker</text>
+<text x="465.6" y="57" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">  gen:</text>
+<text x="516.0" y="57" fill="#d0d0d0" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">8</text>
+<text x="524.4" y="57" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">  cat:</text>
+<text x="574.8" y="57" fill="#af87d7" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">compute</text>
+<text x="12.0" y="74" fill="#5fafff" xml:space="preserve" textLength="1092.0" lengthAdjust="spacingAndGlyphs">+ ports --------------------------------------------------------++ stats --------------------------------------------------------+</text>
+<text x="12.0" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="91" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">in  </text>
+<text x="54.0" y="91" fill="#5fafff" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">image</text>
+<text x="96.0" y="91" fill="#949494" xml:space="preserve" textLength="117.6" lengthAdjust="spacingAndGlyphs">: frame (data)</text>
+<text x="213.6" y="91" fill="#6c6c6c" xml:space="preserve" textLength="134.4" lengthAdjust="spacingAndGlyphs"> &lt;- camera.image</text>
+<text x="549.6" y="91" fill="#5fafff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="91" fill="#8a8a8a" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">status    </text>
+<text x="650.4" y="91" fill="#00d700" xml:space="preserve" textLength="117.6" lengthAdjust="spacingAndGlyphs">idle (has run)</text>
+<text x="1095.6" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="108" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="108" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">out </text>
+<text x="54.0" y="108" fill="#5fafff" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">result</text>
+<text x="104.4" y="108" fill="#949494" xml:space="preserve" textLength="109.2" lengthAdjust="spacingAndGlyphs">: json (data)</text>
+<text x="213.6" y="108" fill="#6c6c6c" xml:space="preserve" textLength="117.6" lengthAdjust="spacingAndGlyphs"> -&gt; plc.result</text>
+<text x="549.6" y="108" fill="#5fafff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="108" fill="#8a8a8a" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">executed  </text>
+<text x="650.4" y="108" fill="#ffffff" xml:space="preserve" textLength="210.0" lengthAdjust="spacingAndGlyphs">40  skipped 0  rate 2.0/s</text>
+<text x="1095.6" y="108" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="125" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="125" fill="#5fafff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="125" fill="#8a8a8a" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">failures  </text>
+<text x="650.4" y="125" fill="#ff0000" xml:space="preserve" textLength="201.6" lengthAdjust="spacingAndGlyphs">7  restarts 7  dropped 0</text>
+<text x="1095.6" y="125" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="142" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="142" fill="#5fafff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="142" fill="#8a8a8a" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">latency   </text>
+<text x="650.4" y="142" fill="#d0d0d0" xml:space="preserve" textLength="294.0" lengthAdjust="spacingAndGlyphs">p50 304us  p95 139.3ms  p99 155.6ms</text>
+<text x="1095.6" y="142" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="159" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="159" fill="#5fafff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="650.4" y="159" fill="#d0d0d0" xml:space="preserve" textLength="201.6" lengthAdjust="spacingAndGlyphs">mean 27.5ms  max 162.9ms</text>
+<text x="1095.6" y="159" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="176" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="176" fill="#5fafff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="1095.6" y="176" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="193" fill="#5fafff" xml:space="preserve" textLength="554.4" lengthAdjust="spacingAndGlyphs">+---------------------------------------------------------------+|</text>
+<text x="1095.6" y="193" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="210" fill="#ffd700" xml:space="preserve" textLength="546.0" lengthAdjust="spacingAndGlyphs">+ editable -----------------------------------------------------+</text>
+<text x="558.0" y="210" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1095.6" y="210" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="227" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="227" fill="#6c6c6c" xml:space="preserve" textLength="193.2" lengthAdjust="spacingAndGlyphs">no live-editable fields</text>
+<text x="549.6" y="227" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="558.0" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1095.6" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="244" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="244" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="558.0" y="244" fill="#5fafff" xml:space="preserve" textLength="546.0" lengthAdjust="spacingAndGlyphs">+---------------------------------------------------------------+</text>
+<text x="12.0" y="261" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="261" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="558.0" y="261" fill="#5fafff" xml:space="preserve" textLength="546.0" lengthAdjust="spacingAndGlyphs">+ latency ------------------------------------------------------+</text>
+<text x="12.0" y="278" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="278" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="558.0" y="278" fill="#5fafff" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">|#+=+</text>
+<text x="1095.6" y="278" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="295" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="295" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="558.0" y="295" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="566.4" y="295" fill="#6c6c6c" xml:space="preserve" textLength="302.4" lengthAdjust="spacingAndGlyphs">window mean, newest right; max 400us</text>
+<text x="1095.6" y="295" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="312" fill="#ffd700" xml:space="preserve" textLength="546.0" lengthAdjust="spacingAndGlyphs">+---------------------------------------------------------------+</text>
+<text x="558.0" y="312" fill="#5fafff" xml:space="preserve" textLength="546.0" lengthAdjust="spacingAndGlyphs">+---------------------------------------------------------------+</text>
+<text x="12.0" y="329" fill="#8a8a8a" xml:space="preserve" textLength="1092.0" lengthAdjust="spacingAndGlyphs">+ events -------------------------------------------------------++ logs ---------------------------------------------------------+</text>
+<text x="12.0" y="346" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="346" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 6: worker error: lens cover closed: no usabl</text>
+<text x="549.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="346" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] Restarted (attempt 1): worker error: lens cover cl</text>
+<text x="1095.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="363" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="363" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 11: worker error: lens cover closed: no usab</text>
+<text x="549.6" y="363" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="363" fill="#d0d0d0" xml:space="preserve" textLength="252.0" lengthAdjust="spacingAndGlyphs">[supervisor] spawned pid=33616</text>
+<text x="1095.6" y="363" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="380" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="380" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 16: worker error: lens cover closed: no usab</text>
+<text x="549.6" y="380" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="380" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] ready pid=33616 protocol=2 capability=Analyzer in </text>
+<text x="1095.6" y="380" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="397" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="397" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 21: worker error: lens cover closed: no usab</text>
+<text x="549.6" y="397" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="397" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] stopped pid=51144 outcome=Graceful exit=Some(ExitI</text>
+<text x="1095.6" y="397" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="414" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="414" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 26: worker error: lens cover closed: no usab</text>
+<text x="549.6" y="414" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="414" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] Restarted (attempt 1): worker error: lens cover cl</text>
+<text x="1095.6" y="414" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="431" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="431" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 31: worker error: lens cover closed: no usab</text>
+<text x="549.6" y="431" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="431" fill="#d0d0d0" xml:space="preserve" textLength="252.0" lengthAdjust="spacingAndGlyphs">[supervisor] spawned pid=50308</text>
+<text x="1095.6" y="431" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="448" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="448" fill="#ff0000" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">restarted at cycle 36: worker error: lens cover closed: no usab</text>
+<text x="549.6" y="448" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="448" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] ready pid=50308 protocol=2 capability=Analyzer in </text>
+<text x="1095.6" y="448" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="465" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="465" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="465" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] stopped pid=33616 outcome=Graceful exit=Some(ExitI</text>
+<text x="1095.6" y="465" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="482" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="549.6" y="482" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="566.4" y="482" fill="#d0d0d0" xml:space="preserve" textLength="529.2" lengthAdjust="spacingAndGlyphs">[supervisor] Restarted (attempt 1): worker error: lens cover cl</text>
+<text x="1095.6" y="482" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="499" fill="#8a8a8a" xml:space="preserve" textLength="1092.0" lengthAdjust="spacingAndGlyphs">+---------------------------------------------------------------++---------------------------------------------------------------+</text>
+<text x="12.0" y="516" fill="#6c6c6c" xml:space="preserve" textLength="638.4" lengthAdjust="spacingAndGlyphs">^v field | enter edit | p preview | space pause | esc back | ? help | q quit</text>
+</svg>

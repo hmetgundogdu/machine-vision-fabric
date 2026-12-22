@@ -1,0 +1,336 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1670 632" width="1670" height="632" font-family="Cascadia Mono,Consolas,DejaVu Sans Mono,Menlo,monospace" font-size="14">
+<rect width="100%" height="100%" rx="8" fill="#0d1117"/>
+<text x="12.0" y="23" fill="#ffffff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">M</text>
+<text x="20.4" y="23" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">VF</text>
+<text x="45.6" y="23" fill="#c9d1d9" font-weight="bold" xml:space="preserve" textLength="126.0" lengthAdjust="spacingAndGlyphs">inspection-demo</text>
+<rect x="180.0" y="10" width="100.8" height="17" fill="#ffff00"/>
+<text x="180.0" y="23" fill="#0d1117" xml:space="preserve" textLength="100.8" lengthAdjust="spacingAndGlyphs"> &gt;&gt; RUNNING </text>
+<text x="280.8" y="23" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">  cyc:</text>
+<text x="331.2" y="23" fill="#ffffff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">38</text>
+<text x="348.0" y="23" fill="#949494" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">  2.5/s</text>
+<text x="406.8" y="23" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">  t:</text>
+<text x="440.4" y="23" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">15.94s</text>
+<text x="490.8" y="23" fill="#8a8a8a" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">  mode:</text>
+<text x="549.6" y="23" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">serial</text>
+<text x="600.0" y="23" fill="#6c6c6c" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">  pid:13384</text>
+<text x="12.0" y="40" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">sel:</text>
+<text x="45.6" y="40" fill="#00afff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">cam</text>
+<text x="70.8" y="40" fill="#6c6c6c" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">  follow:on</text>
+<text x="163.2" y="40" fill="#00afff" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">   * src </text>
+<text x="238.8" y="40" fill="#af87d7" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">* compute </text>
+<text x="322.8" y="40" fill="#ff5faf" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">* classify </text>
+<text x="415.2" y="40" fill="#ffd700" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">* flow </text>
+<text x="474.0" y="40" fill="#00ffaf" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">* sink </text>
+<text x="532.8" y="40" fill="#87ffd7" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs">* value </text>
+<text x="600.0" y="40" fill="#6c6c6c" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs"> --- data  === control</text>
+<text x="692.4" y="74" fill="#af87d7" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="658.8" y="91" fill="#5f87d7" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">+--</text>
+<text x="684.0" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="692.4" y="91" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="91" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="717.6" y="91" fill="#af87d7" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">invert</text>
+<text x="868.8" y="91" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="877.2" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="885.6" y="91" fill="#8a8a8a" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">frame</text>
+<text x="927.6" y="91" fill="#5f87d7" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">--------+</text>
+<text x="20.4" y="108" fill="#585858" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="658.8" y="108" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="108" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="108" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">W</text>
+<text x="717.6" y="108" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">py.invert-transfo~</text>
+<text x="868.8" y="108" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="994.8" y="108" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1028.4" y="108" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1364.4" y="108" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="20.4" y="125" fill="#585858" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="28.8" y="125" fill="#6c6c6c" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="45.6" y="125" fill="#ffd700" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">cycle</text>
+<text x="196.8" y="125" fill="#585858" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="658.8" y="125" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="125" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="125" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="726.0" y="125" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 304us</text>
+<text x="868.8" y="125" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="994.8" y="125" fill="#5f87d7" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">+--</text>
+<text x="1020.0" y="125" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1028.4" y="125" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1036.8" y="125" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="1053.6" y="125" fill="#00ffaf" xml:space="preserve" textLength="109.2" lengthAdjust="spacingAndGlyphs">save-inverted</text>
+<text x="1204.8" y="125" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1330.8" y="125" fill="#5f87d7" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">+--</text>
+<text x="1356.0" y="125" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1364.4" y="125" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1372.8" y="125" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="1389.6" y="125" fill="#00ffaf" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">save-black</text>
+<text x="1540.8" y="125" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="142" fill="#585858" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="28.8" y="142" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">P</text>
+<text x="45.6" y="142" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.primitive.loo~</text>
+<text x="196.8" y="142" fill="#585858" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="658.8" y="142" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="142" fill="#af87d7" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1028.4" y="142" fill="#00ffaf" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|B</text>
+<text x="1053.6" y="142" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.dataset-write~</text>
+<text x="1204.8" y="142" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1330.8" y="142" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="142" fill="#00ffaf" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|B</text>
+<text x="1389.6" y="142" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.dataset-write~</text>
+<text x="1540.8" y="142" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="159" fill="#585858" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="28.8" y="159" fill="#6c6c6c" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">waiting</text>
+<text x="196.8" y="159" fill="#585858" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="658.8" y="159" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1028.4" y="159" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1036.8" y="159" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="1062.0" y="159" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 2.0ms</text>
+<text x="1204.8" y="159" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1330.8" y="159" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="159" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1372.8" y="159" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x19</text>
+<text x="1398.0" y="159" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 1.7ms</text>
+<text x="1540.8" y="159" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="176" fill="#585858" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="658.8" y="176" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="176" fill="#ff5faf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1028.4" y="176" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1330.8" y="176" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="176" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="625.2" y="193" fill="#5f87d7" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">+------</text>
+<text x="684.0" y="193" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="692.4" y="193" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="193" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="717.6" y="193" fill="#ff5faf" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">bright</text>
+<text x="868.8" y="193" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="877.2" y="193" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="885.6" y="193" fill="#8a8a8a" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">class</text>
+<text x="927.6" y="193" fill="#5f87d7" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">------+</text>
+<text x="1330.8" y="193" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="210" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">#====================#</text>
+<text x="356.4" y="210" fill="#ffd700" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="625.2" y="210" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="658.8" y="210" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="210" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="210" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">W</text>
+<text x="717.6" y="210" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">py.brightness-cla~</text>
+<text x="868.8" y="210" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="978.0" y="210" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1028.4" y="210" fill="#ffd700" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1330.8" y="210" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="210" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="20.4" y="227" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="28.8" y="227" fill="#ffff00" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<rect x="45.6" y="214" width="25.2" height="17" fill="#00afff"/>
+<text x="45.6" y="227" fill="#0d1117" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">cam</text>
+<text x="70.8" y="227" fill="#6c6c6c" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs"> *</text>
+<text x="196.8" y="227" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="205.2" y="227" fill="#ffffff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="213.6" y="227" fill="#8a8a8a" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">frame</text>
+<text x="255.6" y="227" fill="#5f87d7" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">-----------</text>
+<text x="348.0" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="356.4" y="227" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="364.8" y="227" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="381.6" y="227" fill="#ffd700" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">fork</text>
+<text x="532.8" y="227" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="541.2" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="549.6" y="227" fill="#8a8a8a" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">toCount</text>
+<text x="608.4" y="227" fill="#5f87d7" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">----+-+</text>
+<text x="692.4" y="227" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="227" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="726.0" y="227" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 200us</text>
+<text x="868.8" y="227" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="978.0" y="227" fill="#5f87d7" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">+----</text>
+<text x="1020.0" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1028.4" y="227" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1036.8" y="227" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="1053.6" y="227" fill="#ffd700" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">route</text>
+<text x="1204.8" y="227" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1213.2" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="1221.6" y="227" fill="#8a8a8a" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">black</text>
+<text x="1263.6" y="227" fill="#5f87d7" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">------+----</text>
+<text x="1356.0" y="227" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1364.4" y="227" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1372.8" y="227" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="1389.6" y="227" fill="#00ffaf" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">save-ok</text>
+<text x="1540.8" y="227" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="244" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="28.8" y="244" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">B</text>
+<text x="45.6" y="244" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.folder-source~</text>
+<text x="196.8" y="244" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="356.4" y="244" fill="#ffd700" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|P</text>
+<text x="381.6" y="244" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.primitive.for~</text>
+<text x="532.8" y="244" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="541.2" y="244" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="549.6" y="244" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">toSamp</text>
+<text x="600.0" y="244" fill="#5f87d7" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">-+-+</text>
+<text x="642.0" y="244" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="244" fill="#ff5faf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="961.2" y="244" fill="#5f87d7" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">+------</text>
+<text x="1020.0" y="244" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1028.4" y="244" fill="#ffd700" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|P</text>
+<text x="1053.6" y="244" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.primitive.swi~</text>
+<text x="1204.8" y="244" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1213.2" y="244" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="1221.6" y="244" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">ok</text>
+<text x="1238.4" y="244" fill="#5f87d7" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">---------+</text>
+<text x="1364.4" y="244" fill="#00ffaf" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|B</text>
+<text x="1389.6" y="244" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.dataset-write~</text>
+<text x="1540.8" y="244" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="261" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="28.8" y="261" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="54.0" y="261" fill="#949494" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs"> 376.8ms</text>
+<text x="196.8" y="261" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="356.4" y="261" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="364.8" y="261" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="390.0" y="261" fill="#949494" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs"> 12us</text>
+<text x="532.8" y="261" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="541.2" y="261" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="549.6" y="261" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">toRo</text>
+<text x="583.2" y="261" fill="#5f87d7" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">-+</text>
+<text x="608.4" y="261" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="642.0" y="261" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="961.2" y="261" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1028.4" y="261" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1036.8" y="261" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="1062.0" y="261" fill="#949494" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs"> 3us</text>
+<text x="1204.8" y="261" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="261" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1372.8" y="261" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x19</text>
+<text x="1398.0" y="261" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 1.7ms</text>
+<text x="1540.8" y="261" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="278" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">#====================#</text>
+<text x="356.4" y="278" fill="#ffd700" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="591.6" y="278" fill="#5f87d7" xml:space="preserve" textLength="378.0" lengthAdjust="spacingAndGlyphs">+-|-----------------------------------------+</text>
+<text x="1028.4" y="278" fill="#ffd700" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1364.4" y="278" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="608.4" y="295" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="642.0" y="295" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="312" fill="#87ffd7" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="608.4" y="312" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="642.0" y="312" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="312" fill="#ff5faf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1028.4" y="312" fill="#ffd700" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1364.4" y="312" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="20.4" y="329" fill="#87ffd7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="28.8" y="329" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="45.6" y="329" fill="#87ffd7" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">thr</text>
+<text x="70.8" y="329" fill="#6c6c6c" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs"> *</text>
+<text x="196.8" y="329" fill="#87ffd7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="608.4" y="329" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="642.0" y="329" fill="#5f87d7" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">+----</text>
+<text x="684.0" y="329" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="692.4" y="329" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="329" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="717.6" y="329" fill="#ff5faf" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">count</text>
+<text x="868.8" y="329" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="877.2" y="329" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="885.6" y="329" fill="#8a8a8a" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">class</text>
+<text x="927.6" y="329" fill="#5f87d7" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">-----------</text>
+<text x="1020.0" y="329" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1028.4" y="329" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1036.8" y="329" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="1053.6" y="329" fill="#ffd700" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">sample</text>
+<text x="1204.8" y="329" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1213.2" y="329" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="1221.6" y="329" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">even</text>
+<text x="1255.2" y="329" fill="#5f87d7" xml:space="preserve" textLength="100.8" lengthAdjust="spacingAndGlyphs">------------</text>
+<text x="1356.0" y="329" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1364.4" y="329" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1372.8" y="329" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="1389.6" y="329" fill="#00ffaf" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">save-sample</text>
+<text x="1540.8" y="329" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="346" fill="#87ffd7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="28.8" y="346" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">P</text>
+<text x="45.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.primitive.val~</text>
+<text x="196.8" y="346" fill="#87ffd7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="608.4" y="346" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="346" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="346" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">W</text>
+<text x="717.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">py.frame-counter@~</text>
+<text x="868.8" y="346" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="944.4" y="346" fill="#5f87d7" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">+--------</text>
+<text x="1020.0" y="346" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="1028.4" y="346" fill="#ffd700" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|P</text>
+<text x="1053.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.primitive.swi~</text>
+<text x="1204.8" y="346" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="346" fill="#00ffaf" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">|B</text>
+<text x="1389.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="151.2" lengthAdjust="spacingAndGlyphs">mvf.dataset-write~</text>
+<text x="1540.8" y="346" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="363" fill="#87ffd7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="28.8" y="363" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="54.0" y="363" fill="#949494" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs"> 3us</text>
+<text x="196.8" y="363" fill="#87ffd7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="608.4" y="363" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="363" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="363" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="726.0" y="363" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 184us</text>
+<text x="868.8" y="363" fill="#ff5faf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="944.4" y="363" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1028.4" y="363" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1036.8" y="363" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x38</text>
+<text x="1062.0" y="363" fill="#949494" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs"> 1us</text>
+<text x="1204.8" y="363" fill="#ffd700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1364.4" y="363" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1372.8" y="363" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x19</text>
+<text x="1398.0" y="363" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 2.2ms</text>
+<text x="1540.8" y="363" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="380" fill="#87ffd7" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="608.4" y="380" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="380" fill="#ff5faf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="944.4" y="380" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="1028.4" y="380" fill="#ffd700" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="1364.4" y="380" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="608.4" y="397" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="944.4" y="397" fill="#5f87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="608.4" y="414" fill="#5f87d7" xml:space="preserve" textLength="344.4" lengthAdjust="spacingAndGlyphs">+---------------------------------------+</text>
+<text x="12.0" y="448" fill="#8a8a8a" xml:space="preserve" textLength="1646.4" lengthAdjust="spacingAndGlyphs">+ events ------------------------------------------------------------------------------++ logs ----------------------------------------------------------------------------------------------------+</text>
+<text x="12.0" y="465" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="465" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="465" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="465" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="465" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="465" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="482" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="482" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="482" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="482" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="482" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="482" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="499" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="499" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="499" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="499" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="499" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="499" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="516" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="516" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="516" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="516" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="516" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="516" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="533" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="533" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="533" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="533" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="533" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="533" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="550" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="550" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="550" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="550" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="550" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="550" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="567" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="567" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="567" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="567" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="567" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="567" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="584" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="584" fill="#d0d0d0" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">rewound</text>
+<text x="742.8" y="584" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="759.6" y="584" fill="#00afff" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">invert </text>
+<text x="818.4" y="584" fill="#d0d0d0" xml:space="preserve" textLength="142.8" lengthAdjust="spacingAndGlyphs">inverted 64 bytes</text>
+<text x="1650.0" y="584" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="601" fill="#8a8a8a" xml:space="preserve" textLength="1646.4" lengthAdjust="spacingAndGlyphs">+--------------------------------------------------------------------------------------++----------------------------------------------------------------------------------------------------------+</text>
+<text x="12.0" y="618" fill="#6c6c6c" xml:space="preserve" textLength="848.4" lengthAdjust="spacingAndGlyphs">&lt;&gt; move | ^v layer | enter details | f follow | shift+arrows/hjkl pan | space pause | ? help | q quit</text>
+</svg>

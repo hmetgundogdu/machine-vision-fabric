@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 948 394" width="948" height="394" font-family="Cascadia Mono,Consolas,DejaVu Sans Mono,Menlo,monospace" font-size="14">
+<rect width="100%" height="100%" rx="8" fill="#0d1117"/>
+<text x="12.0" y="23" fill="#ffffff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">M</text>
+<text x="20.4" y="23" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">VF</text>
+<text x="45.6" y="23" fill="#c9d1d9" font-weight="bold" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">knob-line</text>
+<rect x="129.6" y="10" width="100.8" height="17" fill="#ffff00"/>
+<text x="129.6" y="23" fill="#0d1117" xml:space="preserve" textLength="100.8" lengthAdjust="spacingAndGlyphs"> &gt;&gt; RUNNING </text>
+<text x="230.4" y="23" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">  cyc:</text>
+<text x="280.8" y="23" fill="#ffffff" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">36</text>
+<text x="297.6" y="23" fill="#949494" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">  0.0/s</text>
+<text x="356.4" y="23" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">  t:</text>
+<text x="390.0" y="23" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">25.86s</text>
+<text x="440.4" y="23" fill="#8a8a8a" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">  mode:</text>
+<text x="499.2" y="23" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">serial</text>
+<text x="549.6" y="23" fill="#ff0000" xml:space="preserve" textLength="117.6" lengthAdjust="spacingAndGlyphs">  fail:7 rst:7</text>
+<text x="667.2" y="23" fill="#6c6c6c" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">  pid:17436</text>
+<text x="12.0" y="40" fill="#8a8a8a" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">sel:</text>
+<text x="45.6" y="40" fill="#00afff" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">camera</text>
+<text x="96.0" y="40" fill="#6c6c6c" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">  follow:on</text>
+<text x="188.4" y="40" fill="#00afff" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">   * src </text>
+<text x="264.0" y="40" fill="#af87d7" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">* compute </text>
+<text x="348.0" y="40" fill="#ff5faf" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">* classify </text>
+<text x="440.4" y="40" fill="#ffd700" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">* flow </text>
+<text x="499.2" y="40" fill="#00ffaf" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">* sink </text>
+<text x="558.0" y="40" fill="#87ffd7" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs">* value </text>
+<text x="625.2" y="40" fill="#6c6c6c" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs"> --- data  === control</text>
+<text x="20.4" y="74" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">#====================#</text>
+<text x="356.4" y="74" fill="#af87d7" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="692.4" y="74" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="20.4" y="91" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="28.8" y="91" fill="#ffff00" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<rect x="45.6" y="78" width="50.4" height="17" fill="#00afff"/>
+<text x="45.6" y="91" fill="#0d1117" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">camera</text>
+<text x="196.8" y="91" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="205.2" y="91" fill="#ffffff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="213.6" y="91" fill="#8a8a8a" xml:space="preserve" textLength="42.0" lengthAdjust="spacingAndGlyphs">image</text>
+<text x="255.6" y="91" fill="#5f87d7" xml:space="preserve" textLength="92.4" lengthAdjust="spacingAndGlyphs">-----------</text>
+<text x="348.0" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="356.4" y="91" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="364.8" y="91" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="381.6" y="91" fill="#af87d7" xml:space="preserve" textLength="58.8" lengthAdjust="spacingAndGlyphs">inspect</text>
+<text x="532.8" y="91" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="541.2" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">-</text>
+<text x="549.6" y="91" fill="#8a8a8a" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs">result</text>
+<text x="600.0" y="91" fill="#5f87d7" xml:space="preserve" textLength="84.0" lengthAdjust="spacingAndGlyphs">----------</text>
+<text x="684.0" y="91" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">&gt;</text>
+<text x="692.4" y="91" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="91" fill="#00d700" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">+</text>
+<text x="717.6" y="91" fill="#00ffaf" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">plc</text>
+<text x="868.8" y="91" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="108" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="28.8" y="108" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">W</text>
+<text x="45.6" y="108" fill="#8a8a8a" xml:space="preserve" textLength="100.8" lengthAdjust="spacingAndGlyphs">camera@1.0.0</text>
+<text x="196.8" y="108" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="356.4" y="108" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="364.8" y="108" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">W</text>
+<text x="381.6" y="108" fill="#8a8a8a" xml:space="preserve" textLength="109.2" lengthAdjust="spacingAndGlyphs">inspect@1.0.0</text>
+<text x="532.8" y="108" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="108" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="108" fill="#5fafff" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">W</text>
+<text x="717.6" y="108" fill="#8a8a8a" xml:space="preserve" textLength="75.6" lengthAdjust="spacingAndGlyphs">plc@1.0.0</text>
+<text x="868.8" y="108" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="125" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="28.8" y="125" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x36</text>
+<text x="54.0" y="125" fill="#949494" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs"> 501.0ms</text>
+<text x="196.8" y="125" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">#</text>
+<text x="356.4" y="125" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="364.8" y="125" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x36</text>
+<text x="390.0" y="125" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 304us</text>
+<text x="440.4" y="125" fill="#ff0000" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> !7 r7</text>
+<text x="490.8" y="125" fill="#ffd700" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs"> g8</text>
+<text x="532.8" y="125" fill="#af87d7" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="692.4" y="125" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="700.8" y="125" fill="#ffffff" xml:space="preserve" textLength="25.2" lengthAdjust="spacingAndGlyphs">x36</text>
+<text x="726.0" y="125" fill="#949494" xml:space="preserve" textLength="50.4" lengthAdjust="spacingAndGlyphs"> 184us</text>
+<text x="868.8" y="125" fill="#00ffaf" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="142" fill="#00afff" font-weight="bold" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">#====================#</text>
+<text x="356.4" y="142" fill="#af87d7" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="692.4" y="142" fill="#00ffaf" xml:space="preserve" textLength="184.8" lengthAdjust="spacingAndGlyphs">+--------------------+</text>
+<text x="12.0" y="278" fill="#8a8a8a" xml:space="preserve" textLength="924.0" lengthAdjust="spacingAndGlyphs">+ events ----------------------------------------++ logs ----------------------------------------------------+</text>
+<text x="12.0" y="295" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="295" fill="#ff0000" xml:space="preserve" textLength="403.2" lengthAdjust="spacingAndGlyphs">inspect: restarted at cycle 21: worker error: le</text>
+<text x="423.6" y="295" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="440.4" y="295" fill="#00afff" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs">inspect </text>
+<text x="507.6" y="295" fill="#8a8a8a" xml:space="preserve" textLength="428.4" lengthAdjust="spacingAndGlyphs">ready pid=50308 protocol=2 capability=Analyzer in |</text>
+<text x="12.0" y="312" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="312" fill="#ff0000" xml:space="preserve" textLength="403.2" lengthAdjust="spacingAndGlyphs">inspect: restarted at cycle 26: worker error: le</text>
+<text x="423.6" y="312" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="440.4" y="312" fill="#00afff" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs">inspect </text>
+<text x="507.6" y="312" fill="#8a8a8a" xml:space="preserve" textLength="428.4" lengthAdjust="spacingAndGlyphs">stopped pid=33616 outcome=Graceful exit=Some(ExitI|</text>
+<text x="12.0" y="329" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="329" fill="#ff0000" xml:space="preserve" textLength="403.2" lengthAdjust="spacingAndGlyphs">inspect: restarted at cycle 31: worker error: le</text>
+<text x="423.6" y="329" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="440.4" y="329" fill="#00afff" xml:space="preserve" textLength="67.2" lengthAdjust="spacingAndGlyphs">inspect </text>
+<text x="507.6" y="329" fill="#8a8a8a" xml:space="preserve" textLength="428.4" lengthAdjust="spacingAndGlyphs">Restarted (attempt 1): worker error: lens cover cl|</text>
+<text x="12.0" y="346" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="20.4" y="346" fill="#ff0000" xml:space="preserve" textLength="403.2" lengthAdjust="spacingAndGlyphs">inspect: restarted at cycle 36: worker error: le</text>
+<text x="423.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="16.8" lengthAdjust="spacingAndGlyphs">||</text>
+<text x="440.4" y="346" fill="#00afff" xml:space="preserve" textLength="33.6" lengthAdjust="spacingAndGlyphs">plc </text>
+<text x="474.0" y="346" fill="#d0d0d0" xml:space="preserve" textLength="159.6" lengthAdjust="spacingAndGlyphs">REJECT (score 0.12)</text>
+<text x="927.6" y="346" fill="#8a8a8a" xml:space="preserve" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="12.0" y="363" fill="#8a8a8a" xml:space="preserve" textLength="924.0" lengthAdjust="spacingAndGlyphs">+------------------------------------------------++----------------------------------------------------------+</text>
+<text x="12.0" y="380" fill="#6c6c6c" xml:space="preserve" textLength="848.4" lengthAdjust="spacingAndGlyphs">&lt;&gt; move | ^v layer | enter details | f follow | shift+arrows/hjkl pan | space pause | ? help | q quit</text>
+</svg>
