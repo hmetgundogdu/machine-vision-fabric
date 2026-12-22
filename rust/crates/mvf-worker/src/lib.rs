@@ -109,7 +109,7 @@ impl WorkerBackend {
     }
 
     /// Keeps `n` pre-warmed spare workers per node, so a restart or re-open skips the cold start
-    /// (parity with the .NET `WarmWorkerPool`; also `MVF_WARM_SPARES=n`). Default 0.
+    /// (also `MVF_WARM_SPARES=n`). Default 0.
     pub fn with_warm_spares(mut self, n: usize) -> Self {
         self.warm_spares = n;
         self
@@ -344,13 +344,13 @@ impl ExecutionBackend for WorkerBackend {
 }
 
 /// Produces the command that starts a worker once the engine-owned arena exists, and cleans up
-/// whatever it created when the worker is gone. A plain process and an OCI container are both
+/// whatever it created when the worker is gone. A plain process is one
 /// launchers; the protocol, supervision and data plane are identical.
 pub trait Launcher: Send {
     /// The command to spawn. `arena` is the host path of the engine-owned arena; `env` is the
     /// protocol offer (`MVF_PROTOCOL`, `MVF_SESSION`, `MVF_GENERATION`) the child must see.
     fn prepare(&mut self, arena: &Path, env: &[(String, String)]) -> Result<LaunchSpec, NodeError>;
-    /// Releases launcher resources (containers, bundles). Must be idempotent.
+    /// Releases launcher resources (processes, files). Must be idempotent.
     fn cleanup(&mut self) {}
     /// This generation became the active one: take over what the launcher exposes outside the
     /// graph (published network listeners).

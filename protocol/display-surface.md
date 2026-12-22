@@ -130,7 +130,7 @@ another user owns or others may write.
 ```
 
 A node receives its surface paths in `MVF_DISPLAY_SURFACES`, joined with the platform path
-separator. An OCI node gets them under `/mvf/display/<k>.surface` (with
+separator. A node gets them under `/mvf/display/<k>.surface` (with
 `<k>.surface.writer.lock`), bind-mounted into a private tmpfs. The run directory, the host lock,
 other nodes' surfaces and any display server socket are not visible to it. The descriptor is written by the engine, never by the node. The host takes the window
 title, initial size and input grants only from it.

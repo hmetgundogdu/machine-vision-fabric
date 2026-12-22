@@ -90,7 +90,7 @@ pub enum ManageCommand {
         /// Package name (immutable once staged: use a new name per version).
         #[arg(long)]
         package: String,
-        /// A signature from `mvf-remote sign package` (required by a runtime that trusts
+        /// A signature from the signer (required by a runtime that trusts
         /// signers).
         #[arg(long)]
         signature: Option<std::path::PathBuf>,

@@ -3,7 +3,7 @@
 //!
 //! The runtime's part ends at its local endpoint: [`EgressTap`] turns engine events into items,
 //! [`EgressHub`] encodes them on its own thread and hands them to local clients. Listening on a
-//! network and TLS belong to a separate process, the `mvf-egress` gateway.
+//! network and TLS belong to the agent.
 //!
 //! **The engine never waits.** It offers items to a bounded queue; a full queue drops the item. A
 //! payload (a lease on an arena slot, or a JSON document) is taken only while few are in flight.

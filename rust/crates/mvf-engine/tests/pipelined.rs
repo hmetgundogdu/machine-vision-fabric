@@ -1,4 +1,4 @@
-//! Pipelined executor — parity with `PipelinedGraphExecutorTests`, plus what the Rust executor adds
+//! Pipelined executor — stage-parallel execution and its bounds
 //! (primitives, loop, live operation and checkpoint resume in pipelined mode). The rule throughout:
 //! a pipelined run produces exactly what the serial run produces.
 

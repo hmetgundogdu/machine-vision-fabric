@@ -130,7 +130,7 @@ pub struct Descriptor {
     pub element: ElementType,
     /// Shape (row-major).
     pub shape: Vec<u64>,
-    /// Epoch stamp (checkpoint epoch in the .NET engine; 0 when unused).
+    /// Epoch stamp (checkpoint epoch; 0 when unused).
     pub epoch: u32,
 }
 

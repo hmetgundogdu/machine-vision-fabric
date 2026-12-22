@@ -1,4 +1,4 @@
-//! Graph primitives, the loop, values/selects, bindings and on-demand activation — parity tests
+//! Graph primitives, the loop, values/selects, bindings and on-demand activation — tests
 //! against the .NET reference behaviour (`*PrimitiveNodeRunnerTests`, `LoopAndRunningStateGraphTests`,
 //! `ValueAndSelectGraphTests`, `BindingPrePassTests`, `ModuleBindingGraphTests`,
 //! `OnDemandActivationTests`). Test names follow the .NET ones where a case maps one to one.

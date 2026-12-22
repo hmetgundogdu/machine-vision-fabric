@@ -1,10 +1,10 @@
-//! Drawing the TUI (#35): the legacy dashboard's look, in ASCII only.
+//! Drawing the TUI, in ASCII only.
 //!
 //! Every glyph is ASCII and one cell wide, so nothing drifts on panel-PC and Windows console
-//! fonts (the lesson of the legacy `Glyphs` table). That covers box borders, status icons, edge
+//! fonts. That covers box borders, status icons, edge
 //! shafts, the spinner and the sparkline.
 //!
-//! Colours follow the legacy palette (xterm-256):
+//! Colours (xterm-256):
 //! - category hues for the nodes;
 //! - a breathing border on the node that runs right now;
 //! - an afterglow on the node that just ran;

@@ -1,5 +1,5 @@
 //! Node processes with more than one frame in (#39): joins, values by port name and control outputs,
-//! which a container-only graph needs because it has no host builtins to do them.
+//! which a graph of programs needs without host builtins.
 
 use std::path::Path;
 

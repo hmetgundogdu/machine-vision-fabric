@@ -140,7 +140,7 @@ struct RunArgs {
     /// is previewed unless named here.
     #[arg(long = "preview")]
     preview: Vec<String>,
-    /// With --manage: publish the run (graph, cycles, node timings) as a live stream for `mvf-egress`,
+    /// With --manage: publish the run (graph, cycles, node timings) as a live stream on the local endpoint,
     /// the process that serves it to viewers. Nothing is published by default.
     #[arg(long)]
     egress: bool,
@@ -212,7 +212,7 @@ enum Command {
 }
 
 /// `mvf … | head` closes our stdout early. That is not a failure, and not worth a panic message; but
-/// a running engine must not exit over it, because it has containers to clean up.
+/// a running engine must not exit over it, because it has child processes to stop.
 fn quiet_on_closed_stdout() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -445,7 +445,7 @@ fn gpu_context() -> Option<mvf_compute::GpuContext> {
 }
 
 /// Every backend this host provides: in-process and worker always; the GPU compute backend when a
-/// hardware adapter exists (`MVF_DISABLE_GPU=1` turns it off); the daemonless OCI backend on Linux
+/// hardware adapter exists (`MVF_DISABLE_GPU=1` turns it off); the host
 /// when `runc`/`crun` is installed (images from `MVF_STORE`, state under `~/.mvf/state`).
 fn host_backends() -> BackendRegistry {
     backends_for(None)

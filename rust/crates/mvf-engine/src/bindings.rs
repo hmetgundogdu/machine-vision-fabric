@@ -1,6 +1,6 @@
 //! Machine-local bindings: values a pipeline cannot compute, kept outside the portable package.
 //!
-//! Same store and resolution order as the .NET engine (`FileValueBindingStore`,
+//! The binding store and its resolution order (
 //! `EnvironmentValueResolver`, `BindingPrePass`): `literal` → the binding store
 //! (`.mvf/bindings.json`, a flat JSON object) → the environment variable `MVF_BINDING_<KEY>` →
 //! `default`. An environment answer is transient (never written to the store, so a later change of

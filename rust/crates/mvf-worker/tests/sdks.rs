@@ -10,7 +10,7 @@
 //! dotnet publish src/sdk/dotnet/examples/MeanAnalyzer -c Release -o rust/target/dotnet-sdk/MeanAnalyzer
 //! ```
 //!
-//! `MVF_CPP_SDK_DIR` / `MVF_DOTNET_SDK_DIR` point elsewhere (a Linux build for a container run).
+//! `MVF_CPP_SDK_DIR` / `MVF_DOTNET_SDK_DIR` point elsewhere (another build).
 //! A test whose module is not built reports NOT RUN, unless `MVF_REQUIRE_CPP` / `MVF_REQUIRE_DOTNET`
 //! is set (CI), in which case it fails.
 

@@ -1,5 +1,4 @@
 # uploaded file becomes one typed frame. Run as a worker it shares the host network (not isolated);
-# packaged as an OCI node it gets `network: restricted` rules (see docs/adr/0003-network-fabric.md).
 apiVersion: mvf.dev/v1alpha1
 kind: NodeContract
 metadata:

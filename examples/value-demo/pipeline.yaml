@@ -4,7 +4,7 @@
 # `MVF_BINDING_CAMERA_SERIAL=DEF456` or `.mvf/bindings.json`); `pick-protocol` takes its criterion
 # from a `value` on an edge, which makes `wanted-protocol` the live tunable.
 #
-# The selections are recorded so the outputs can be compared with the .NET engine.
+# The selections are recorded so the outputs can be compared.
 #
 #   MVF_BINDING_CAMERA_SERIAL=DEF456 mvf run examples/value-demo/pipeline.yaml --max-cycles 4
 apiVersion: mvf.dev/v1alpha1

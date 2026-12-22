@@ -4,6 +4,8 @@ project(mvf_sdk_cpp LANGUAGES CXX VERSION 1.0.0)
 # Package version — defaults to the project() version, overridable from CI with the
 # release tag: cmake -DMVF_SDK_VERSION=1.2.3
 set(MVF_SDK_VERSION "${PROJECT_VERSION}" CACHE STRING "MVF C++ SDK version")
+# A pre-release suffix (-rc.1) is not a CMake version.
+string(REGEX REPLACE "-.*$" "" MVF_SDK_VERSION "${MVF_SDK_VERSION}")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

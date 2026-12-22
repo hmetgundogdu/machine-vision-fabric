@@ -28,7 +28,7 @@ struct DatasetWriterConfig {
     /// Session directory prefix.
     #[serde(default = "session")]
     session_prefix: String,
-    /// Accepted for config parity; frames carry no source path here.
+    /// Accepted and ignored: frames carry no source path here.
     #[serde(default)]
     include_source_path_in_metadata: bool,
 }

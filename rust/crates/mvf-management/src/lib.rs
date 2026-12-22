@@ -9,9 +9,9 @@
 //! - The wire protocol is newline-delimited JSON, API version 1: `protocol/management-v1.md`.
 //!
 //! Part 2 adds [`command`]: authorized, idempotent, deadline-bounded and audited commands that go
-//! through the engine's own validation. Remote access is a separate relay process (`mvf-remote`),
+//! through the engine's own validation. Remote access is the agent's,
 //! never a network listener in the runtime (ADR-0007). [`egress`] is the same idea for viewers: a
-//! binary stream of the run on the local endpoint, served to a network by `mvf-egress` (ADR-0009).
+//! binary stream of the run on the local endpoint, which the agent can pass on (ADR-0009).
 
 pub mod client;
 pub mod command;

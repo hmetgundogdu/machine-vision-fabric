@@ -351,7 +351,7 @@ fn a_model_is_swapped_live_and_a_failed_candidate_rolls_back_to_its_pinned_file(
     eprintln!("model swap: {order:?}; events {events:?}");
 }
 
-/// `MVF_STORAGE_BENCH=1`: file I/O of a worker through its resolved host paths (the OCI e2e runs
+/// `MVF_STORAGE_BENCH=1`: file I/O of a worker through its resolved host paths (compare
 /// the same script in a sandbox), and the node's peak memory.
 #[test]
 fn bench_worker_file_io() {

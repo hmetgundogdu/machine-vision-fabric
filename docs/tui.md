@@ -57,12 +57,12 @@ on the node that just ran, and a comet along each data edge.
   - completed cycles and cycles per second, run time, executor mode;
   - failures and restarts over all nodes, observation gaps recovered, runtime pid.
 - **Graph:** nodes in layers from left to right (each in the layer of its longest path from a
-  source), as in the legacy dashboard.
+  source).
   - **Node box:**
     - a status icon: `-` not run yet, a spinner while running, `+` has run, `o` source
       exhausted, `x` failed;
     - the node id, and `*` when it has live-editable fields;
-    - a hosting badge: `P` primitive, `B` builtin or in-process, `W` worker, `C` container, `G`
+    - a hosting badge: `P` primitive, `B` builtin or in-process, `W` worker, `G`
       GPU;
     - the active contract;
     - executions and p50 latency, then `!` failures, `r` restarts, `g` generation after a
@@ -139,7 +139,7 @@ on the node that just ran, and a comet along each data edge.
     runtime in production.
 - **ASCII only.** Every glyph is one ASCII cell: borders, icons, shafts, spinner, sparkline,
   preview ramp. Panel-PC and Windows console fonts cannot make the screen drift (the lesson of
-  the legacy `Glyphs` table).
+  a glyph table that broke on such fonts).
 - **Escape sequences are stripped:** control characters in log lines and events are replaced
   before display.
 - **Previews** (`p` in details, needs `--preview NODE` on the runtime and the `previewer` role):
@@ -159,5 +159,3 @@ on the node that just ran, and a comet along each data edge.
 - **Not real terminals:** the Windows check is `manage tui --print` against a live runtime over
   the named pipe, plus the rendering tests. No interactive Windows Terminal session was driven
   in CI. Linux and macOS run a pseudo-terminal smoke test through `script`.
-- **No side-by-side capture with the legacy TUI.** The look was ported from its source; the
-  legacy runtime is archived.
