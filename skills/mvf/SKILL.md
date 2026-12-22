@@ -11,19 +11,25 @@ except `status`. Building, checking, running locally with a simulated camera and
 
 ## Make a line
 
-1. `mvf new <name>` creates a project that already runs.
+1. `mvf new <name>` creates a project that already runs: a three-node line like the one below.
 2. Edit `mvf.yaml` and one directory per node under `nodes/`.
-3. `mvf check --json` until `ok` is true. Each error has `file`, `line`, `code`, `message`.
-4. `mvf run --max-cycles 20 --json` and read the records.
-5. `mvf bundle --json` makes the file for the edge PC.
+3. `mvf check --json` until `ok` is true. Each error has `file`, `line`, `code`, `message`. It also
+   installs the nodes' Python packages into `.mvf/`, which may need the network.
+4. `mvf run --max-cycles 20 --json` and read the output: `{"log":…}` lines carry what the nodes
+   `log()`, the last `{"report":…}` line says how the run ended. (`{"record":…}` lines appear only
+   when the flow ends in a recording sink.)
+5. `mvf bundle --json` makes the file for the edge PC. It carries its own Python, so unset
+   `MVF_PYTHON` first.
 
-Read the user docs instead of guessing: [mvf.yaml](../../docs/project.md),
-[write a node](../../docs/nodes.md), [bundle and deploy](../../docs/deploy.md),
-[agent](../../docs/agent.md), [JSON Schema](../../schemas/mvf.schema.json).
+Read the user docs instead of guessing: [mvf.yaml](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/project.md),
+[write a node](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/nodes.md), [bundle and deploy](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/deploy.md),
+[agent](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/agent.md), [JSON Schema](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/schemas/mvf.schema.json).
 
 ## A three-node line
 
-Each block's first line names its file.
+Each block's first line names its file. The camera is simulated and the `plc` node only logs the
+decision: talk to the real PLC (its protocol and library) inside that node, and keep its address in
+the node's `config`, overridden per device by the [site file](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/deploy.md#site-config).
 
 ```yaml
 # mvf.yaml
