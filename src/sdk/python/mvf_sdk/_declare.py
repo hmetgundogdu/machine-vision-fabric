@@ -13,9 +13,6 @@ or a ``tuple`` of them. A generator function without inputs is a source.
 
 Do not call a serve function: ``mvf`` imports the file and serves the decorated node.
 """
-import inspect
-import typing
-
 from . import ElementType, MediaType, Output, _ELEMENT_SIZE, _NUMPY_DTYPE
 
 __all__ = ["node", "Image", "Result", "Tensor"]
@@ -99,6 +96,10 @@ def node(function):
 
 
 def _describe(function):
+    # Only a node that is described or served this way pays for these imports.
+    import inspect
+    import typing
+
     hints = typing.get_type_hints(function)
     inputs, config = [], {}
     for name, parameter in inspect.signature(function).parameters.items():
