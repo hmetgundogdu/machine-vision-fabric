@@ -257,6 +257,25 @@ pub fn run() -> Result<(), String> {
     windows_service::service_dispatcher::start(NAME, service_entry).map_err(|e| format!("{e:?}"))
 }
 
+/// `DOMAIN\name` of the account this process runs as, asked of Windows (not of the environment,
+/// which a remote or elevated prompt may have changed).
+#[cfg(windows)]
+fn this_account() -> Result<String, String> {
+    use windows_sys::Win32::Security::Authentication::Identity::{
+        GetUserNameExW, NameSamCompatible,
+    };
+    let mut name = [0u16; 512];
+    let mut length = name.len() as u32;
+    // SAFETY: a buffer of the length passed in; the call writes at most that much.
+    if !unsafe { GetUserNameExW(NameSamCompatible, name.as_mut_ptr(), &mut length) } {
+        return Err(format!(
+            "the account of this prompt: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(String::from_utf16_lossy(&name[..length as usize]))
+}
+
 /// The logon start of a user's agent: a scheduled task, so that it can be given administrator
 /// rights without a prompt at every logon.
 #[cfg(windows)]
@@ -291,18 +310,27 @@ fn task_xml(exe: &Path, user: &str, elevated: bool) -> String {
 }
 
 #[cfg(windows)]
-pub fn install_user(trusted: &[String], elevated: bool) -> Result<String, String> {
+pub fn install_user(
+    trusted: &[String],
+    elevated: bool,
+    account: Option<String>,
+) -> Result<String, String> {
     if command("sc", &["query", NAME]).is_ok() {
         return Err(format!(
             "the {NAME} service is installed; remove it first (`mvf agent uninstall`), one agent per PC"
         ));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let name = std::env::var("USERNAME").map_err(|_| "USERNAME is not set".to_string())?;
-    let user = match std::env::var("USERDOMAIN") {
-        Ok(domain) => format!("{domain}\\{name}"),
-        Err(_) => name,
+    let user = match account {
+        Some(user) => user,
+        None => this_account()?,
     };
+    if user.to_ascii_uppercase().ends_with("\\SYSTEM") {
+        return Err(
+            "this prompt runs as SYSTEM, which has no desktop; name the account that logs on with --account"
+                .into(),
+        );
+    }
     let lines = super::line::root();
     std::fs::create_dir_all(&lines).map_err(|e| format!("{}: {e}", lines.display()))?;
     if !trusted.is_empty() {
@@ -376,7 +404,7 @@ pub fn run_hidden() -> Result<(), String> {
 const USER_AGENT_IS_WINDOWS_ONLY: &str = "--user is for Windows; on Linux use the service";
 
 #[cfg(unix)]
-pub fn install_user(_: &[String], _: bool) -> Result<String, String> {
+pub fn install_user(_: &[String], _: bool, _: Option<String>) -> Result<String, String> {
     Err(USER_AGENT_IS_WINDOWS_ONLY.into())
 }
 

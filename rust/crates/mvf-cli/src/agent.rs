@@ -130,6 +130,10 @@ pub enum AgentCommand {
         /// With --user: run with administrator rights (install from an elevated prompt).
         #[arg(long, requires = "user")]
         elevated: bool,
+        /// With --user: the account that logs on to this PC (`DOMAIN\\name`), when the prompt
+        /// is another one's.
+        #[arg(long, requires = "user")]
+        account: Option<String>,
     },
     /// Remove the service, or with `--user` the logon start. Lines stay installed.
     Uninstall {
@@ -832,9 +836,10 @@ fn run_command(command: AgentCommand, target: &Target) -> Result<String, String>
             trust_signer,
             user,
             elevated,
+            account,
         } => {
             return if user {
-                service::install_user(&trust_signer, elevated)
+                service::install_user(&trust_signer, elevated, account)
             } else {
                 service::install(&trust_signer)
             };

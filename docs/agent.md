@@ -37,6 +37,7 @@ install the agent for the user who is logged in instead:
 ```powershell
 mvf agent install --user              # starts at logon, in the background, no window
 mvf agent install --user --elevated   # the same with administrator rights (elevated prompt)
+mvf agent install --user --account PLANT\operator   # for another account, from an admin prompt
 mvf agent add my-line.mvf --site site.yaml
 mvf agent uninstall --user
 ```
