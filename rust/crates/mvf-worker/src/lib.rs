@@ -179,7 +179,6 @@ impl ExecutionBackend for WorkerBackend {
             enforces_pids_limit: false,
             // Stateful through the protocol's `checkpoint`/`restore` messages.
             replacement: vec![Replacement::Stateless, Replacement::Stateful],
-            grants: Default::default(),
             // Each node can get an arena of its own (`memory.arena: private`).
             private_arenas: true,
             // Resolved host paths in `MVF_VOLUME_*`; a worker runs with its user's filesystem, so
@@ -336,7 +335,6 @@ impl ExecutionBackend for WorkerBackend {
                 verify_inputs: self.verify_inputs,
                 private,
                 recipe,
-                trusted_network: true,
                 storage,
                 protocol: self.protocol,
             },
@@ -412,7 +410,6 @@ pub fn worker_node(
             verify_inputs,
             private: false,
             recipe: None,
-            trusted_network: false,
             storage: None,
             protocol: offered_protocol(),
         },
@@ -424,8 +421,6 @@ struct WorkerOptions {
     verify_inputs: bool,
     private: bool,
     recipe: Option<PoolRecipe>,
-    /// A trusted process shares the host network (logged as such).
-    trusted_network: bool,
     storage: Option<mvf_storage::Grant>,
     /// Highest protocol offered to the child.
     protocol: u64,
@@ -440,11 +435,9 @@ fn build_worker_node(
         verify_inputs,
         private,
         recipe,
-        trusted_network,
         storage,
         protocol,
     } = options;
-    let recipe_marker = trusted_network;
     Ok(Box::new(WorkerNode {
         node_id: request.node_id.to_string(),
         generation: request.generation,
@@ -468,15 +461,6 @@ fn build_worker_node(
         private: private
             || request.contract.spec.memory.arena == mvf_contract::ArenaSharing::Private,
         private_arena: None,
-        network_note: recipe_marker.then(|| {
-            format!(
-                "network: shares the host network (isolation `process`; `{:?}` is not enforced)",
-                request.contract.spec.permissions.network.mode()
-            )
-            .replace("None", "none")
-            .replace("Loopback", "loopback")
-            .replace("Host", "host")
-        }),
         recipe,
         pool: None,
         produced: 0,
@@ -730,8 +714,6 @@ struct WorkerNode {
     /// Warm-spare recipe (process launchers with `MVF_WARM_SPARES` > 0).
     recipe: Option<PoolRecipe>,
     pool: Option<std::sync::Arc<pool::WarmPool>>,
-    /// Logged once started: what the node's network actually is (trusted workers share the host's).
-    network_note: Option<String>,
     /// Frames a source produced (default sequence numbers).
     produced: u64,
     /// This generation's mounts; scratch and artifact views go when it stops.
@@ -1276,9 +1258,6 @@ impl NodeHandle for WorkerNode {
             self.capability,
             started.elapsed().as_millis()
         ));
-        if let Some(note) = self.network_note.clone() {
-            self.log(note);
-        }
         Ok(())
     }
 

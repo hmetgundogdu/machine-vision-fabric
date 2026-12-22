@@ -351,7 +351,7 @@ fn device_contracts_are_rejected_without_a_gpu_and_fall_back_only_when_allowed()
             "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: n }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source }}\n    - {{ id: x, contract: nodes/{node} }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: x.frame }}\n"
         )
     };
-    let cpu_only = default_backends().under(mvf_contract::ExecutionPolicy::Native);
+    let cpu_only = default_backends();
     let graph =
         build_graph(&text("gpu-invert.yaml"), &HostResolver::new(examples())).expect("graph");
     let err =
@@ -373,9 +373,7 @@ fn device_contracts_are_rejected_without_a_gpu_and_fall_back_only_when_allowed()
     assert_eq!(placement.backend, mvf_contract::BackendKind::InProcess);
     assert_eq!(placement.notes[0].code, "placement.fallback-to-cpu");
     if let Some(g) = gpu() {
-        let with_gpu = default_backends()
-            .with(ComputeBackend::new(g))
-            .under(mvf_contract::ExecutionPolicy::Native);
+        let with_gpu = default_backends().with(ComputeBackend::new(g));
         assert_eq!(
             with_gpu.negotiate(&contract).expect("gpu").backend,
             mvf_contract::BackendKind::Compute

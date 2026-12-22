@@ -319,7 +319,6 @@ pub(crate) fn restart_slot(
         config: &slot.config,
         generation,
         services: ctx.services,
-        network: slot.network.as_ref(),
         storage: &slot.storage,
         target: mvf_contract::Target::Cpu,
     })?;

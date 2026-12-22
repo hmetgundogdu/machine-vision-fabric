@@ -4,7 +4,7 @@ A **node** is a logical workload with a versioned typed interface, one or more e
 placement, isolation, memory, lifecycle and resource policy. The graph refers to the logical node;
 the runtime negotiates *how* it runs. Implementation: `rust/crates/mvf-contract`.
 
-`v1alpha1` is a research schema. It may change without migration until the ADR (#16) freezes it.
+`v1alpha1` may still change without migration. Nodes are native processes with their account's files and network: MVF claims no sandbox, and a contract that asks for one is refused.
 
 ## Example
 
@@ -27,7 +27,7 @@ spec:
       entry: classifier.py            # relative, inside the node package
       protocol: 1
   execution:
-    backend: auto                     # or pin: in-process | worker | oci | wasm | compute
+    backend: auto                     # or pin: in-process | worker | wasm | compute
     placement: { target: cpu, fallback: deny }
   isolation: { minimum: process }     # none < process < sandbox < vm
   memory: { domain: host, zeroCopy: required }
@@ -47,9 +47,8 @@ spec:
 | `ports.*.channel` | `data`, `control` | — | Never interchangeable. |
 | `ports.*.type` | `frame`, `tensor`, `classification`, `json`, `value`, `signal` | — | `signal` is the only control type; every other type is data. |
 | `ports.inputs[].required` | bool | `true` | Outputs may not set it. |
-| `artifacts[].backend` | `in-process`, `worker`, `oci`, `wasm`, `compute` | — | Each variant has its own closed field set. |
+| `artifacts[].backend` | `in-process`, `worker`, `wasm`, `compute` | — | Each variant has its own closed field set. |
 | `artifacts[].targets` | `[cpu]`, `[gpu]`, `[cpu, gpu]` | `[cpu]` (`compute` is `[gpu]`) | Negotiation never translates an artifact to an undeclared target. |
-| `artifacts[].args` (oci) | list of strings | `[]` | Replaces the image's default command, keeps its entrypoint: one image can serve several nodes. |
 | `execution.backend` | `auto` or a backend | `auto` | A pinned backend is never substituted. |
 | `execution.placement.target` | `cpu`, `gpu` | `cpu` | |
 | `execution.placement.fallback` | `deny`, `cpu` | `deny` | A fallback is always reported as a placement note. |
@@ -57,21 +56,17 @@ spec:
 | `isolation.minimum` | `none`, `process`, `sandbox`, `vm` | `none` | Replaces the ambiguous `isolation.required: true` (rejected as an unknown field). |
 | `memory.domain` | `host`, `device` | `host` | `device` requires `target: gpu`. |
 | `memory.zeroCopy` | `required`, `preferred`, `disabled` | `preferred` | `required` fails negotiation on a copying backend. |
-| `permissions.network` | `none`, `loopback`, `host`, `restricted`, or `{ mode: restricted, inbound: [...], outbound: deny \| [...] }` | `none` | Enforced only by a sandbox backend; trusted backends share the host network (logged). `restricted` needs `isolation.minimum: sandbox`. See [stage 16](https://github.com/hmetgundogdu/machine-vision-fabric/blob/archive/container-runtime/docs/rust-runtime/stages/16.md). |
-| `permissions.cdiDevices` | `["vendor/class=name"]` | `[]` | CDI devices from `/etc/cdi` and `/var/run/cdi` (`MVF_CDI_DIRS`). Required for an `oci` artifact that targets the GPU (`contract.artifact.gpu-without-device`). Devices that need OCI hooks, writable mounts or paths outside `/dev` are not offered. After an allowed CPU fallback the node gets none of them. |
-| `permissions.display.mode` | `none`, `native`, `managed-surface` | `none` | Applies to every backend (an allocation, not only a restriction). `native`: the node's own toolkit opens windows; needs an interactive session (`negotiation.display-unavailable` otherwise). `managed-surface`: shared-memory surfaces a separate `mvf-display-host` presents (workers and OCI nodes; an OCI node sees only its own surfaces, bind-mounted at `/mvf/display`, and never a display server socket, so containers are not granted `native`). A node without `native` does not inherit `DISPLAY`/`WAYLAND_DISPLAY` (hygiene for trusted backends, not enforcement). See [stage 18](https://github.com/hmetgundogdu/machine-vision-fabric/blob/archive/container-runtime/docs/rust-runtime/stages/18.md) and `protocol/display-surface.md`. |
+| `permissions.display.mode` | `none`, `native`, `managed-surface` | `none` | Applies to every backend (an allocation, not only a restriction). `native`: the node's own toolkit opens windows; needs an interactive session (`negotiation.display-unavailable` otherwise). `managed-surface`: shared-memory surfaces a separate `mvf-display-host` presents (workers). A node without `native` does not inherit `DISPLAY`/`WAYLAND_DISPLAY` (hygiene for trusted backends, not enforcement). See [stage 18](https://github.com/hmetgundogdu/machine-vision-fabric/blob/archive/container-runtime/docs/rust-runtime/stages/18.md) and `protocol/display-surface.md`. |
 | `permissions.display.required` | bool | `true` | `false`: run headless (`placement.display-headless`) where the mode is unavailable. |
 | `permissions.display.maxWindows`, `maxWidth`, `maxHeight` | `1..=8`; `16..=8192` | `1`; `1920`×`1080` | One surface per window, sized for the largest frame. |
 | `permissions.display.keyboard`, `mouse` | bool | `false` | Input the display host routes to the node's surfaces; anything else is refused by the host. Native windows take OS input directly (`placement.display-input-unmediated`). |
 | `permissions.display.clipboard`, `fullscreen` | bool | `false` | Not grantable yet: asking is rejected (`negotiation.display-clipboard-unsupported`, `-fullscreen-unsupported`), never ignored. |
 | `presentation` | `{ title, width, height }` | node id, 1280×720 | Window hints for the host; needs a display mode. |
-| `storage.mounts[]` | `{ name, target, access, kind, maxSize, required }` | — | Logical mounts (#31). `name` `[a-z][a-z0-9-]*`; `target` an absolute, normalized POSIX path outside `/proc /sys /dev /mvf /tmp /etc /bin /sbin /lib* /usr /boot /run` and not overlapping another mount (`contract.storage.unsafe-target`, `-overlapping-target`). The pipeline binds each to a volume (`spec.volumes`, node `storage: { mount: volume }`). Workers get the host path in `MVF_VOLUME_<NAME>`; OCI nodes get the target (same variable). See [stage 20](https://github.com/hmetgundogdu/machine-vision-fabric/blob/archive/container-runtime/docs/rust-runtime/stages/20.md). |
+| `storage.mounts[]` | `{ name, target, access, kind, maxSize, required }` | — | Logical mounts (#31). `name` `[a-z][a-z0-9-]*`; `target` an absolute, normalized POSIX path outside `/proc /sys /dev /mvf /tmp /etc /bin /sbin /lib* /usr /boot /run` and not overlapping another mount (`contract.storage.unsafe-target`, `-overlapping-target`). The pipeline binds each to a volume (`spec.volumes`, node `storage: { mount: volume }`). A node gets the host path in `MVF_VOLUME_<NAME>`. See [stage 20](https://github.com/hmetgundogdu/machine-vision-fabric/blob/archive/container-runtime/docs/rust-runtime/stages/20.md). |
 | `storage.mounts[].access` | `read-only`, `read-write` | `read-only` | Never more than the volume allows: artifacts and default host binds are read-only, `shared` volumes only for their `writers` (`graph.storage.read-only-volume`, `-not-a-writer`). |
-| `storage.mounts[].kind` / `maxSize` | `volume`, `scratch` / `1MiB..64GiB` | `volume` | `scratch`: fresh space per generation, removed when it goes; needs `maxSize` and `read-write`. A sandbox enforces `maxSize` (tmpfs); a worker treats it as advisory. |
-| `storage.isolation` | `best-effort`, `required` | `best-effort` | `required`: only a backend that confines the node to its mounts and enforces read-only and scratch sizes (OCI); a worker is rejected (`negotiation.storage-not-enforceable`). Otherwise a worker runs with `placement.storage-not-isolated`. |
-| `isolation.syscalls` | `denylist`, `allowlist` | `denylist` | Sandbox seccomp policy; `allowlist` is Docker's default profile minus the denylist. Needs `isolation.minimum: sandbox`. |
-| `isolation.lsm` | `optional`, `required` | `optional` | `required` fails negotiation unless the host applies an AppArmor/SELinux profile. Needs `minimum: sandbox`. |
-| `memory.arena` | `shared`, `private` | `shared` | `private`: the node's process maps an arena of its own (no other node's payload is visible to it); inputs are copied in. Needs a backend with private arenas (worker, OCI); incompatible with `zeroCopy: required`. |
+| `storage.mounts[].kind` / `maxSize` | `volume`, `scratch` / `1MiB..64GiB` | `volume` | `scratch`: fresh space per generation, removed when it goes; needs `maxSize` and `read-write`. `maxSize` is advisory. |
+| `storage.isolation` | `best-effort`, `required` | `best-effort` | `required`: only a backend that confines the node to its mounts and enforces read-only and scratch sizes (none does); a worker is rejected (`negotiation.storage-not-enforceable`). Otherwise a worker runs with `placement.storage-not-isolated`. |
+| `memory.arena` | `shared`, `private` | `shared` | `private`: the node's process maps an arena of its own (no other node's payload is visible to it); inputs are copied in. Needs a backend with private arenas (worker); incompatible with `zeroCopy: required`. |
 | `lifecycle.activation` | `resident`, `on-demand` | `resident` | MVF defaults: sources, PLC and models are resident. |
 | `lifecycle.replacement` | `unsupported`, `stateless`, `stateful` | `unsupported` | `stateful` requires `state.schemaVersion` (+ `migratesFrom`). |
 | `resources.enforcement` | `best-effort`, `required` | `best-effort` | `required` rejects any backend that cannot enforce every declared limit. |
@@ -82,8 +77,6 @@ spec:
 |---|---|---|
 | `none` | Nothing beyond Rust memory safety of the host. | A panic is caught, but a native fault, leak or infinite loop affects the engine. Not a security boundary. |
 | `process` | A crash or hang is contained and the process can be killed. | Not a security boundary: same user, same filesystem, same network. |
-| `sandbox` | An enforced security boundary (WASM sandbox, namespaces/cgroups/seccomp, AppContainer). | Hardware isolation; kernel vulnerabilities. |
-| `vm` | Hardware virtualisation boundary. | Side channels. |
 
 ## Strict YAML rules
 

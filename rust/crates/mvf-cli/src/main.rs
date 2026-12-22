@@ -7,12 +7,9 @@
 //! stderr, so stdout stays machine-readable.
 
 mod bundle;
-mod container;
 mod deploy;
-mod image;
 mod line;
 mod manage;
-mod module;
 mod new;
 mod project;
 mod pyenv;
@@ -28,7 +25,6 @@ use mvf_engine::{
     HostServices, LogEvent, Logs, Observer, PlannedCommand, Record, Recorder, RunOptions,
     RunReport, default_backends, parse_update_plan,
 };
-use mvf_graph::ExecutionPolicy;
 use mvf_worker::WorkerBackend;
 
 #[derive(Debug, Parser)]
@@ -146,11 +142,6 @@ struct RunArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Validate a node contract and show how this host would place it.
-    Contract {
-        /// Contract YAML file.
-        file: PathBuf,
-    },
     /// Create a project that already runs, with a simulated camera.
     New {
         /// Directory to create; its name is the project's name.
@@ -165,19 +156,6 @@ enum Command {
     Run(Box<RunArgs>),
     /// List the builtins and backends this host provides.
     Host,
-    /// Offline OCI image store: import, verify, export, unpack (no Docker daemon, no network).
-    Image {
-        /// Store directory (default: `MVF_STORE` or `~/.mvf/store`).
-        #[arg(long, global = true)]
-        store: Option<PathBuf>,
-        #[command(subcommand)]
-        command: image::ImageCommand,
-    },
-    /// Publish, list and check modules (contract + pinned image) in the local catalog.
-    Module {
-        #[command(subcommand)]
-        command: module::ModuleCommand,
-    },
     /// Pack a project into one offline file; `inspect` and `verify` read one.
     Bundle(bundle::BundleArgs),
     /// Install, start, update and roll back bundles on this PC.
@@ -189,11 +167,6 @@ enum Command {
     Keygen {
         /// Directory for `signer.pk8` (keep it private) and `signer.pub`.
         directory: PathBuf,
-    },
-    /// Application containers on this host: list with usage, prune, describe the GPU.
-    Container {
-        #[command(subcommand)]
-        command: container::ContainerCommand,
     },
     /// Observe a running `mvf run --manage` (#33): list, status, watch.
     Manage {
@@ -233,7 +206,6 @@ fn main() -> ExitCode {
         quiet_on_closed_stdout();
     }
     match cli.command {
-        Command::Contract { file } => contract(&file),
         Command::New { directory } => match new::create(&directory) {
             Ok(()) => {
                 println!(
@@ -248,16 +220,15 @@ fn main() -> ExitCode {
             if let Err(code) = open_project(&mut args) {
                 return code;
             }
-            validate(&args, ExecutionPolicy::Native)
+            validate(&args)
         }
         Command::Run(mut args) => {
             if let Err(code) = open_project(&mut args.args) {
                 return code;
             }
-            run_command(*args, ExecutionPolicy::Native)
+            run_command(*args)
         }
         Command::Manage { command } => manage::run(command),
-        Command::Module { command } => module::run(host_backends, command),
         Command::Bundle(args) => bundle::run(args),
         Command::Keygen { directory } => match mvf_management::signing::keygen(&directory) {
             Ok(id) => {
@@ -267,11 +238,7 @@ fn main() -> ExitCode {
             Err(e) => fail(2, e),
         },
         Command::Deploy { command } => deploy::run(command),
-        Command::Container { command } => container::run(oci_backend(), command),
         Command::Host => host(),
-        Command::Image { store, command } => {
-            image::run(&store.unwrap_or_else(image::default_store), command)
-        }
         Command::Volume { storage, command } => volume::run(
             &storage
                 .unwrap_or_else(|| mvf_storage::StorageService::from_env().root().to_path_buf()),
@@ -292,7 +259,7 @@ fn open_project(args: &mut PipelineArgs) -> Result<(), ExitCode> {
     Ok(())
 }
 
-fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
+fn run_command(command: RunArgs) -> ExitCode {
     let RunArgs {
         args,
         max_cycles,
@@ -336,7 +303,6 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
     }
     run(
         &args,
-        policy,
         RunOptions {
             max_cycles,
             checkpoint_every,
@@ -394,66 +360,12 @@ fn backends_for(
     if let Some(gpu) = gpu_context() {
         registry = registry.with(mvf_compute::ComputeBackend::new(gpu));
     }
-    if let Some(oci) = oci_backend() {
-        registry = registry.with(oci);
-    }
     registry
-}
-
-/// The container backend of this host, if it can run containers.
-fn oci_backend() -> Option<mvf_container::OciBackend> {
-    let store_root = image::default_store();
-    // The rootfs cache must be traversable by the user-namespace root, which `/root` is not.
-    let state = std::env::var_os("MVF_OCI_STATE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let root = std::fs::read_to_string("/proc/self/status")
-                .ok()
-                .and_then(|s| {
-                    s.lines()
-                        .find(|l| l.starts_with("Uid:"))
-                        .map(|l| l.split_whitespace().nth(2) == Some("0"))
-                })
-                .unwrap_or(false);
-            if root {
-                PathBuf::from("/var/lib/mvf/oci")
-            } else {
-                store_root.parent().unwrap_or(Path::new(".")).join("state")
-            }
-        });
-    let store = mvf_oci::ContentStore::open(&store_root).ok()?;
-    mvf_container::OciBackend::detect(store, state)
 }
 
 fn fail(code: u8, message: impl std::fmt::Display) -> ExitCode {
     eprintln!("error: {message}");
     ExitCode::from(code)
-}
-
-fn contract(file: &Path) -> ExitCode {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) => return fail(2, format!("{}: {e}", file.display())),
-    };
-    let contract = match mvf_contract::parse_contract(&text) {
-        Ok(c) => c,
-        Err(e) => return fail(2, e),
-    };
-    let placement = host_backends().negotiate(&contract);
-    let out = serde_json::json!({
-        "id": contract.metadata.id,
-        "version": contract.metadata.version,
-        "placement": match &placement {
-            Ok(p) => serde_json::to_value(p).unwrap_or_default(),
-            Err(e) => serde_json::to_value(e).unwrap_or_default(),
-        },
-    });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    if placement.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(2)
-    }
 }
 
 fn resolver(args: &PipelineArgs) -> HostResolver {
@@ -462,7 +374,7 @@ fn resolver(args: &PipelineArgs) -> HostResolver {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut resolver = HostResolver::new(base).with_catalog(module::default_catalog());
+    let mut resolver = HostResolver::new(base);
     let mut roots = args.modules.clone();
     if let Some(env) = std::env::var_os("MVF_MODULE_PATH") {
         roots.extend(std::env::split_paths(&env));
@@ -509,12 +421,8 @@ fn services_for(args: &PipelineArgs, base: HostServices) -> HostServices {
     services
 }
 
-fn load_engine(
-    args: &PipelineArgs,
-    services: &HostServices,
-    policy: ExecutionPolicy,
-) -> Result<Engine, ExitCode> {
-    load_engine_for(args, services, policy, None, 0)
+fn load_engine(args: &PipelineArgs, services: &HostServices) -> Result<Engine, ExitCode> {
+    load_engine_for(args, services, None, 0)
 }
 
 /// With `pipelined_queue`, the arena is sized from the graph (unless `--arena-slots` was given):
@@ -524,7 +432,6 @@ fn load_engine(
 fn load_engine_for(
     args: &PipelineArgs,
     services: &HostServices,
-    policy: ExecutionPolicy,
     pipelined_queue: Option<usize>,
     held: usize,
 ) -> Result<Engine, ExitCode> {
@@ -534,7 +441,6 @@ fn load_engine_for(
             let text = std::fs::read_to_string(&args.pipeline)
                 .map_err(|e| fail(2, format!("{}: {e}", args.pipeline.display())))?;
             let doc = mvf_graph::parse_document(&text).map_err(|e| fail(2, e))?;
-            policy_gate(doc.spec.execution.policy, policy).map_err(|e| fail(2, e))?;
             mvf_graph::build_from_document(&doc, &resolver(args))
         }
     }
@@ -548,39 +454,8 @@ fn load_engine_for(
             mvf_engine::pipelined::arena_slots_for(&graph, queue, services.arena_config.slot_count)
                 + held;
     }
-    if policy == ExecutionPolicy::Containers {
-        if let Some(oci) = oci_backend() {
-            // An engine that was killed could not remove its containers.
-            for id in mvf_container::host::sweep_orphans(&oci) {
-                eprintln!("mvf: removed container {id} left by an engine that died");
-            }
-        }
-        let host = mvf_container::host::diagnose();
-        if !host.available {
-            return Err(fail(
-                2,
-                format!(
-                    "this host cannot run containers and there is no native fallback:\n  - {}",
-                    host.findings.join("\n  - ")
-                ),
-            ));
-        }
-    }
     let node_env = args.project.as_ref().map(|p| &p.node_env);
     Engine::build(graph, &backends_for(node_env), &services).map_err(|e| fail(2, e))
-}
-
-/// `mvf run` executes native pipelines. A container pipeline is taken only by `mvf deploy`, and
-/// nothing converts one into the other.
-fn policy_gate(declared: ExecutionPolicy, command: ExecutionPolicy) -> Result<(), String> {
-    match (declared, command) {
-        (a, b) if a == b => Ok(()),
-        (ExecutionPolicy::Containers, _) => Err(format!(
-            "execution.containers-removed: this pipeline declares `execution.policy: containers`; MVF runs nodes as native processes. {}",
-            mvf_contract::CONTAINERS_REMOVED
-        )),
-        (ExecutionPolicy::Native, _) => Err("execution.containers-only".into()),
-    }
 }
 
 /// Execution mode.
@@ -592,8 +467,8 @@ enum Mode {
     Pipelined,
 }
 
-fn validate(args: &PipelineArgs, policy: ExecutionPolicy) -> ExitCode {
-    let engine = match load_engine(args, &services_for(args, HostServices::default()), policy) {
+fn validate(args: &PipelineArgs) -> ExitCode {
+    let engine = match load_engine(args, &services_for(args, HostServices::default())) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -898,7 +773,6 @@ struct ManageOptions {
 
 fn run(
     args: &PipelineArgs,
-    policy: ExecutionPolicy,
     mut options: RunOptions,
     json: bool,
     updates: Option<&Path>,
@@ -955,7 +829,7 @@ fn run(
         let frames = mvf_management::EgressConfig::default().frames_in_flight;
         m.preview.len() + if egress { frames } else { 0 }
     });
-    let mut engine = match load_engine_for(args, &services, policy, queue, held) {
+    let mut engine = match load_engine_for(args, &services, queue, held) {
         Ok(e) => e,
         Err(code) => return code,
     };
@@ -1215,7 +1089,6 @@ fn print_metrics(report: &RunReport, cycle_ms: &mut [f64], json: bool) {
 
 fn host() -> ExitCode {
     let out = serde_json::json!({
-        "containers": mvf_container::host::diagnose(),
         "builtins": mvf_engine::builtins::builtin_names(),
         "backends": host_backends().capabilities(),
     });

@@ -641,7 +641,6 @@ impl Engine {
         let services: HostServices = self.services.clone();
         let req = request.clone();
         let node_id = self.slots[i].id.clone();
-        let network = self.slots[i].network.clone();
         // Validated in `validate_request`.
         let storage = self.candidate_storage(i, &request).unwrap_or_default();
         let run_cancel = run_cancel.clone();
@@ -655,7 +654,6 @@ impl Engine {
                     config: &req.config,
                     generation,
                     services: &services,
-                    network: network.as_ref(),
                     storage: &storage,
                     target: mvf_contract::Target::Cpu,
                 })

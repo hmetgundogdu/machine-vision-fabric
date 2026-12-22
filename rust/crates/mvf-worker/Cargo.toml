@@ -29,4 +29,3 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 workspace = true
 
 [dev-dependencies]
-mvf-oci = { path = "../mvf-oci" }

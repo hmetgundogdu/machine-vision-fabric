@@ -44,9 +44,6 @@ pub struct BackendCapabilities {
     pub enforces_pids_limit: bool,
     /// Live replacement modes the backend supports.
     pub replacement: Vec<Replacement>,
-    /// Grants a sandboxing backend can provide (ignored for backends weaker than `sandbox`).
-    #[serde(default)]
-    pub grants: GrantSupport,
     /// Whether the backend can give a node an arena of its own (`memory.arena: private`).
     #[serde(default)]
     pub private_arenas: bool,
@@ -83,22 +80,6 @@ pub struct DisplaySupport {
     /// The session the backend's processes run in, for operators (e.g. `interactive (aqua)`,
     /// `service (session 0)`, `headless (no DISPLAY or WAYLAND_DISPLAY)`).
     pub session: String,
-}
-
-/// Permission grants a sandboxing backend can provide on this host.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GrantSupport {
-    /// Network policies it can enforce.
-    pub network: Vec<NetworkPolicy>,
-    /// Host device paths present and grantable.
-    pub devices: Vec<String>,
-    /// CDI device names resolvable on this host.
-    pub cdi_devices: Vec<String>,
-    /// Security-module profiles the backend applies (`apparmor:<profile>`, `selinux:<label>`);
-    /// empty when the kernel has no LSM enabled or none is configured.
-    #[serde(default)]
-    pub lsm: Vec<String>,
 }
 
 /// A non-fatal deviation from a preference, surfaced to the operator.
@@ -391,68 +372,6 @@ fn evaluate(
                 code: "placement.advisory-limits",
                 message,
             }),
-        }
-    }
-
-    let network = spec.permissions.network.mode();
-    if caps.isolation < IsolationLevel::Sandbox && network == crate::NetworkPolicy::Restricted {
-        reasons.push(reason(
-            "negotiation.network-not-enforceable",
-            format!(
-                "restricted networking needs a sandbox backend; `{}` shares the host network",
-                caps.kind.as_str()
-            ),
-        ));
-    }
-    if caps.isolation >= IsolationLevel::Sandbox {
-        let p = &spec.permissions;
-        if !caps.grants.network.contains(&network) {
-            reasons.push(reason(
-                "negotiation.permission-unsupported",
-                format!(
-                    "network policy {:?} cannot be enforced by backend `{}`",
-                    network,
-                    caps.kind.as_str()
-                )
-                .to_lowercase(),
-            ));
-        } else if network == crate::NetworkPolicy::Host {
-            notes.push(PlacementNote {
-                code: "placement.host-network",
-                message: "the node shares the host network: everything but networking is sandboxed"
-                    .into(),
-            });
-        }
-        // Accelerator grants belong to the preferred target: a node that fell back to the CPU gets
-        // none of them, so their absence does not reject the fallback.
-        let fell_back = target != spec.execution.placement.target;
-        for d in p.devices.iter().filter(|_| !fell_back) {
-            if !caps.grants.devices.contains(&d.path) {
-                reasons.push(reason(
-                    "negotiation.device-unavailable",
-                    format!(
-                        "device `{}` is not present or not grantable on this host",
-                        d.path
-                    ),
-                ));
-            }
-        }
-        for c in p.cdi_devices.iter().filter(|_| !fell_back) {
-            if !caps.grants.cdi_devices.contains(c) {
-                reasons.push(reason(
-                    "negotiation.cdi-device-unavailable",
-                    format!("CDI device `{c}` is not resolvable on this host (no CDI spec)"),
-                ));
-            }
-        }
-        if spec.isolation.lsm == crate::LsmRequirement::Required && caps.grants.lsm.is_empty() {
-            reasons.push(reason(
-                "negotiation.lsm-unavailable",
-                format!(
-                    "node requires an AppArmor/SELinux profile; backend `{}` has none on this host",
-                    caps.kind.as_str()
-                ),
-            ));
         }
     }
 

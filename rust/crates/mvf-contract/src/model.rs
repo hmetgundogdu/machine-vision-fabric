@@ -342,15 +342,6 @@ pub const RESERVED_TARGETS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Permissions {
-    /// Network access: a mode (`none`, `loopback`, `host`) or restricted rules.
-    #[serde(default)]
-    pub network: NetworkPermission,
-    /// Host device nodes made visible to the node.
-    #[serde(default)]
-    pub devices: Vec<DeviceGrant>,
-    /// Container Device Interface devices (e.g. `nvidia.com/gpu=0`).
-    #[serde(default)]
-    pub cdi_devices: Vec<String>,
     /// Presentation access (windows, input). Unlike the other grants this applies to every
     /// backend: it is an allocation (a surface, an interactive session), not only a restriction.
     #[serde(default)]
@@ -451,288 +442,6 @@ pub struct Presentation {
     pub height: Option<u32>,
 }
 
-/// Network mode. Only a sandbox backend *enforces* a mode; trusted backends (in-process, worker)
-/// share the host network whatever the contract says, which negotiation reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum NetworkPolicy {
-    /// An empty network namespace: no interfaces besides a down loopback.
-    #[default]
-    None,
-    /// Loopback only.
-    Loopback,
-    /// The host's network, unisolated (trusted workloads; never reported as sandboxed).
-    Host,
-    /// An isolated namespace with explicit inbound and outbound rules (default deny).
-    Restricted,
-}
-
-/// `permissions.network`: a bare mode, or `{ mode: restricted, inbound, outbound }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum NetworkPermission {
-    /// `none`, `loopback`, `host` (or `restricted` with no rules: deny everything).
-    Mode(NetworkPolicy),
-    /// Restricted networking with rules.
-    Rules(NetworkRules),
-}
-
-impl Default for NetworkPermission {
-    fn default() -> Self {
-        NetworkPermission::Mode(NetworkPolicy::None)
-    }
-}
-
-impl From<NetworkPolicy> for NetworkPermission {
-    fn from(mode: NetworkPolicy) -> Self {
-        NetworkPermission::Mode(mode)
-    }
-}
-
-impl NetworkPermission {
-    /// The mode.
-    pub fn mode(&self) -> NetworkPolicy {
-        match self {
-            NetworkPermission::Mode(m) => *m,
-            NetworkPermission::Rules(r) => r.mode,
-        }
-    }
-
-    /// Inbound rules (empty unless restricted).
-    pub fn inbound(&self) -> &[InboundRule] {
-        match self {
-            NetworkPermission::Rules(r) => &r.inbound,
-            NetworkPermission::Mode(_) => &[],
-        }
-    }
-
-    /// Outbound rules (`[]` = deny all new outbound connections).
-    pub fn outbound(&self) -> &[OutboundRule] {
-        match self {
-            NetworkPermission::Rules(NetworkRules {
-                outbound: Outbound::Allow(rules),
-                ..
-            }) => rules,
-            _ => &[],
-        }
-    }
-}
-
-/// Restricted networking: default deny, explicit inbound listeners and outbound destinations.
-/// Return traffic of a permitted session always flows (stateful), even when new outbound
-/// connections are denied.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct NetworkRules {
-    /// Must be `restricted`.
-    pub mode: NetworkPolicy,
-    /// Listeners reachable from outside.
-    #[serde(default)]
-    pub inbound: Vec<InboundRule>,
-    /// `deny` (default) or the destinations the node may open connections to.
-    #[serde(default)]
-    pub outbound: Outbound,
-}
-
-/// Transport protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Protocol {
-    /// TCP.
-    Tcp,
-    /// UDP.
-    Udp,
-}
-
-impl Protocol {
-    /// `tcp` / `udp`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Protocol::Tcp => "tcp",
-            Protocol::Udp => "udp",
-        }
-    }
-}
-
-/// A listener the node offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct InboundRule {
-    /// Protocol.
-    pub protocol: Protocol,
-    /// One port (inside the node)...
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
-    /// ...or a range `lo-hi` (e.g. passive FTP data ports).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port_range: Option<String>,
-    /// Who may connect (CIDR); default anyone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-}
-
-/// New outbound connections.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Outbound {
-    /// `deny`.
-    Deny(DenyKeyword),
-    /// Allowed destinations.
-    Allow(Vec<OutboundRule>),
-}
-
-impl Default for Outbound {
-    fn default() -> Self {
-        Outbound::Deny(DenyKeyword::Deny)
-    }
-}
-
-/// The keyword `deny`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DenyKeyword {
-    /// `deny`.
-    Deny,
-}
-
-/// A destination the node may connect to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct OutboundRule {
-    /// Protocol.
-    pub protocol: Protocol,
-    /// Destination (CIDR).
-    pub destination: String,
-    /// One port; absent = any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
-    /// Or a range `lo-hi`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port_range: Option<String>,
-}
-
-/// An IP network (`192.168.1.10/32`, `10.0.0.0/8`, `fd00::/8`); a bare address is a single host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Cidr {
-    /// Network address.
-    pub addr: std::net::IpAddr,
-    /// Prefix length.
-    pub prefix: u8,
-}
-
-impl Cidr {
-    /// Parses `addr[/prefix]`.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let (addr, prefix) = match text.split_once('/') {
-            Some((a, p)) => (a, Some(p)),
-            None => (text, None),
-        };
-        let addr: std::net::IpAddr = addr
-            .trim()
-            .parse()
-            .map_err(|_| format!("`{text}` is not an IP address or CIDR"))?;
-        let max = if addr.is_ipv4() { 32 } else { 128 };
-        let prefix = match prefix {
-            None => max,
-            Some(p) => p
-                .trim()
-                .parse::<u8>()
-                .ok()
-                .filter(|p| *p <= max)
-                .ok_or_else(|| format!("`{text}`: prefix must be 0..={max}"))?,
-        };
-        Ok(Self { addr, prefix })
-    }
-
-    /// `true` for IPv4.
-    pub fn is_ipv4(&self) -> bool {
-        self.addr.is_ipv4()
-    }
-}
-
-impl std::fmt::Display for Cidr {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.addr, self.prefix)
-    }
-}
-
-/// Parses `lo-hi` (inclusive, `lo <= hi`, at most 4096 ports).
-pub fn parse_port_range(text: &str) -> Result<(u16, u16), String> {
-    let (lo, hi) = text
-        .split_once('-')
-        .ok_or_else(|| format!("`{text}` is not a port range `lo-hi`"))?;
-    let lo: u16 = lo
-        .trim()
-        .parse()
-        .map_err(|_| format!("`{text}`: bad port"))?;
-    let hi: u16 = hi
-        .trim()
-        .parse()
-        .map_err(|_| format!("`{text}`: bad port"))?;
-    if lo == 0 || lo > hi || hi - lo >= 4096 {
-        return Err(format!(
-            "`{text}`: need 1 <= lo <= hi and at most 4096 ports"
-        ));
-    }
-    Ok((lo, hi))
-}
-
-/// Deployment-time network binding of one node instance (operator side, not part of the portable
-/// contract): which host address and ports expose the node's inbound listeners, and the address
-/// the node advertises to clients (e.g. in passive FTP replies).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct NetworkBinding {
-    /// Host address the listeners are published on (default all: `0.0.0.0`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_ip: Option<String>,
-    /// Host port per node port (default: the same port).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ports: Vec<PortBinding>,
-    /// Address handed to the node as `MVF_ADVERTISE_IP`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub advertise: Option<String>,
-}
-
-/// One published port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct PortBinding {
-    /// Protocol.
-    pub protocol: Protocol,
-    /// Port inside the node.
-    pub port: u16,
-    /// Port on the host.
-    pub host_port: u16,
-}
-
-/// One device grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct DeviceGrant {
-    /// Device path under `/dev/`.
-    pub path: String,
-    /// `r`, `w` or `rw`.
-    #[serde(default = "default_rw")]
-    pub access: DeviceAccess,
-}
-
-fn default_rw() -> DeviceAccess {
-    DeviceAccess::Rw
-}
-
-/// Device access mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DeviceAccess {
-    /// Read.
-    R,
-    /// Write.
-    W,
-    /// Read and write.
-    Rw,
-}
-
 /// Input and output ports.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -824,8 +533,6 @@ pub enum BackendKind {
     InProcess,
     /// Supervised local worker process speaking the MVF stdio protocol.
     Worker,
-    /// OCI image executed by a daemonless OCI backend.
-    Oci,
     /// WASM component in an embedded sandbox.
     Wasm,
     /// Direct accelerator compute artifact (e.g. a WGSL compute shader).
@@ -838,70 +545,11 @@ impl BackendKind {
         match self {
             BackendKind::InProcess => "in-process",
             BackendKind::Worker => "worker",
-            BackendKind::Oci => "oci",
             BackendKind::Wasm => "wasm",
             BackendKind::Compute => "compute",
         }
     }
 }
-
-/// Which execution units a pipeline may use for its **application nodes**. Graph primitives (fork,
-/// switch, loop, …) are engine infrastructure and are not application nodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ExecutionPolicy {
-    /// Host processes, in-process builtins and compute kernels. The only way `mvf run` executes.
-    #[default]
-    Native,
-    /// Every application node is an OCI container. Only `mvf bundle` and `mvf deploy` still take
-    /// such pipelines, until native bundles replace them (#44, #45).
-    Containers,
-}
-
-impl ExecutionPolicy {
-    /// Stable name (`native`, `containers`).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ExecutionPolicy::Native => "native",
-            ExecutionPolicy::Containers => "containers",
-        }
-    }
-
-    /// Why this policy refuses `contract` as an application node (`None` = allowed).
-    pub fn violation(self, contract: &NodeContract) -> Option<String> {
-        let refused: Vec<&str> = contract
-            .spec
-            .artifacts
-            .iter()
-            .map(Artifact::backend)
-            .filter(|b| self.refuses(*b))
-            .map(BackendKind::as_str)
-            .collect();
-        (!refused.is_empty()).then(|| match self {
-            ExecutionPolicy::Native => format!(
-                "`{}` declares a container (`oci`) artifact; MVF runs nodes as native processes. {CONTAINERS_REMOVED}",
-                contract.metadata.id
-            ),
-            ExecutionPolicy::Containers => format!(
-                "`{}` declares a native `{}` artifact; a `containers` pipeline runs application nodes only as OCI images",
-                contract.metadata.id,
-                refused.join("`, `")
-            ),
-        })
-    }
-
-    /// Whether this policy refuses artifacts of `backend`.
-    pub fn refuses(self, backend: BackendKind) -> bool {
-        match self {
-            ExecutionPolicy::Native => backend == BackendKind::Oci,
-            ExecutionPolicy::Containers => backend != BackendKind::Oci,
-        }
-    }
-}
-
-/// Where the last container runtime lives: said by every error about a container pipeline.
-pub const CONTAINERS_REMOVED: &str =
-    "The last container runtime is on the branch `archive/container-runtime` of the MVF repository";
 
 /// An executable artifact for one backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -932,20 +580,6 @@ pub enum Artifact {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         targets: Option<Vec<Target>>,
     },
-    /// An OCI image.
-    Oci {
-        /// Image reference (`name:tag`), informative.
-        image: String,
-        /// Content digest (`sha256:<64 hex>`), required for execution.
-        digest: String,
-        /// Arguments passed to the image's entrypoint, replacing its default command. One image
-        /// can serve several nodes, so they share every byte on disk.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        args: Vec<String>,
-        /// Targets this artifact can run on (default `[cpu]`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        targets: Option<Vec<Target>>,
-    },
     /// A WASM component.
     Wasm {
         /// Component file, relative to the contract file.
@@ -970,7 +604,6 @@ impl Artifact {
         match self {
             Artifact::InProcess { .. } => BackendKind::InProcess,
             Artifact::Worker { .. } => BackendKind::Worker,
-            Artifact::Oci { .. } => BackendKind::Oci,
             Artifact::Wasm { .. } => BackendKind::Wasm,
             Artifact::Compute { .. } => BackendKind::Compute,
         }
@@ -980,9 +613,9 @@ impl Artifact {
     /// CPU. The negotiation never translates an artifact to a target it did not declare.
     pub fn targets(&self) -> Vec<Target> {
         match self {
-            Artifact::InProcess { targets, .. }
-            | Artifact::Worker { targets, .. }
-            | Artifact::Oci { targets, .. } => targets.clone().unwrap_or_else(|| vec![Target::Cpu]),
+            Artifact::InProcess { targets, .. } | Artifact::Worker { targets, .. } => {
+                targets.clone().unwrap_or_else(|| vec![Target::Cpu])
+            }
             Artifact::Wasm { .. } => vec![Target::Cpu],
             Artifact::Compute { .. } => vec![Target::Gpu],
         }
@@ -1060,8 +693,6 @@ pub enum BackendPreference {
     InProcess,
     /// Pin [`BackendKind::Worker`].
     Worker,
-    /// Pin [`BackendKind::Oci`].
-    Oci,
     /// Pin [`BackendKind::Wasm`].
     Wasm,
     /// Pin [`BackendKind::Compute`].
@@ -1075,7 +706,6 @@ impl BackendPreference {
             BackendPreference::Auto => None,
             BackendPreference::InProcess => Some(BackendKind::InProcess),
             BackendPreference::Worker => Some(BackendKind::Worker),
-            BackendPreference::Oci => Some(BackendKind::Oci),
             BackendPreference::Wasm => Some(BackendKind::Wasm),
             BackendPreference::Compute => Some(BackendKind::Compute),
         }
@@ -1125,37 +755,6 @@ pub struct Isolation {
     /// Weakest acceptable isolation level.
     #[serde(default)]
     pub minimum: IsolationLevel,
-    /// Sandbox syscall filter: `denylist` (default; blocks known-dangerous syscalls) or
-    /// `allowlist` (default deny; only the syscalls an unprivileged container needs). Needs
-    /// `minimum: sandbox`.
-    #[serde(default)]
-    pub syscalls: SyscallPolicy,
-    /// `required`: run only under a Linux security module profile (AppArmor or SELinux) the host
-    /// provides; fails closed where none is available. Needs `minimum: sandbox`.
-    #[serde(default)]
-    pub lsm: LsmRequirement,
-}
-
-/// Seccomp policy of a sandboxed node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SyscallPolicy {
-    /// Allow everything except a list of dangerous syscalls.
-    #[default]
-    Denylist,
-    /// Deny everything except an allowlist (Docker's default profile, minus the denylist).
-    Allowlist,
-}
-
-/// Whether a Linux security module profile is required.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum LsmRequirement {
-    /// Use one when the host configures it.
-    #[default]
-    Optional,
-    /// Refuse to run without one.
-    Required,
 }
 
 /// Ordered isolation levels. Each level states what it does **and does not** guarantee.

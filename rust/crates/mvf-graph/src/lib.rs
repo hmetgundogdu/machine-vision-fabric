@@ -24,7 +24,6 @@ pub use primitive::{
 };
 pub use values::{ElemType, Shape, ValueType};
 
-pub use mvf_contract::ExecutionPolicy;
 use mvf_contract::yaml::{self, YamlError, YamlLimits};
 use mvf_contract::{Channel, ContractError, NodeContract, Port, PortType};
 use serde::{Deserialize, Serialize};
@@ -78,18 +77,6 @@ pub struct PipelineSpec {
     /// Volumes nodes may mount (#31): persistent, shared, host binds and pinned artifacts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<mvf_contract::VolumeDecl>,
-    /// How application nodes execute (#39). Absent = native.
-    #[serde(default)]
-    pub execution: ExecutionSpec,
-}
-
-/// `spec.execution`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExecutionSpec {
-    /// `native` (default) or `containers`.
-    #[serde(default)]
-    pub policy: ExecutionPolicy,
 }
 
 /// One node instance in a pipeline.
@@ -116,9 +103,6 @@ pub struct NodeRef {
     /// Instances the pipelined executor runs side by side (≤ the contract's `maxParallelism`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallelism: Option<u32>,
-    /// Deployment-time network binding (host address, published ports, advertised address).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network: Option<mvf_contract::NetworkBinding>,
     /// Storage binding: the contract's logical mount name -> a pipeline volume name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<BTreeMap<String, String>>,
@@ -367,9 +351,6 @@ pub struct GraphNode {
     pub bindings: ModuleBindings,
     /// Instances in the pipelined executor (1 = no replication).
     pub parallelism: u32,
-    /// Deployment-time network binding.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub network: Option<mvf_contract::NetworkBinding>,
     /// The node's mounts, resolved against the pipeline's volumes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub storage: Vec<mvf_contract::BoundMount>,
@@ -457,9 +438,6 @@ pub struct Graph {
     /// Declared volumes (live replacement may rebind a node to another of them).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<mvf_contract::VolumeDecl>,
-    /// How application nodes may execute; the engine enforces it again at build, restart and live
-    /// replacement.
-    pub execution: ExecutionPolicy,
 }
 
 /// The graph's `loop` primitive.
@@ -539,6 +517,18 @@ impl GraphError {
 
 /// Parses a pipeline document with the strict YAML loader.
 pub fn parse_document(text: &str) -> Result<PipelineDocument, GraphError> {
+    let has_execution = yaml::parse_value(text, &YamlLimits::default())
+        .is_ok_and(|v| !v["spec"]["execution"].is_null());
+    if has_execution {
+        return Err(GraphError::Invalid(vec![GraphIssue {
+            code: "graph.execution.removed",
+            path: "spec.execution".into(),
+            message: format!(
+                "remove `spec.execution`: {}",
+                mvf_contract::CONTAINERS_REMOVED
+            ),
+        }]));
+    }
     Ok(yaml::from_str(text, &YamlLimits::default())?)
 }
 
@@ -758,16 +748,6 @@ pub fn build_from_document(
                 None
             }
         };
-        if primitive.is_none()
-            && let Some((_, contract)) = &resolved
-            && let Some(why) = spec.execution.policy.violation(contract)
-        {
-            let code = match spec.execution.policy {
-                ExecutionPolicy::Native => "graph.execution.containers-removed",
-                ExecutionPolicy::Containers => "graph.execution.native-node",
-            };
-            issue(code, path.clone(), why);
-        }
         let bindings = node.bindings.clone().unwrap_or_default();
         for (field, binding) in &bindings {
             let at = format!("{path}.bindings.{field}");
@@ -812,9 +792,6 @@ pub fn build_from_document(
                 ),
             );
         }
-        if let (Some((_, contract)), Some(binding)) = (&resolved, &node.network) {
-            validate_binding(contract, binding, &format!("{path}.network"), &mut issue);
-        }
         let storage = match &resolved {
             Some((_, contract)) => match bind_storage(
                 &node.id,
@@ -857,7 +834,6 @@ pub fn build_from_document(
                 primitive,
                 bindings,
                 parallelism: node.parallelism.unwrap_or(1),
-                network: node.network.clone(),
                 storage,
             });
         }
@@ -1147,7 +1123,6 @@ pub fn build_from_document(
         loop_spec,
         loop_edges,
         volumes: spec.volumes.clone(),
-        execution: spec.execution.policy,
     })
 }
 
@@ -1463,65 +1438,6 @@ pub fn bind_storage(
         Ok(bound)
     } else {
         Err(issues)
-    }
-}
-
-/// A deployment binding may only publish ports the contract declares as inbound listeners.
-fn validate_binding(
-    contract: &NodeContract,
-    binding: &mvf_contract::NetworkBinding,
-    path: &str,
-    issue: &mut impl FnMut(&'static str, String, String),
-) {
-    for (field, value) in [
-        ("hostIp", &binding.host_ip),
-        ("advertise", &binding.advertise),
-    ] {
-        if let Some(v) = value
-            && v.parse::<std::net::IpAddr>().is_err()
-        {
-            issue(
-                "graph.network.invalid-address",
-                format!("{path}.{field}"),
-                format!("`{v}` is not an IP address"),
-            );
-        }
-    }
-    let inbound = contract.spec.permissions.network.inbound();
-    for (i, b) in binding.ports.iter().enumerate() {
-        let declared = inbound.iter().any(|r| {
-            r.protocol == b.protocol
-                && (r.port == Some(b.port)
-                    || r.port_range
-                        .as_deref()
-                        .and_then(|t| mvf_contract::parse_port_range(t).ok())
-                        .is_some_and(|(lo, hi)| (lo..=hi).contains(&b.port)))
-        });
-        if !declared {
-            issue(
-                "graph.network.unbound-port",
-                format!("{path}.ports[{i}]"),
-                format!(
-                    "{} port {} is not an inbound listener of the node's contract",
-                    b.protocol.as_str(),
-                    b.port
-                ),
-            );
-        }
-        if b.host_port == 0 {
-            issue(
-                "graph.network.invalid-port",
-                format!("{path}.ports[{i}].hostPort"),
-                "host port 0 is not a port".into(),
-            );
-        }
-    }
-    if !binding.ports.is_empty() && inbound.is_empty() {
-        issue(
-            "graph.network.unbound-port",
-            format!("{path}.ports"),
-            "the node's contract declares no inbound listener".into(),
-        );
     }
 }
 

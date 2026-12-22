@@ -49,7 +49,7 @@ fn mount(name: &str, access: MountAccess, volume: Option<VolumeDecl>) -> BoundMo
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    mvf_oci::Digest::of(bytes).to_string()
+    mvf_storage::Digest::of(bytes).to_string()
 }
 
 #[test]

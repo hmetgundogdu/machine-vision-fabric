@@ -13,7 +13,7 @@ use clap::{Args, Subcommand};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use mvf_oci::Digest;
+use mvf_storage::Digest;
 use serde::{Deserialize, Serialize};
 
 use super::project;

@@ -286,8 +286,6 @@ pub(crate) struct NodeSlot {
     pub(crate) config: serde_json::Map<String, serde_json::Value>,
     pub(crate) on_error: mvf_graph::FailurePolicy,
     pub(crate) backpressure: mvf_graph::Backpressure,
-    /// Deployment-time network binding.
-    pub(crate) network: Option<mvf_contract::NetworkBinding>,
     /// Mounts of the active generation (a replacement may rebind them).
     pub(crate) storage: Vec<mvf_contract::BoundMount>,
     /// `resident` nodes start with the run; `on-demand` ones the first time they run.
@@ -369,7 +367,6 @@ impl Engine {
         backends: &BackendRegistry,
         services: &HostServices,
     ) -> Result<Self, BuildError> {
-        let backends = &backends.under(graph.execution);
         let mut slots = Vec::with_capacity(graph.nodes.len());
         for node in &graph.nodes {
             // Binding pre-pass for module config: a stored edit comes back on the next run.
@@ -386,7 +383,6 @@ impl Engine {
                     config: &config,
                     generation: 1,
                     services,
-                    network: node.network.as_ref(),
                     storage: &node.storage,
                     target: mvf_contract::Target::Cpu,
                 })
@@ -401,7 +397,6 @@ impl Engine {
                 config,
                 on_error: node.on_error.clone(),
                 backpressure: node.backpressure,
-                network: node.network.clone(),
                 storage: node.storage.clone(),
                 on_demand: node.contract.spec.lifecycle.activation
                     == mvf_contract::Activation::OnDemand,
