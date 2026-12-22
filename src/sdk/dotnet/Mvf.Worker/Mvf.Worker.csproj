@@ -17,7 +17,7 @@
 
   <PropertyGroup>
     <PackageId>MachineVisionFabric.Worker</PackageId>
-    <Version>1.0.0-rc.1</Version>
+    <Version>1.0.0</Version>
     <Authors>MachineVisionFabric contributors</Authors>
     <Description>SDK for MachineVisionFabric worker modules: out-of-process nodes driven over stdio, with zero-copy payloads in shared memory.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
