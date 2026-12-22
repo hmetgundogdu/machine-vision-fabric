@@ -23,10 +23,10 @@ requires:
 ## On the edge PC
 
 ```bash
-mvf deploy apply knob-line-1.0.0-win-x64.mvf --site site.yaml --trust-signer signer.pub
-mvf deploy status
-mvf deploy logs knob-line
-mvf deploy stop knob-line                # and: start, rollback
+mvf agent add knob-line-1.0.0-win-x64.mvf --site site.yaml --trust-signer signer.pub
+mvf agent status
+mvf agent logs knob-line
+mvf agent stop knob-line                 # and: start, rollback, remove
 ```
 
 - Every file is checked against its SHA-256 before anything changes. Versions are unpacked side by
@@ -36,8 +36,7 @@ mvf deploy stop knob-line                # and: start, rollback
 - A version whose nodes do not become ready is rolled back to the previous one, with its config.
 - The current and previous versions are kept; older ones are removed.
 
-Lines live in `~/.mvf/lines` (`MVF_DEPLOY_DIR`). Nothing restarts them after a reboot yet; that is
-the agent ([issue #46](https://github.com/hmetgundogdu/machine-vision-fabric/issues/46)).
+With the [agent](agent.md) installed, lines start again after a reboot.
 
 ## Site config
 

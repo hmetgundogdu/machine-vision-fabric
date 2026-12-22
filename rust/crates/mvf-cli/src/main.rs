@@ -6,13 +6,14 @@
 //! Output: sink records go to stdout (text or `--json` lines); node logs and the run summary go to
 //! stderr, so stdout stays machine-readable.
 
+mod agent;
 mod bundle;
-mod deploy;
 mod line;
 mod manage;
 mod new;
 mod project;
 mod pyenv;
+mod service;
 mod tui;
 mod volume;
 
@@ -70,6 +71,18 @@ struct PipelineArgs {
 struct RunArgs {
     #[command(flatten)]
     args: PipelineArgs,
+    /// Most committed memory of this run and the processes it starts.
+    #[arg(long)]
+    limit_memory_mib: Option<u64>,
+    /// Most processors' worth of CPU time.
+    #[arg(long)]
+    limit_cpus: Option<u32>,
+    /// `high`, `normal` or `low` scheduling priority.
+    #[arg(long, value_parser = ["high", "normal", "low"])]
+    priority: Option<String>,
+    /// With --manage: node executions longer than this are counted as missed deadlines.
+    #[arg(long)]
+    deadline_ms: Option<u64>,
     /// Override `spec.run.maxCycles`.
     #[arg(long)]
     max_cycles: Option<u64>,
@@ -158,10 +171,10 @@ enum Command {
     Host,
     /// Pack a project into one offline file; `inspect` and `verify` read one.
     Bundle(bundle::BundleArgs),
-    /// Install, start, update and roll back bundles on this PC.
-    Deploy {
+    /// Install, start, update and roll back the lines of this PC; `install` makes it a service.
+    Agent {
         #[command(subcommand)]
-        command: deploy::DeployCommand,
+        command: agent::AgentCommand,
     },
     /// Make a signing key for bundles and packages.
     Keygen {
@@ -237,7 +250,7 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(2, e),
         },
-        Command::Deploy { command } => deploy::run(command),
+        Command::Agent { command } => agent::run(command),
         Command::Host => host(),
         Command::Volume { storage, command } => volume::run(
             &storage
@@ -262,6 +275,10 @@ fn open_project(args: &mut PipelineArgs) -> Result<(), ExitCode> {
 fn run_command(command: RunArgs) -> ExitCode {
     let RunArgs {
         args,
+        limit_memory_mib,
+        limit_cpus,
+        priority,
+        deadline_ms,
         max_cycles,
         json,
         updates,
@@ -289,6 +306,17 @@ fn run_command(command: RunArgs) -> ExitCode {
         Some(e) => (true, true, e.nodes),
         None => (manage, egress, egress_node),
     };
+    let limits = mvf_worker::limits::Limits {
+        memory_mib: limit_memory_mib,
+        cpus: limit_cpus,
+        high_priority: priority.and_then(|p| (p != "normal").then_some(p == "high")),
+    };
+    // Before any child exists, so that the limits cover all of them.
+    if !limits.is_empty()
+        && let Err(e) = mvf_worker::limits::apply(&limits)
+    {
+        return fail(2, format!("resource limits: {e}"));
+    }
     if !egress && !egress_node.is_empty() {
         return fail(2, "--egress-node needs --egress");
     }
@@ -325,6 +353,7 @@ fn run_command(command: RunArgs) -> ExitCode {
             uploads: allow_uploads,
             trusted: trust_signer,
             tui,
+            deadline_ms,
         }),
     )
 }
@@ -761,6 +790,7 @@ fn verify(report: &RunReport, services: &HostServices, expect: Expectations, jso
 /// What `run --manage` serves.
 #[derive(Debug, Clone)]
 struct ManageOptions {
+    deadline_ms: Option<u64>,
     audit: Option<PathBuf>,
     preview: Vec<String>,
     /// Publish the run, and the outputs of these nodes.
@@ -795,7 +825,13 @@ fn run(
                 }
                 .into(),
             },
-            mvf_management::FeedConfig::default(),
+            mvf_management::FeedConfig {
+                deadline_us: manage
+                    .as_ref()
+                    .and_then(|m| m.deadline_ms)
+                    .map(|ms| ms * 1000),
+                ..mvf_management::FeedConfig::default()
+            },
         )
     });
     let log_feed = feed.clone();
@@ -865,6 +901,7 @@ fn run(
                 uploads: false,
                 trusted: Vec::new(),
                 tui: false,
+                deadline_ms: None,
             });
             let mut trusted = Vec::new();
             for t in &m.trusted {

@@ -33,6 +33,14 @@ pub struct Installed {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub limits: LineLimits,
+    /// Restarts in a row that did not last.
+    #[serde(default)]
+    pub failures: u32,
+    /// When the last start was tried, in milliseconds since the epoch.
+    #[serde(default)]
+    pub last_start_ms: u64,
     pub current: Option<Installed>,
     pub previous: Option<Installed>,
     /// Whether the line should be running.
@@ -40,6 +48,88 @@ pub struct State {
     pub running: bool,
     #[serde(default)]
     pub pid: Option<u32>,
+}
+
+/// What a line may use; kept with the line, not with a version.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LineLimits {
+    pub memory_mib: Option<u64>,
+    pub cpus: Option<u32>,
+    pub priority: Option<String>,
+    pub deadline_ms: Option<u64>,
+    pub disk_quota_mib: Option<u64>,
+}
+
+/// Restarts in a row after which a line is reported failed and left alone.
+const MAX_FAILURES: u32 = 5;
+/// A line that ran this long had a good start.
+const STABLE: Duration = Duration::from_secs(600);
+const DEFAULT_QUOTA_MIB: u64 = 4096;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The size of a directory's files.
+fn size_of(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => size_of(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// A line's state, as `mvf agent status` reports it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub name: String,
+    /// `running`, `starting`, `stopped`, `down` or `failed`.
+    pub state: String,
+    pub version: Option<String>,
+    pub previous: Option<String>,
+    /// Frames per second the sources deliver.
+    pub source_fps: Option<f64>,
+    /// Results per second that reach the end of the graph.
+    pub result_fps: Option<f64>,
+    /// Slowest node's p99 latency, in microseconds.
+    pub p99_us: Option<u64>,
+    pub deadline_misses: u64,
+    pub disk_mib: u64,
+    pub over_quota: bool,
+}
+
+impl std::fmt::Display for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {}; version {}; previous {}",
+            self.name,
+            self.state,
+            self.version.as_deref().unwrap_or("none"),
+            self.previous.as_deref().unwrap_or("none")
+        )?;
+        if let (Some(source), Some(result)) = (self.source_fps, self.result_fps) {
+            write!(f, "; camera {source:.1}/s, results {result:.1}/s")?;
+        }
+        if let Some(p99) = self.p99_us {
+            write!(f, ", p99 {:.1} ms", p99 as f64 / 1000.0)?;
+        }
+        if self.deadline_misses > 0 {
+            write!(f, ", {} deadlines missed", self.deadline_misses)?;
+        }
+        if self.over_quota {
+            write!(f, "; over its disk quota ({} MiB)", self.disk_mib)?;
+        }
+        Ok(())
+    }
 }
 
 /// Where lines are installed: `MVF_DEPLOY_DIR`, else `~/.mvf/lines`.
@@ -97,6 +187,26 @@ impl Line {
             dir,
             state,
         })
+    }
+
+    /// Held while a command changes the line, across processes.
+    pub fn lock(&self) -> Result<std::fs::File, String> {
+        std::fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
+        let path = self.dir.join("lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(io(&path))?;
+        file.lock().map_err(io(&path))?;
+        Ok(file)
+    }
+
+    /// Reads the state again, after waiting for the lock.
+    pub fn reload(&mut self) -> Result<(), String> {
+        self.state = Self::open(&self.name)?.state;
+        Ok(())
     }
 
     pub fn installed(name: &str) -> Result<Self, String> {
@@ -196,9 +306,22 @@ impl Line {
     /// The command that runs `installed`.
     fn command(&self, installed: &Installed) -> Result<Command, String> {
         let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        command.arg("run").arg(self.version_dir(&installed.key));
+        let limits = &self.state.limits;
+        for (flag, value) in [
+            (
+                "--limit-memory-mib",
+                limits.memory_mib.map(|v| v.to_string()),
+            ),
+            ("--limit-cpus", limits.cpus.map(|v| v.to_string())),
+            ("--priority", limits.priority.clone()),
+            ("--deadline-ms", limits.deadline_ms.map(|v| v.to_string())),
+        ] {
+            if let Some(value) = value {
+                command.args([flag, &value]);
+            }
+        }
         command
-            .arg("run")
-            .arg(self.version_dir(&installed.key))
             .arg("--manage")
             .arg("--bindings")
             .arg(self.dir.join("bindings.json"))
@@ -364,21 +487,37 @@ impl Line {
         }
     }
 
-    /// Installs a bundle and activates it. Without `site` the line keeps its site config.
+    /// Installs a bundle and activates it. Without `site` or limits the line keeps its own.
     pub fn apply(
         &mut self,
         file: &Path,
-        site: Option<&Path>,
+        site: Option<&str>,
         trusted: &[String],
         start: bool,
+        limits: LineLimits,
     ) -> Result<String, String> {
         std::fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
+        let quota = limits
+            .disk_quota_mib
+            .or(self.state.limits.disk_quota_mib)
+            .unwrap_or(DEFAULT_QUOTA_MIB);
+        let used = size_of(&self.dir) / (1024 * 1024);
+        if used > quota {
+            return Err(format!(
+                "`{}` already uses {used} MiB of its {quota} MiB",
+                self.name
+            ));
+        }
         let mut next = self.unpack(file, trusted)?;
-        next.site = match site {
-            Some(f) => Some(std::fs::read_to_string(f).map_err(io(f))?),
-            None => self.state.current.as_ref().and_then(|c| c.site.clone()),
-        };
-        if self.state.current.as_ref() == Some(&next) {
+        next.site = site
+            .map(str::to_string)
+            .or_else(|| self.state.current.as_ref().and_then(|c| c.site.clone()));
+        let changed = limits != LineLimits::default() && limits != self.state.limits;
+        if changed {
+            self.state.limits = limits;
+        }
+        self.state.failures = 0;
+        if self.state.current.as_ref() == Some(&next) && !changed {
             if start {
                 self.start()?;
             }
@@ -401,23 +540,127 @@ impl Line {
         self.activate(previous, start)
     }
 
-    pub fn status(&self) -> String {
-        let version = |i: &Option<Installed>| {
-            i.as_ref()
-                .map_or_else(|| "none".to_string(), |i| i.version.clone())
-        };
+    pub fn status(&self) -> Status {
+        let version = |i: &Option<Installed>| i.as_ref().map(|i| i.version.clone());
         let running = self.state.pid.and_then(registered);
         let state = match (&running, self.state.running) {
             (Some((_, s)), _) => s["status"].as_str().unwrap_or("running").to_string(),
-            (None, true) => "down (should be running)".into(),
+            (None, true) if self.state.failures >= MAX_FAILURES => "failed".into(),
+            (None, true) => "down".into(),
             (None, false) => "stopped".into(),
         };
-        format!(
-            "{}: {state}; version {}; previous {}",
+        let disk_mib = size_of(&self.dir) / (1024 * 1024);
+        let mut status = Status {
+            name: self.name.clone(),
+            state,
+            version: version(&self.state.current),
+            previous: version(&self.state.previous),
+            source_fps: None,
+            result_fps: None,
+            p99_us: None,
+            deadline_misses: 0,
+            disk_mib,
+            over_quota: disk_mib
+                > self
+                    .state
+                    .limits
+                    .disk_quota_mib
+                    .unwrap_or(DEFAULT_QUOTA_MIB),
+        };
+        if let Some((_, snapshot)) = &running {
+            health(snapshot, &mut status);
+        }
+        status
+    }
+
+    /// Whether the agent should start this line now.
+    pub fn wants_restart(&self) -> bool {
+        if !self.state.running || self.is_running() || self.state.failures >= MAX_FAILURES {
+            return false;
+        }
+        // 1, 2, 4, 8, 16 seconds after the last try.
+        let pause = if self.state.failures == 0 {
+            0
+        } else {
+            1000u64 << (self.state.failures - 1).min(6)
+        };
+        now_ms().saturating_sub(self.state.last_start_ms) >= pause
+    }
+
+    /// Starts a line that should run, counting tries that did not last.
+    pub fn restart(&mut self) -> Result<(), String> {
+        let lasted = now_ms().saturating_sub(self.state.last_start_ms);
+        if Duration::from_millis(lasted) > STABLE {
+            self.state.failures = 0;
+        }
+        self.state.failures += 1;
+        self.state.last_start_ms = now_ms();
+        self.save()?;
+        let result = self.start();
+        // `start` marks a line it could not start as not to be restarted by itself; here it is.
+        self.state.running = true;
+        self.save()?;
+        result
+    }
+
+    pub fn clear_failure(&mut self) -> Result<(), String> {
+        self.state.failures = 0;
+        self.save()
+    }
+
+    /// Uninstalls the line. Volumes it retained stay where the storage service keeps them.
+    pub fn remove(&mut self) -> Result<String, String> {
+        self.stop()?;
+        let versions = self.dir.join("versions");
+        std::fs::remove_dir_all(&versions).map_err(io(&versions))?;
+        for name in [
+            "state.json",
+            "line.log",
+            "line.log.1",
+            "line.log.2",
+            "bindings.json",
+            "egress.log",
+        ] {
+            let _ = std::fs::remove_file(self.dir.join(name));
+        }
+        Ok(format!(
+            "{}: removed; its audit log stays in {}",
             self.name,
-            version(&self.state.current),
-            version(&self.state.previous)
-        )
+            self.dir.display()
+        ))
+    }
+}
+
+/// Camera and result rates from the running graph: what has no data input, and what has no data
+/// output.
+fn health(snapshot: &Value, status: &mut Status) {
+    let edges = snapshot["topology"]["edges"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let touches = |node: &str, end: &str| {
+        edges.iter().any(|e| {
+            e["kind"] == "data"
+                && e[end]
+                    .as_str()
+                    .is_some_and(|v| v == node || v.starts_with(&format!("{node}.")))
+        })
+    };
+    let Some(nodes) = snapshot["nodes"].as_object() else {
+        return;
+    };
+    for (id, node) in nodes {
+        let rate = node["window"]["perSecond"].as_f64().unwrap_or(0.0);
+        if !touches(id, "to") {
+            status.source_fps = Some(status.source_fps.unwrap_or(0.0).max(rate));
+        }
+        if !touches(id, "from") {
+            status.result_fps = Some(status.result_fps.unwrap_or(0.0).max(rate));
+        }
+        if let Some(p99) = node["latencyUs"]["p99"].as_f64() {
+            status.p99_us = Some(status.p99_us.unwrap_or(0).max(p99 as u64));
+        }
+        status.deadline_misses += node["deadlineMisses"].as_u64().unwrap_or(0);
     }
 }
 

@@ -19,6 +19,7 @@ pub mod detach;
 pub mod egress;
 pub mod endpoint;
 pub mod feed;
+pub mod local;
 pub mod model;
 pub mod preview;
 pub mod server;

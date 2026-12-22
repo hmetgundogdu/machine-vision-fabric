@@ -13,6 +13,12 @@ fn mvf(dir: &Path, args: &[&str]) -> (bool, String) {
         .env_remove("MVF_PYTHON")
         .env("MVF_DEPLOY_DIR", dir.join("lines"))
         .env("MVF_RUNTIME_DIR", dir.join("run"))
+        // No agent answers to this name, so the command does the work itself.
+        .env(
+            "MVF_AGENT_NAME",
+            format!("mvf-agent-none-{}", std::process::id()),
+        )
+        .env("MVF_AGENT_DIR", dir.join("agent"))
         .output()
         .expect("mvf");
     let text = format!(
@@ -37,7 +43,7 @@ impl Drop for StopOnDrop<'_> {
             return;
         }
         for name in ["line", "first", "second"] {
-            let _ = mvf(self.0, &["deploy", "stop", name]);
+            let _ = mvf(self.0, &["agent", "stop", name]);
         }
     }
 }
@@ -80,10 +86,10 @@ fn a_line_is_installed_updated_and_rolled_back() {
     let one = one.to_str().expect("path");
     let two = two.to_str().expect("path");
 
-    ok(&root, &["deploy", "apply", one]);
-    assert!(ok(&root, &["deploy", "status"]).contains("line: running; version 1.0.0"));
-    ok(&root, &["deploy", "apply", two]);
-    let status = ok(&root, &["deploy", "status", "line"]);
+    ok(&root, &["agent", "add", one]);
+    assert!(ok(&root, &["agent", "status"]).contains("line: running; version 1.0.0"));
+    ok(&root, &["agent", "add", two]);
+    let status = ok(&root, &["agent", "status", "line"]);
     assert!(status.contains("version 2.0.0; previous 1.0.0"), "{status}");
 
     // A version whose node never starts: the one before it runs again.
@@ -93,13 +99,13 @@ fn a_line_is_installed_updated_and_rolled_back() {
         "  bad: { builtin: fault, config: { failStart: true } }\n",
         &[],
     );
-    let (failed, text) = mvf(&root, &["deploy", "apply", broken.to_str().expect("path")]);
+    let (failed, text) = mvf(&root, &["agent", "add", broken.to_str().expect("path")]);
     assert!(!failed, "{text}");
     assert!(
         text.contains("rolled back: 2.0.0 is running again"),
         "{text}"
     );
-    assert!(ok(&root, &["deploy", "status"]).contains("running; version 2.0.0"));
+    assert!(ok(&root, &["agent", "status"]).contains("running; version 2.0.0"));
 
     // A site config that does not fit fails before the running version stops.
     std::fs::write(
@@ -107,14 +113,14 @@ fn a_line_is_installed_updated_and_rolled_back() {
         "nodes: { nobody: { config: { a: 1 } } }\n",
     )
     .expect("site");
-    let (failed, text) = mvf(&root, &["deploy", "apply", one, "--site", "site.yaml"]);
+    let (failed, text) = mvf(&root, &["agent", "add", one, "--site", "site.yaml"]);
     assert!(!failed && text.contains("preflight failed"), "{text}");
-    assert!(ok(&root, &["deploy", "status"]).contains("running; version 2.0.0"));
+    assert!(ok(&root, &["agent", "status"]).contains("running; version 2.0.0"));
 
-    let text = ok(&root, &["deploy", "rollback", "line"]);
+    let text = ok(&root, &["agent", "rollback", "line"]);
     assert!(text.contains("1.0.0 running"), "{text}");
-    ok(&root, &["deploy", "stop", "line"]);
-    assert!(ok(&root, &["deploy", "status"]).contains("stopped; version 1.0.0"));
+    ok(&root, &["agent", "stop", "line"]);
+    assert!(ok(&root, &["agent", "status"]).contains("stopped; version 1.0.0"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -168,7 +174,7 @@ fn a_changed_byte_and_an_untrusted_signer_are_refused() {
     );
     gz.write_all(&tar).expect("gzip");
     gz.finish().expect("finish");
-    let (accepted, text) = mvf(&root, &["deploy", "apply", changed.to_str().expect("path")]);
+    let (accepted, text) = mvf(&root, &["agent", "add", changed.to_str().expect("path")]);
     assert!(
         !accepted && text.contains("does not match its digest"),
         "{text}"
@@ -177,9 +183,9 @@ fn a_changed_byte_and_an_untrusted_signer_are_refused() {
     // A copy cut short, as by an interrupted download, installs nothing.
     let bytes = std::fs::read(&file).expect("read");
     std::fs::write(&changed, &bytes[..bytes.len() / 2]).expect("cut");
-    let (accepted, text) = mvf(&root, &["deploy", "apply", changed.to_str().expect("path")]);
+    let (accepted, text) = mvf(&root, &["agent", "add", changed.to_str().expect("path")]);
     assert!(!accepted && text.contains("damaged"), "{text}");
-    assert!(ok(&root, &["deploy", "status"]).contains("no lines"));
+    assert!(ok(&root, &["agent", "status"]).contains("no lines"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -215,16 +221,16 @@ fn python_bundles_with_different_packages_run_side_by_side() {
         );
         // The source goes away: the bundle carries everything.
         std::fs::remove_dir_all(root.join(name)).expect("remove");
-        ok(&root, &["deploy", "apply", file.to_str().expect("path")]);
+        ok(&root, &["agent", "add", file.to_str().expect("path")]);
     }
-    let status = ok(&root, &["deploy", "status"]);
+    let status = ok(&root, &["agent", "status"]);
     assert_eq!(
         status.matches("running; version 1.0.0").count(),
         2,
         "{status}"
     );
     for name in ["first", "second"] {
-        ok(&root, &["deploy", "stop", name]);
+        ok(&root, &["agent", "stop", name]);
     }
     let _ = std::fs::remove_dir_all(&root);
 }
