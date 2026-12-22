@@ -20,6 +20,8 @@ wrote, `remove` drops it, and a later `add` under the same name replaces it.
 
 ## The service
 
+Problems met on real Windows line PCs: [what goes wrong](windows.md).
+
 | | Windows | Linux |
 |---|---|---|
 | Runs as | service `mvf-agent`, `NT AUTHORITY\LocalService` | systemd unit, user `mvf` |
