@@ -8,12 +8,15 @@
 
 mod agent;
 mod bundle;
+mod collect;
 mod line;
 mod manage;
 mod new;
 mod project;
 mod pyenv;
+mod remote;
 mod service;
+mod settings;
 mod tui;
 mod volume;
 
@@ -173,6 +176,8 @@ enum Command {
     Bundle(bundle::BundleArgs),
     /// Install, start, update and roll back the lines of this PC; `install` makes it a service.
     Agent {
+        #[command(flatten)]
+        target: agent::Target,
         #[command(subcommand)]
         command: agent::AgentCommand,
     },
@@ -250,7 +255,7 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(2, e),
         },
-        Command::Agent { command } => agent::run(command),
+        Command::Agent { target, command } => agent::run(command, &target),
         Command::Host => host(),
         Command::Volume { storage, command } => volume::run(
             &storage
@@ -998,17 +1003,6 @@ fn run(
                             (true, n) => format!("signed by {n} trusted signer(s) only"),
                         }
                     );
-                    if let (Some(project), Some(dir)) = (&args.project, &services.package_dir)
-                        && let Some(published) = &project.egress
-                    {
-                        match project::gateway(published, dir, server.endpoint()) {
-                            Ok(_) => {
-                                eprintln!("  live stream: {}", published.listen.join("  "));
-                            }
-                            // The line is what matters; it goes on without viewers.
-                            Err(why) => eprintln!("warning: {why}"),
-                        }
-                    }
                     let tap = mvf_management::Tap::new(
                         feed.clone(),
                         engine.graph().nodes.iter().map(|n| n.id.clone()),

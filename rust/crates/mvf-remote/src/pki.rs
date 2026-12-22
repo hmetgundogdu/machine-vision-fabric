@@ -1,12 +1,5 @@
-//! A small private certificate authority for the relay: one CA, one server certificate, and a
-//! client certificate per operator. Every key is ECDSA P-256 and written mode 0600.
-//!
-//! ```text
-//! <dir>/ca.pem  ca.key          the CA (keep ca.key offline in production; `issue` needs it)
-//! <dir>/server.pem server.key   the relay's identity (names given at `init`)
-//! <dir>/clients/<name>.pem .key one per operator or tool
-//! <dir>/access.json             who may connect, with which role; revoked fingerprints
-//! ```
+//! A small private certificate authority: one CA, one agent certificate, and a client certificate
+//! per operator (`mvf agent pki`). Every key is ECDSA P-256 and written mode 0600.
 
 use std::path::{Path, PathBuf};
 
@@ -78,8 +71,7 @@ pub fn init(dir: &Path, hosts: &[String]) -> std::io::Result<()> {
     let issuer = Issuer::new(ca, ca_key);
     let key = KeyPair::generate().map_err(err)?;
     let mut p = CertificateParams::new(hosts.to_vec()).map_err(err)?;
-    p.distinguished_name
-        .push(DnType::CommonName, "mvf-remote relay");
+    p.distinguished_name.push(DnType::CommonName, "mvf agent");
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     p.not_before = now - Duration::minutes(5);
     p.not_after = now + Duration::days(397);

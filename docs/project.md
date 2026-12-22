@@ -63,9 +63,8 @@ The same lines express the rest:
 ```yaml
 volumes: [ { name: results, type: persistent } ]
 run: { maxCycles: 100 }
-egress:                                   # a live stream; nothing is published without this
-  nodes: [camera, inspect]                # whose outputs may leave; every node's state does
-  listen: ["ws://127.0.0.1:8091"]
+egress:                                   # outputs a run may publish to local readers
+  nodes: [camera, inspect]
 ```
 
 `mvf run` also takes a pipeline file (`kind: Pipeline`), the typed form this file compiles to.

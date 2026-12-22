@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::line::{self, Line, LineLimits};
-use super::service;
+use super::settings::{self, Settings};
+use super::{collect, remote, service};
 
 /// The name of the agent's local endpoint.
 const ENDPOINT: &str = "mvf-agent";
@@ -58,6 +59,61 @@ pub struct AddArgs {
     /// Most disk the line may use (default 4096).
     #[arg(long)]
     pub disk_quota_mib: Option<u64>,
+    /// Install now, activate at this time (seconds since the epoch), or with `+SECONDS` from now.
+    #[arg(long)]
+    pub at: Option<String>,
+}
+
+/// Which PC a command is for.
+#[derive(Debug, Args, Default, Clone)]
+pub struct Target {
+    /// Another PC's agent (`host[:port]`); without it, this PC.
+    #[arg(long, global = true)]
+    pub host: Option<String>,
+    /// Certificates for `--host` (default `~/.mvf/pki`).
+    #[arg(long, global = true)]
+    pub pki: Option<PathBuf>,
+    /// The client certificate to show (`mvf agent pki issue`).
+    #[arg(long = "as", global = true, default_value = "operator")]
+    pub identity: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PkiCommand {
+    /// Make a certificate authority and the certificate of an agent reached as `--name`.
+    Init {
+        directory: PathBuf,
+        #[arg(long = "name", required = true)]
+        names: Vec<String>,
+    },
+    /// Make a client certificate and admit it with a role.
+    Issue {
+        directory: PathBuf,
+        client: String,
+        #[arg(long, value_parser = ["observer", "operator"])]
+        role: String,
+        #[arg(long, default_value_t = 397)]
+        days: i64,
+    },
+    /// Refuse a client from now on.
+    Revoke { directory: PathBuf, client: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Config, which fields apply live, and who changed what.
+    Get { name: String },
+    /// Change one field: `node.field value` (the value is JSON; a bare word is a string).
+    Set {
+        name: String,
+        field: String,
+        value: String,
+        /// Write-only: never shown again.
+        #[arg(long)]
+        secret: bool,
+    },
+    /// Undo the last change.
+    Revert { name: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -103,6 +159,22 @@ pub enum AgentCommand {
     Rollback { name: String },
     /// Uninstall a line. Its persistent volumes are kept.
     Remove { name: String },
+    /// Read, change and revert a line's config.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// Activate a version that was added with `--at`, now.
+    Activate { name: String },
+    /// Metrics of every line, in Prometheus format.
+    Metrics,
+    /// Copy the live stream of a line to stdout (`protocol/egress-v2.md`).
+    Watch { name: String },
+    /// Certificates for remote access.
+    Pki {
+        #[command(subcommand)]
+        command: PkiCommand,
+    },
 }
 
 /// What a command asks of whoever owns the lines.
@@ -127,7 +199,28 @@ pub enum Request {
         trust: Vec<String>,
         start: bool,
         limits: LineLimits,
+        #[serde(default)]
+        at_ms: Option<u64>,
     },
+    ConfigGet {
+        name: String,
+    },
+    ConfigSet {
+        name: String,
+        node: String,
+        field: String,
+        value: Value,
+        secret: bool,
+        who: String,
+    },
+    ConfigRevert {
+        name: String,
+        who: String,
+    },
+    Activate {
+        name: String,
+    },
+    Metrics,
     Start {
         name: String,
     },
@@ -201,6 +294,7 @@ pub fn execute(request: Request) -> Result<String, String> {
             mut trust,
             start,
             limits,
+            at_ms,
         } => {
             let file = incoming(&upload)?;
             if let Some(signature) = signature {
@@ -218,13 +312,40 @@ pub fn execute(request: Request) -> Result<String, String> {
             };
             let mut line = Line::open(&name)?;
             let _lock = line.lock()?;
-            let result = line.apply(&file, site.as_deref(), &trust, start, limits);
+            let result = line.apply(&file, site.as_deref(), &trust, start, limits, at_ms);
             if result.is_ok() {
                 let _ = std::fs::remove_file(super::bundle::signature_of(&file));
                 let _ = std::fs::remove_file(&file);
             }
             result
         }
+        Request::ConfigGet { name } => Line::installed(&name)?.config(),
+        Request::ConfigSet {
+            name,
+            node,
+            field,
+            value,
+            secret,
+            who,
+        } => {
+            let mut line = Line::installed(&name)?;
+            let _lock = line.lock()?;
+            line.reload()?;
+            line.set_config(&node, &field, value, secret, &who)
+        }
+        Request::ConfigRevert { name, who } => {
+            let mut line = Line::installed(&name)?;
+            let _lock = line.lock()?;
+            line.reload()?;
+            line.revert_config(&who)
+        }
+        Request::Activate { name } => {
+            let mut line = Line::installed(&name)?;
+            let _lock = line.lock()?;
+            line.reload()?;
+            line.activate_pending()
+        }
+        Request::Metrics => Ok(metrics()),
         Request::Start { name } => {
             let mut line = Line::installed(&name)?;
             let _lock = line.lock()?;
@@ -284,6 +405,117 @@ pub fn execute(request: Request) -> Result<String, String> {
     }
 }
 
+/// Every line's health in Prometheus text format.
+fn metrics() -> String {
+    let mut out = String::from(
+        "# TYPE mvf_line_up gauge\n# TYPE mvf_camera_fps gauge\n# TYPE mvf_result_fps gauge\n# TYPE mvf_latency_p99_seconds gauge\n# TYPE mvf_deadline_misses_total counter\n# TYPE mvf_line_disk_bytes gauge\n# TYPE mvf_collect_dropped_total counter\n",
+    );
+    for name in line::names() {
+        let Ok(line) = Line::installed(&name) else {
+            continue;
+        };
+        let s = line.status();
+        let labels = format!(
+            "{{line=\"{name}\",version=\"{}\",config=\"{}\"}}",
+            s.version.as_deref().unwrap_or(""),
+            s.config_version
+        );
+        let mut add = |metric: &str, value: f64| {
+            out.push_str(&format!("{metric}{labels} {value}\n"));
+        };
+        add("mvf_line_up", f64::from(u8::from(s.state == "running")));
+        add("mvf_camera_fps", s.source_fps.unwrap_or(0.0));
+        add("mvf_result_fps", s.result_fps.unwrap_or(0.0));
+        add(
+            "mvf_latency_p99_seconds",
+            s.p99_us.unwrap_or(0) as f64 / 1e6,
+        );
+        add("mvf_deadline_misses_total", s.deadline_misses as f64);
+        add("mvf_line_disk_bytes", (s.disk_mib * 1024 * 1024) as f64);
+    }
+    out.push_str(&format!(
+        "mvf_collect_dropped_total {}\n",
+        collect::DROPPED.load(std::sync::atomic::Ordering::Relaxed)
+    ));
+    out
+}
+
+/// `GET /metrics` over plain HTTP.
+fn serve_metrics(address: &str) -> std::io::Result<()> {
+    let listener = std::net::TcpListener::bind(address)?;
+    for connection in listener.incoming() {
+        let Ok(mut connection) = connection else {
+            continue;
+        };
+        let _ = connection.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut head = [0u8; 1024];
+        let n = std::io::Read::read(&mut connection, &mut head).unwrap_or(0);
+        let (status, body) = if head[..n].starts_with(b"GET /metrics") {
+            ("200 OK", metrics())
+        } else {
+            ("404 Not Found", String::new())
+        };
+        let _ = write!(
+            connection,
+            "HTTP/1.1 {status}\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    }
+    Ok(())
+}
+
+/// Activates what waits for its time, and follows the lines whose results are collected.
+fn scheduled(settings: &Settings, followed: &Arc<Mutex<BTreeMap<String, ()>>>) {
+    for name in line::names() {
+        let Ok(mut line) = Line::installed(&name) else {
+            continue;
+        };
+        if line
+            .state
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.1 <= line::now_ms())
+        {
+            std::thread::spawn(move || {
+                if let Ok(_lock) = line.lock()
+                    && line.reload().is_ok()
+                    && line.state.pending.is_some()
+                {
+                    match line.activate_pending() {
+                        Ok(text) => eprintln!("{text}"),
+                        Err(why) => eprintln!("{why}"),
+                    }
+                }
+            });
+        }
+    }
+    let Some(collect) = &settings.collect else {
+        return;
+    };
+    for name in collect.lines.keys() {
+        if followed
+            .lock()
+            .map_or(true, |mut f| f.insert(name.clone(), ()).is_some())
+        {
+            continue;
+        }
+        let (name, settings, collect, followed) = (
+            name.clone(),
+            settings.clone(),
+            collect.clone(),
+            followed.clone(),
+        );
+        std::thread::spawn(move || {
+            // Ends when the line stops; the next round follows it again.
+            let _ = collect::follow(&name, &settings, &collect);
+            std::thread::sleep(Duration::from_secs(1));
+            if let Ok(mut f) = followed.lock() {
+                f.remove(&name);
+            }
+        });
+    }
+}
+
 /// Answers one request as the reply document of the local and remote endpoints.
 pub fn answer(request: Value) -> Value {
     match serde_json::from_value(request)
@@ -319,26 +551,86 @@ fn endpoint() -> String {
     }
 }
 
-/// Sends a request to the agent, or does it here when none runs.
-fn dispatch(request: &Request) -> Result<String, String> {
-    let value = serde_json::to_value(request).map_err(|e| e.to_string())?;
-    let reply = match local::call(&endpoint(), &value) {
-        Ok(reply) => reply,
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            answer(value)
+/// Sends a request to the agent of this PC, or does it here when none runs; with `--host`, to
+/// that PC's agent.
+struct Door {
+    remote: Option<remote::Remote>,
+}
+
+impl Door {
+    fn open(target: &Target) -> Result<Self, String> {
+        let remote = match &target.host {
+            None => None,
+            Some(host) => {
+                let pki = target
+                    .pki
+                    .clone()
+                    .unwrap_or_else(|| line::home().join(".mvf").join("pki"));
+                Some(remote::Remote::connect(host, &pki, &target.identity)?)
+            }
+        };
+        Ok(Self { remote })
+    }
+
+    fn send(&self, request: &Request) -> Result<String, String> {
+        let mut value = serde_json::to_value(request).map_err(|e| e.to_string())?;
+        let reply = match &self.remote {
+            Some(remote) => {
+                // Sent again after a lost reply, the same command is not run twice.
+                value["id-once"] = json!(format!("{}-{}", std::process::id(), line::now_ms()));
+                remote.call(&value)?
+            }
+            None => match local::call(&endpoint(), &value) {
+                Ok(reply) => reply,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    answer(value)
+                }
+                Err(e) => return Err(format!("the agent at {}: {e}", endpoint())),
+            },
+        };
+        let text = reply["text"].as_str().unwrap_or_default().to_string();
+        if reply["ok"] == true {
+            Ok(text)
+        } else {
+            Err(text)
         }
-        Err(e) => return Err(format!("the agent at {}: {e}", endpoint())),
-    };
-    let text = reply["text"].as_str().unwrap_or_default().to_string();
-    if reply["ok"] == true {
-        Ok(text)
-    } else {
-        Err(text)
+    }
+}
+
+fn pki(command: PkiCommand) -> Result<String, String> {
+    let failed = |e: std::io::Error| e.to_string();
+    match command {
+        PkiCommand::Init { directory, names } => {
+            mvf_remote::pki::init(&directory, &names).map_err(failed)?;
+            Ok(format!(
+                "{}: CA and agent certificate; keep ca.key off the edge PC",
+                directory.display()
+            ))
+        }
+        PkiCommand::Issue {
+            directory,
+            client,
+            role,
+            days,
+        } => {
+            let role = mvf_management::Role::parse(&role).ok_or("unknown role")?;
+            let (from, to) = mvf_remote::pki::validity(days);
+            let issued = mvf_remote::pki::issue(&directory, &client, Some(role), from, to)
+                .map_err(failed)?;
+            Ok(format!("{} {}", issued.cert.display(), issued.fingerprint))
+        }
+        PkiCommand::Revoke { directory, client } => {
+            let file = directory.join("access.json");
+            let mut list = mvf_remote::AccessList::load(&file).map_err(failed)?;
+            let n = list.revoke(&client);
+            list.save(&file).map_err(failed)?;
+            Ok(format!("{n} certificate(s) revoked"))
+        }
     }
 }
 
@@ -365,6 +657,17 @@ pub fn upload(
     Ok(id)
 }
 
+fn parse_time(text: &str) -> Result<u64, String> {
+    let seconds = |s: &str| {
+        s.parse::<u64>()
+            .map_err(|_| format!("--at {text}: seconds since the epoch, or +SECONDS"))
+    };
+    Ok(match text.strip_prefix('+') {
+        Some(later) => line::now_ms() + seconds(later)? * 1000,
+        None => seconds(text)? * 1000,
+    })
+}
+
 /// The request that installs what `args` names, once it has been sent.
 pub fn add_request(
     args: &AddArgs,
@@ -388,6 +691,7 @@ pub fn add_request(
         site: args.site.as_deref().map(read).transpose()?,
         trust,
         start: !args.no_start,
+        at_ms: args.at.as_deref().map(parse_time).transpose()?,
         limits: LineLimits {
             memory_mib: args.memory_mib,
             cpus: args.cpus,
@@ -457,10 +761,34 @@ pub fn serve() -> Result<(), String> {
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     let name = endpoint_name();
     let dir = if cfg!(windows) { root } else { socket_dir() };
-    std::thread::spawn(|| {
+    let settings = settings::load()?;
+    if let Some(address) = settings.listen.clone() {
+        let pki = settings
+            .pki
+            .clone()
+            .ok_or("`listen` needs `pki` in agent.json")?;
+        std::thread::spawn(move || {
+            if let Err(e) = remote::serve(&address, &pki) {
+                eprintln!("remote endpoint: {e}");
+            }
+        });
+    }
+    if let Some(address) = settings.metrics.clone() {
+        std::thread::spawn(move || {
+            if let Err(e) = serve_metrics(&address) {
+                eprintln!("metrics on {address}: {e}");
+            }
+        });
+    }
+    if let Some(collect) = settings.collect.clone() {
+        std::thread::spawn(move || collect::upload_loop(collect));
+    }
+    std::thread::spawn(move || {
         let busy = Arc::new(Mutex::new(BTreeMap::new()));
+        let followed = Arc::new(Mutex::new(BTreeMap::new()));
         loop {
             supervise(&busy);
+            scheduled(&settings, &followed);
             std::thread::sleep(Duration::from_secs(1));
         }
     });
@@ -472,14 +800,26 @@ pub fn serve() -> Result<(), String> {
     local::serve(&dir, &name, Arc::new(answer)).map_err(|e| format!("{}: {e}", endpoint()))
 }
 
-fn run_command(command: AgentCommand) -> Result<String, String> {
+fn run_command(command: AgentCommand, target: &Target) -> Result<String, String> {
     let request = match command {
         AgentCommand::Install { trust_signer } => return service::install(&trust_signer),
         AgentCommand::Uninstall => return service::uninstall(),
         AgentCommand::Run { service: managed } => {
             return if managed { service::run() } else { serve() }.map(|()| String::new());
         }
-        AgentCommand::Add(args) => add_request(&args, &dispatch)?,
+        AgentCommand::Pki { command } => return pki(command),
+        AgentCommand::Watch { name } => {
+            let door = Door::open(target)?;
+            let remote = door.remote.ok_or("`watch` needs --host")?;
+            return remote
+                .watch(&name, &mut std::io::stdout())
+                .map(|()| String::new());
+        }
+        AgentCommand::Add(args) => {
+            let door = Door::open(target)?;
+            let request = add_request(&args, &|r| door.send(r))?;
+            return door.send(&request);
+        }
         AgentCommand::Start { name } => Request::Start { name },
         AgentCommand::Stop { name, all } => {
             if name.is_none() && !all {
@@ -491,14 +831,43 @@ fn run_command(command: AgentCommand) -> Result<String, String> {
         AgentCommand::Logs { name, tail } => Request::Logs { name, tail },
         AgentCommand::Rollback { name } => Request::Rollback { name },
         AgentCommand::Remove { name } => Request::Remove { name },
+        AgentCommand::Activate { name } => Request::Activate { name },
+        AgentCommand::Metrics => Request::Metrics,
+        AgentCommand::Config { command } => match command {
+            ConfigCommand::Get { name } => Request::ConfigGet { name },
+            ConfigCommand::Revert { name } => Request::ConfigRevert {
+                name,
+                who: "local".into(),
+            },
+            ConfigCommand::Set {
+                name,
+                field,
+                value,
+                secret,
+            } => {
+                let (node, field) = field
+                    .split_once('.')
+                    .ok_or("write the field as node.field")?;
+                Request::ConfigSet {
+                    name,
+                    node: node.into(),
+                    field: field.into(),
+                    value: serde_json::from_str(&value).unwrap_or(Value::String(value)),
+                    secret,
+                    who: "local".into(),
+                }
+            }
+        },
     };
-    dispatch(&request)
+    Door::open(target)?.send(&request)
 }
 
-pub fn run(command: AgentCommand) -> ExitCode {
-    match run_command(command) {
+pub fn run(command: AgentCommand, target: &Target) -> ExitCode {
+    match run_command(command, target) {
         Ok(text) => {
-            println!("{text}");
+            if !text.is_empty() {
+                println!("{text}");
+            }
             ExitCode::SUCCESS
         }
         Err(e) => super::fail(1, e),
