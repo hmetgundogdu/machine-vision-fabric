@@ -40,6 +40,24 @@ struct File {
     /// Who may watch. Nothing is published without it.
     #[serde(default)]
     egress: Option<Egress>,
+    /// What the host must have (driver, …); written into the bundle.
+    #[serde(default)]
+    requires: BTreeMap<String, String>,
+}
+
+/// A device's own config, outside the bundle: `nodes.<node>.config`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Site {
+    #[serde(default)]
+    nodes: BTreeMap<String, SiteNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteNode {
+    #[serde(default)]
+    config: Map<String, Value>,
 }
 
 /// The `egress` section.
@@ -91,6 +109,14 @@ pub struct Compiled {
     pub node_env: BTreeMap<String, NodeEnv>,
     /// The `egress` section.
     pub egress: Option<Egress>,
+    /// The project's version.
+    pub version: String,
+    /// The `requires` section.
+    pub requires: BTreeMap<String, String>,
+    /// Entry point of every node with a `path`, relative to the project.
+    pub entries: BTreeMap<String, String>,
+    /// How long the line may take to become ready.
+    pub ready_seconds: u64,
 }
 
 /// Whether `path` names a project (a directory, or an `mvf.yaml`) rather than a pipeline file.
@@ -241,6 +267,7 @@ struct Builder<'a> {
     report: Report<'a>,
     contracts: BTreeMap<String, (String, NodeContract)>,
     node_env: BTreeMap<String, NodeEnv>,
+    entries: BTreeMap<String, String>,
     /// The interpreter and SDK, looked for once.
     python: Option<Result<(OsString, PathBuf), String>>,
 }
@@ -363,6 +390,8 @@ impl Builder<'_> {
                 self.contracts
                     .insert(id.to_string(), (source, contract.clone()));
                 self.node_env.insert(id.to_string(), env);
+                self.entries
+                    .insert(id.to_string(), format!("{path}/{entry}"));
                 Some(contract)
             }
             Err(e) => {
@@ -589,16 +618,40 @@ fn connect(nodes: &BTreeMap<String, Node>, from: &str, to: &str) -> Result<Edge,
     })
 }
 
+/// Puts the device's config over the project's. The result is checked like any config.
+fn overlay(project: &mut File, site: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(site).map_err(|e| format!("{}: {e}", site.display()))?;
+    let parsed: Site = yaml::from_str(&text, &yaml::YamlLimits::default())
+        .map_err(|e| format!("{}: {e}", site.display()))?;
+    let known = project.nodes.keys().cloned().collect::<Vec<_>>().join(", ");
+    for (id, node) in parsed.nodes {
+        let spec = project.nodes.get_mut(&id).ok_or_else(|| {
+            let line = yaml::line_of(&text, &["nodes", &id]).unwrap_or(1);
+            format!(
+                "{}:{line}: the project has no node `{id}`; the nodes are: {known}",
+                site.display()
+            )
+        })?;
+        if let Value::Object(config) = spec.entry("config").or_insert_with(|| json!({})) {
+            config.extend(node.config);
+        }
+    }
+    Ok(())
+}
+
 /// Reads, prepares and validates the project of `file`.
-pub fn compile(file: &Path) -> Result<Compiled, String> {
+pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
     let text = std::fs::read_to_string(file).map_err(|e| {
         format!(
             "{}: {e}\nrun this in a project directory, or make one with `mvf new <name>`",
             file.display()
         )
     })?;
-    let parsed: File = yaml::from_str(&text, &yaml::YamlLimits::default())
+    let mut parsed: File = yaml::from_str(&text, &yaml::YamlLimits::default())
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Some(site) = site {
+        overlay(&mut parsed, site)?;
+    }
     let parent = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -615,6 +668,7 @@ pub fn compile(file: &Path) -> Result<Compiled, String> {
         },
         contracts: BTreeMap::new(),
         node_env: BTreeMap::new(),
+        entries: BTreeMap::new(),
         python: None,
     };
     let (specs, nodes) = builder.nodes();
@@ -704,11 +758,21 @@ pub fn compile(file: &Path) -> Result<Compiled, String> {
         }
         builder.report.done()?;
     }
+    let ready_ms: u64 = resolver
+        .contracts
+        .values()
+        .map(|(_, c)| c.spec.lifecycle.readiness_timeout_ms)
+        .sum();
+    let (node_env, entries) = (builder.node_env, builder.entries);
     Ok(Compiled {
         pipeline,
         resolver,
-        node_env: builder.node_env,
+        node_env,
         egress: parsed.egress,
+        version: parsed.version,
+        requires: parsed.requires,
+        entries,
+        ready_seconds: ready_ms / 1000 + 30,
     })
 }
 

@@ -89,15 +89,19 @@ fn run(command: &mut Command, what: &str) -> Result<Vec<u8>, String> {
     ))
 }
 
-/// The interpreter for `project`: `MVF_PYTHON`, the one the project carries, or the pinned build in
-/// the user's cache, downloaded and verified once.
+/// The interpreter a bundled project carries.
+pub fn carried(project: &Path) -> Option<PathBuf> {
+    Some(executable(&project.join(".mvf"))).filter(|p| p.is_file())
+}
+
+/// The interpreter for `project`: the one it carries, `MVF_PYTHON`, or the pinned build in the
+/// user's cache, downloaded and verified once.
 pub fn interpreter(project: &Path) -> Result<OsString, String> {
+    if let Some(python) = carried(project) {
+        return Ok(python.into());
+    }
     if let Some(python) = std::env::var_os("MVF_PYTHON") {
         return Ok(python);
-    }
-    let carried = executable(&project.join(".mvf"));
-    if carried.is_file() {
-        return Ok(carried.into());
     }
     let (target, sha256) = BUILD.ok_or(
         "no Python build is pinned for this platform; set MVF_PYTHON to a Python 3.11 or newer",
@@ -214,7 +218,11 @@ pub fn prepare(python: &OsString, node: &Path, env: &Path) -> Result<Option<Path
         .ok()
         .filter(|l| l.lines().next() == Some(header.as_str()));
     let marker = env.join("installed");
-    if lock.is_some() && std::fs::read_to_string(&marker).ok() == lock && site.is_dir() {
+    let installed = |lock: &str| format!("{lock}# for {}\n", python.to_string_lossy());
+    if let Some(lock) = &lock
+        && std::fs::read_to_string(&marker).ok() == Some(installed(lock))
+        && site.is_dir()
+    {
         return Ok(Some(site));
     }
     let _ = std::fs::remove_file(&marker);
@@ -261,6 +269,6 @@ pub fn prepare(python: &OsString, node: &Path, env: &Path) -> Result<Option<Path
             lock
         }
     };
-    std::fs::write(&marker, lock).map_err(|e| format!("{}: {e}", marker.display()))?;
+    std::fs::write(&marker, installed(&lock)).map_err(|e| format!("{}: {e}", marker.display()))?;
     Ok(Some(site))
 }
