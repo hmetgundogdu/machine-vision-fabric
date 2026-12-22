@@ -285,7 +285,7 @@ fn contract_of(id: &str, version: &str, d: &Declaration, runtime: &str, entry: &
         "metadata": { "id": id, "version": version },
         "spec": {
             "ports": ports,
-            "artifacts": [ { "backend": "worker", "runtime": runtime, "entry": entry, "protocol": 1 } ],
+            "artifacts": [ { "backend": "worker", "runtime": runtime, "entry": entry } ],
             "lifecycle": { "readinessTimeoutMs": 60000 },
         },
     })

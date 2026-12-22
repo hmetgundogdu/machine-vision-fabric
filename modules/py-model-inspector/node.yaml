@@ -14,7 +14,7 @@ spec:
     outputs:
       - { name: result, channel: data, type: json }
   artifacts:
-    - { backend: worker, runtime: python, entry: inspector.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: inspector.py }
   isolation:
     minimum: process
   lifecycle:

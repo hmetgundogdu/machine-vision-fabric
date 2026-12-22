@@ -1,13 +1,11 @@
 # MVF worker protocol (control plane)
 
-Language-agnostic contract between the engine (parent) and an out-of-process module
-(child), spoken over the child's **stdio** — local only, **no network**. Presentation (windows,
-input) is a separate shared-memory format: [`display-surface.md`](display-surface.md) (#30).
-Observing a running runtime (management, #33) is another separate protocol:
+Language-agnostic contract between the engine (parent) and a node program (child), spoken over the
+child's **stdio**: local only, **no network**. This page says what the messages mean; how they are
+framed on the pipes is in [`worker-v2.md`](worker-v2.md). The JSON below is how the SDKs hand each
+message to node code, not what travels. Presentation (windows, input) is a separate shared-memory
+format: [`display-surface.md`](display-surface.md). Observing a running runtime is another protocol:
 [`management-v1.md`](management-v1.md).
-**v2** (#32) replaces these JSON lines with binary frames on the same pipes when both sides speak
-it: [`worker-v2.md`](worker-v2.md). This document remains the v1 reference and the fallback. One JSON object
-per line (newline-delimited). Targets: Python, Node.js, .NET.
 
 Payload bytes are NOT part of this contract — they live in the **shared-memory data plane**. The
 engine sets the child's `MVF_ARENA_PATH` env var to a memory-mapped file; a payload's `shm` handle
@@ -20,7 +18,7 @@ engine sets the child's `MVF_ARENA_PATH` env var to a memory-mapped file; a payl
 
 Child → engine, on start (handshake). Ready immediately (no warmup):
 ```json
-{"type":"hello","protocol":1,"moduleId":"py.brightness-classifier","capability":"classifier"}
+{"type":"hello","protocol":2,"moduleId":"py.brightness-classifier","capability":"classifier"}
 ```
 
 Child → engine, when the module warms up asynchronously (loads a model, connects a device): the
@@ -28,7 +26,7 @@ Child → engine, when the module warms up asynchronously (loads a model, connec
 The engine waits for `ready` bounded by its **startup budget** — a slow warmup is a *startup* concern,
 not a liveness failure, so it must not be mistaken for a hang. Absent/`true` `ready` = ready now.
 ```json
-{"type":"hello","protocol":1,"moduleId":"py.warmup-classifier","capability":"classifier","ready":false}
+{"type":"hello","protocol":2,"moduleId":"py.warmup-classifier","capability":"classifier","ready":false}
 {"type":"ready","moduleId":"py.warmup-classifier"}
 ```
 
@@ -37,7 +35,7 @@ this child. Absent or empty = base protocol only. Advertised per child rather th
 `protocol` number so a new capability never breaks an older module, and because the engine must not send
 a message this child would silently ignore. Currently defined: `configure` (see below).
 ```json
-{"type":"hello","protocol":1,"moduleId":"py.rotary-inspect","capability":"processor","features":["configure"]}
+{"type":"hello","protocol":2,"moduleId":"py.rotary-inspect","capability":"processor","features":["configure"]}
 ```
 
 Engine → child, run one node cycle:
@@ -89,7 +87,7 @@ end of the stream:
 {"type":"result","id":1,"exhausted":true}
 ```
 `cameraId` and `sequence` default to the node id and a running count. The Python SDK's `run_source`
-implements it; the .NET engine does not host source workers.
+implements it.
 
 Engine → child, apply the node's config to the **running** module. Sent once after `ready` (before the
 first `execute`) when the node declares a config, and again whenever an operator edits one of its
@@ -144,4 +142,4 @@ Engine → child, shutdown (engine then closes stdin):
   budget elapses; the engine sends no request until then. `log` lines may precede `ready`.
 - The engine only sends a message a child's `features` cover. A child must ignore an unknown message
   type rather than exiting, and must not rely on the engine sending anything it did not advertise.
-- Flush after every line so the parent reads promptly.
+- Flush after every message so the parent reads promptly.

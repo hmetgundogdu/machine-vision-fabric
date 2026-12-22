@@ -11,7 +11,7 @@ spec:
     outputs:
       - { name: frame, channel: data, type: frame }
   artifacts:
-    - { backend: worker, runtime: python, entry: ftp_source.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: ftp_source.py }
   isolation:
     minimum: process
   permissions:

@@ -25,7 +25,6 @@ spec:
     - backend: worker
       runtime: python
       entry: classifier.py            # relative, inside the node package
-      protocol: 1
   execution:
     backend: auto                     # or pin: in-process | worker | wasm | compute
     placement: { target: cpu, fallback: deny }

@@ -225,7 +225,7 @@ fn presenter(base: &Path, version: u8) -> String {
     std::fs::write(
         dir.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.presenter, version: {version}.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: status, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: presenter.py, protocol: 1 }} ]\n  isolation: {{ minimum: process }}\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n  permissions:\n    display: {{ mode: managed-surface, maxWidth: 64, maxHeight: 64 }}\n  presentation: {{ title: Presenter }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: t.presenter, version: {version}.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: status, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: presenter.py }} ]\n  isolation: {{ minimum: process }}\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n  permissions:\n    display: {{ mode: managed-surface, maxWidth: 64, maxHeight: 64 }}\n  presentation: {{ title: Presenter }}\n"
         ),
     )
     .expect("yaml");

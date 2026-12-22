@@ -574,8 +574,6 @@ pub enum Artifact {
         runtime: WorkerRuntime,
         /// Entry script or executable, relative to the contract file.
         entry: String,
-        /// MVF stdio protocol version (only `1` exists).
-        protocol: u32,
         /// Targets this artifact can run on (default `[cpu]`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         targets: Option<Vec<Target>>,

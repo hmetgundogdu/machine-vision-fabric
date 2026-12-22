@@ -1,5 +1,5 @@
 // MVF C++ module SDK implementation. Mirrors src/sdk/python/mvf_sdk/__init__.py:
-// the same control loop (protocol v1 JSON lines, or v2 binary frames when the engine
+// the same control loop (binary frames, protocol v2; the engine
 // offers them), the same 192-byte typed descriptor, the same shared-memory arena
 // addressed by MVF_ARENA_PATH. Little-endian hosts only (x86-64 / arm64), matching
 // the on-wire descriptor and frame layouts.
@@ -188,13 +188,12 @@ void write_descriptor(uint8_t* base, int64_t offset, const Output& out, int64_t 
     std::memcpy(h + kHeaderSize, out.data.data(), static_cast<size_t>(length));
 }
 
-// ---- control channel: v1 JSON lines or v2 binary frames (#32, protocol/worker-v2.md) ----
+// ---- control channel: binary frames (protocol/worker-v2.md) ----
 
-// A request from the engine, whichever protocol carried it.
+// A request from the engine.
 struct Request {
     enum class Type { Execute, Checkpoint, Restore, Shutdown, Invalid };
     Type type = Type::Invalid;
-    json id;              // v1: the request's id as sent, echoed back (null when absent)
     uint64_t rid = 0;     // v2: the correlation id
     int64_t input = -1;   // execute: the input slot; restore: the state slot (-1 = none)
     int64_t out = -1;     // execute/checkpoint: the output slot (-1 = none)
@@ -203,7 +202,7 @@ struct Request {
     std::string problem;  // Invalid: why
 };
 
-// A result, whichever protocol carries it.
+// A result.
 struct Reply {
     enum class Frame { Absent, Dropped, Written };
     Frame frame = Frame::Absent;
@@ -236,105 +235,6 @@ public:
     virtual void state(const Request& req, bool empty) = 0;
     virtual void restored(const Request& req) = 0;
     virtual void log(const std::string& level, const std::string& message) = 0;
-};
-
-// Protocol v1: one JSON object per line on stdin/stdout.
-class V1 final : public Wire {
-public:
-    void hello(const std::string& module_id, const char* capability, bool ready) override {
-        json h = {{"type", "hello"}, {"protocol", 1}, {"moduleId", module_id},
-                  {"capability", capability}};
-        if (!ready) h["ready"] = false;
-        send(h);
-    }
-
-    void ready(const std::string& module_id) override {
-        send({{"type", "ready"}, {"moduleId", module_id}});
-    }
-
-    bool next(Request& req) override {
-        std::string line;
-        while (std::getline(std::cin, line)) {
-            if (line.empty()) continue;
-            json msg = json::parse(line, nullptr, /*allow_exceptions=*/false);
-            if (msg.is_discarded()) continue;
-            const std::string type = msg.value("type", "");
-            req = Request{};
-            req.id = msg.contains("id") ? msg["id"] : json(nullptr);
-            try {
-                if (type == "shutdown") {
-                    req.type = Request::Type::Shutdown;
-                } else if (type == "execute") {
-                    req.type = Request::Type::Execute;
-                    meta_ = msg.contains("frame") ? msg["frame"] : json::object();
-                    req.meta = &meta_;
-                    req.input = shm_offset(meta_);
-                    slot(msg, req);
-                } else if (type == "checkpoint") {
-                    req.type = Request::Type::Checkpoint;
-                    slot(msg, req);
-                } else if (type == "restore") {
-                    req.type = Request::Type::Restore;
-                    req.input = shm_offset(msg);
-                } else {
-                    continue; // a message this module does not handle
-                }
-            } catch (const std::exception& exc) {
-                req.type = Request::Type::Invalid;
-                req.problem = exc.what();
-            }
-            return true;
-        }
-        return false;
-    }
-
-    void result(const Request& req, const Reply& reply) override {
-        json r = {{"type", "result"}, {"id", req.id}};
-        if (reply.frame == Reply::Frame::Dropped) r["frame"] = nullptr;
-        if (reply.frame == Reply::Frame::Written)
-            r["frame"] = {{"shm", {{"offset", reply.offset}}}};
-        if (!reply.classification.is_null()) r["classification"] = reply.classification;
-        if (!reply.value.is_null()) r["value"] = reply.value;
-        send(r);
-    }
-
-    void error(const Request& req, const std::string& message) override {
-        send({{"type", "error"}, {"id", req.id}, {"message", message}});
-    }
-
-    void state(const Request& req, bool empty) override {
-        json s = {{"type", "state"}, {"id", req.id}};
-        if (empty) s["empty"] = true;
-        send(s);
-    }
-
-    void restored(const Request& req) override {
-        send({{"type", "restored"}, {"id", req.id}});
-    }
-
-    void log(const std::string& level, const std::string& message) override {
-        send({{"type", "log"}, {"level", level}, {"message", message}});
-    }
-
-private:
-    static void send(const json& obj) {
-        std::cout << obj.dump() << "\n";
-        std::cout.flush();
-    }
-
-    static int64_t shm_offset(const json& holder) {
-        if (!holder.contains("shm") || !holder["shm"].contains("offset")) return -1;
-        return holder["shm"]["offset"].get<int64_t>();
-    }
-
-    static void slot(const json& msg, Request& req) {
-        if (!msg.contains("out")) return;
-        const json& out = msg["out"];
-        req.out = out.at("offset").get<int64_t>();
-        req.capacity = out.at("capacity").get<int64_t>();
-    }
-
-    json meta_ = json::object();
 };
 
 // Protocol v2: length-prefixed binary frames on the inherited stdio pipes.
@@ -618,18 +518,9 @@ private:
     std::string content_;
 };
 
-// The control channel, chosen on first use: v2 when the engine offers it (MVF_PROTOCOL=2 with its
-// launch token, MVF_SESSION), otherwise v1. A stray MVF_PROTOCOL=2 in the environment of a host that
-// never offers v2 therefore does not switch the module. A log() before the loop starts already uses
-// the right channel.
+// The control channel, taken over from stdio on first use.
 Wire& wire() {
-    static std::unique_ptr<Wire> w = [] () -> std::unique_ptr<Wire> {
-        const char* offer = std::getenv("MVF_PROTOCOL");
-        const char* session = std::getenv("MVF_SESSION");
-        if (offer && std::string_view(offer) == "2" && session && *session)
-            return std::make_unique<V2>();
-        return std::make_unique<V1>();
-    }();
+    static std::unique_ptr<Wire> w = std::make_unique<V2>();
     return *w;
 }
 

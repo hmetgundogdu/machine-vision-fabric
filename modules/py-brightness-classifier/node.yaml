@@ -11,7 +11,7 @@ spec:
     outputs:
       - { name: class, channel: data, type: classification }
   artifacts:
-    - { backend: worker, runtime: python, entry: classifier.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: classifier.py }
   isolation:
     minimum: process
   lifecycle:

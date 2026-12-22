@@ -162,7 +162,7 @@ fn module(dir: &Path, id: &str, script: &str, mounts: &str, extra: &str) {
     std::fs::write(
         m.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: out, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: node.py, protocol: 1 }} ]\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n{extra}  storage:\n    mounts:\n{mounts}"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: out, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: python, entry: node.py }} ]\n  lifecycle: {{ replacement: stateless, readinessTimeoutMs: 10000 }}\n{extra}  storage:\n    mounts:\n{mounts}"
         ),
     )
     .expect("yaml");

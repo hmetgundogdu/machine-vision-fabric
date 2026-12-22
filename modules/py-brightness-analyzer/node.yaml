@@ -13,7 +13,7 @@ spec:
       - { name: class, channel: data, type: classification }
       - { name: meta, channel: data, type: json }
   artifacts:
-    - { backend: worker, runtime: python, entry: analyzer.py, protocol: 1 }
+    - { backend: worker, runtime: python, entry: analyzer.py }
   isolation:
     minimum: process
   lifecycle:

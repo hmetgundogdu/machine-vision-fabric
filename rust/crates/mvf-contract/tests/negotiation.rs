@@ -173,7 +173,7 @@ fn pinned_backend_is_never_substituted() {
 
 fn contract_with(spec_extra: &str, backend: &str) -> Result<NodeContract, ContractError> {
     let artifact = match backend {
-        "worker" => "{ backend: worker, runtime: python, entry: m.py, protocol: 1 }",
+        "worker" => "{ backend: worker, runtime: python, entry: m.py }",
         _ => "{ backend: in-process, builtin: m }",
     };
     parse_contract(&format!(
