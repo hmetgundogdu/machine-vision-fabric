@@ -12,8 +12,9 @@ pub fn spawn_detached(command: &mut Command) -> std::io::Result<Child> {
     {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        std::os::windows::process::CommandExt::creation_flags(command, 0x0000_0008 | 0x0000_0200);
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. A hidden console, not none: with none
+        // (DETACHED_PROCESS) every console program below it, each node, opens a window of its own.
+        std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000 | 0x0000_0200);
         // Windows hands every inheritable handle to a child, whatever its own streams are.
         for handle in [
             std::io::stdin().as_raw_handle(),

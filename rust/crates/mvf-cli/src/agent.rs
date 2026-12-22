@@ -118,19 +118,39 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {
-    /// Install the agent as a service that starts with the system (needs administrator rights).
+    /// Install the agent: as a service that starts with the system (needs administrator rights),
+    /// or with `--user` in this user's session, so that windows the lines open can be seen.
     Install {
         /// Require bundles to be signed by this key (repeatable).
         #[arg(long = "trust-signer")]
         trust_signer: Vec<String>,
+        /// Start at this user's logon, in the background, instead of as a service (Windows).
+        #[arg(long)]
+        user: bool,
+        /// With --user: run with administrator rights (install from an elevated prompt).
+        #[arg(long, requires = "user")]
+        elevated: bool,
+        /// With --user: the account that logs on to this PC (`DOMAIN\\name`), when the prompt
+        /// is another one's.
+        #[arg(long, requires = "user")]
+        account: Option<String>,
     },
-    /// Remove the service. Lines keep running and stay installed.
-    Uninstall,
+    /// Remove the service, or with `--user` the logon start. Lines stay installed.
+    Uninstall {
+        #[arg(long)]
+        user: bool,
+    },
     /// Run the agent in this terminal (what the service runs).
     Run {
         /// Started by the Windows service manager.
         #[arg(long, hide = true)]
         service: bool,
+        /// Without a window (what the logon start runs).
+        #[arg(long, hide = true)]
+        hidden: bool,
+        /// End when standard input closes: the icon process that started it is gone.
+        #[arg(long, hide = true)]
+        attached: bool,
     },
     /// Install a bundle and start it now and after every start of the system.
     Add(Box<AddArgs>),
@@ -812,10 +832,42 @@ pub fn serve() -> Result<(), String> {
 
 fn run_command(command: AgentCommand, target: &Target) -> Result<String, String> {
     let request = match command {
-        AgentCommand::Install { trust_signer } => return service::install(&trust_signer),
-        AgentCommand::Uninstall => return service::uninstall(),
-        AgentCommand::Run { service: managed } => {
-            return if managed { service::run() } else { serve() }.map(|()| String::new());
+        AgentCommand::Install {
+            trust_signer,
+            user,
+            elevated,
+            account,
+        } => {
+            return if user {
+                service::install_user(&trust_signer, elevated, account)
+            } else {
+                service::install(&trust_signer)
+            };
+        }
+        AgentCommand::Uninstall { user } => {
+            return if user {
+                service::uninstall_user()
+            } else {
+                service::uninstall()
+            };
+        }
+        AgentCommand::Run {
+            service: managed,
+            hidden,
+            attached,
+        } => {
+            if attached {
+                std::thread::spawn(|| {
+                    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+                    std::process::exit(0);
+                });
+            }
+            let done = match (managed, hidden) {
+                (true, _) => service::run(),
+                (false, true) => service::run_hidden(),
+                (false, false) => serve(),
+            };
+            return done.map(|()| String::new());
         }
         AgentCommand::Pki { command } => return pki(command),
         AgentCommand::Watch { name } => {

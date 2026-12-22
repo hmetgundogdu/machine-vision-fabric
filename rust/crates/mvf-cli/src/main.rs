@@ -19,6 +19,8 @@ mod remote;
 mod service;
 mod settings;
 mod sync;
+#[cfg(windows)]
+mod tray;
 mod tui;
 mod volume;
 
