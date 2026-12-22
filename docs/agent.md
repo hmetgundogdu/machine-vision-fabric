@@ -15,6 +15,9 @@ Also: `start`, `stop <line>`, `logs <line>`, `rollback <line>`, `remove <line>`,
 Without an installed agent the same commands work on the lines of your own user, which is how to
 try them on a developer PC.
 
+A line whose first install failed stays listed as `failed`, with the reason. `logs` shows what it
+wrote, `remove` drops it, and a later `add` under the same name replaces it.
+
 ## The service
 
 | | Windows | Linux |
