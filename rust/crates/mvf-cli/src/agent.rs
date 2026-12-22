@@ -357,7 +357,7 @@ pub fn execute(request: Request) -> Result<String, String> {
             let names = name.map_or_else(line::names, |n| vec![n]);
             let mut out = Vec::new();
             for name in names {
-                let mut line = Line::installed(&name)?;
+                let mut line = Line::present(&name)?;
                 let _lock = line.lock()?;
                 let was = line.stop()?;
                 out.push(format!(
@@ -371,7 +371,7 @@ pub fn execute(request: Request) -> Result<String, String> {
             let names = name.map_or_else(line::names, |n| vec![n]);
             let mut all = Vec::new();
             for name in names {
-                all.push(Line::installed(&name)?.status());
+                all.push(Line::present(&name)?.status());
             }
             if asked {
                 return serde_json::to_string_pretty(&all).map_err(|e| e.to_string());
@@ -386,7 +386,7 @@ pub fn execute(request: Request) -> Result<String, String> {
             })
         }
         Request::Logs { name, tail } => {
-            let text = std::fs::read(Line::installed(&name)?.log_path()).unwrap_or_default();
+            let text = std::fs::read(Line::present(&name)?.log_path()).unwrap_or_default();
             let text = String::from_utf8_lossy(&text);
             let lines: Vec<&str> = text.lines().collect();
             Ok(lines[lines.len().saturating_sub(tail.min(5000))..].join("\n"))
@@ -398,7 +398,7 @@ pub fn execute(request: Request) -> Result<String, String> {
             line.rollback()
         }
         Request::Remove { name } => {
-            let mut line = Line::installed(&name)?;
+            let mut line = Line::present(&name)?;
             let _lock = line.lock()?;
             line.remove()
         }

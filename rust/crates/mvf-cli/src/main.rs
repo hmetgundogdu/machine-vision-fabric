@@ -328,8 +328,8 @@ fn build(args: &PipelineArgs) -> Result<(), String> {
         }
     }
     .map_err(|e| e.to_string())?;
-    let node_env = args.project.as_ref().map(|p| &p.node_env);
-    Engine::build(graph, &backends_for(node_env), &services)
+    let registry = backends_of(args, &graph);
+    Engine::build(graph, &registry, &services)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -448,19 +448,37 @@ fn gpu_context() -> Option<mvf_compute::GpuContext> {
 /// hardware adapter exists (`MVF_DISABLE_GPU=1` turns it off); the host
 /// when `runc`/`crun` is installed (images from `MVF_STORE`, state under `~/.mvf/state`).
 fn host_backends() -> BackendRegistry {
-    backends_for(None)
+    backends_for(None, true)
+}
+
+fn uses_compute(graph: &mvf_graph::Graph) -> bool {
+    graph.nodes.iter().any(|n| {
+        let artifacts = &n.contract.spec.artifacts;
+        artifacts
+            .iter()
+            .any(|a| a.backend() == mvf_contract::BackendKind::Compute)
+    })
+}
+
+/// The backends of one run. Looking for a GPU loads its driver, and a broken one can take the
+/// process down, so a project that has no compute node never looks. A pipeline file still does: a
+/// live replacement may bring a compute node in.
+fn backends_of(args: &PipelineArgs, graph: &mvf_graph::Graph) -> BackendRegistry {
+    let node_env = args.project.as_ref().map(|p| &p.node_env);
+    backends_for(node_env, args.project.is_none() || uses_compute(graph))
 }
 
 /// [`host_backends`], with each project node in its own environment.
 fn backends_for(
     node_env: Option<&std::collections::BTreeMap<String, mvf_worker::NodeEnv>>,
+    gpu_wanted: bool,
 ) -> BackendRegistry {
     let mut worker = WorkerBackend::from_env();
     for (id, env) in node_env.into_iter().flatten() {
         worker = worker.with_node_env(id, env.clone());
     }
     let mut registry = default_backends().with(worker);
-    if let Some(gpu) = gpu_context() {
+    if gpu_wanted && let Some(gpu) = gpu_context() {
         registry = registry.with(mvf_compute::ComputeBackend::new(gpu));
     }
     registry
@@ -557,8 +575,8 @@ fn load_engine_for(
             mvf_engine::pipelined::arena_slots_for(&graph, queue, services.arena_config.slot_count)
                 + held;
     }
-    let node_env = args.project.as_ref().map(|p| &p.node_env);
-    Engine::build(graph, &backends_for(node_env), &services).map_err(|e| fail(2, e))
+    let registry = backends_of(args, &graph);
+    Engine::build(graph, &registry, &services).map_err(|e| fail(2, e))
 }
 
 /// Execution mode.
@@ -1163,8 +1181,10 @@ fn print_metrics(report: &RunReport, cycle_ms: &mut [f64], json: bool) {
     } else {
         0.0
     };
-    let gpu = gpu_context()
-        .filter(|_| report.nodes.iter().any(|n| n.backend == "compute"))
+    let computed = report.nodes.iter().any(|n| n.backend == "compute");
+    let gpu = computed
+        .then(gpu_context)
+        .flatten()
         .map(|g| (g.info().name.clone(), g.metrics()));
     let metrics = serde_json::json!({
         "cycleMs": { "p50": pct(0.5), "p95": pct(0.95), "p99": pct(0.99), "max": pct(1.0) },
