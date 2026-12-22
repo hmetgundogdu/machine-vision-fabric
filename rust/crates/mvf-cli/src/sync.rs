@@ -1,0 +1,182 @@
+//! The agent's outbound side: report to the fleet server, apply what differs. A server that is
+//! away changes nothing; the lines carry on and the PC catches up when it returns.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use mvf_management::preview::unbase64;
+use mvf_storage::Digest;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::fleet::{Desired, Reported, address};
+use super::line::{self, Line, LineLimits};
+use super::remote::Remote;
+use super::settings::Settings;
+
+/// What this PC has applied for a line.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Applied {
+    revision: u64,
+    bundle: Option<String>,
+    error: Option<String>,
+}
+
+fn applied_file() -> PathBuf {
+    line::root().join("fleet-applied.json")
+}
+
+fn reports(applied: &BTreeMap<String, Applied>) -> BTreeMap<String, Reported> {
+    line::names()
+        .into_iter()
+        .chain(applied.keys().cloned())
+        .map(|name| {
+            let mut report = Line::installed(&name).map_or_else(
+                |_| Reported {
+                    state: "absent".into(),
+                    ..Reported::default()
+                },
+                |l| {
+                    let s = l.status();
+                    Reported {
+                        state: s.state,
+                        version: s.version,
+                        config_version: s.config_version,
+                        ..Reported::default()
+                    }
+                },
+            );
+            if let Some(a) = applied.get(&name) {
+                report.revision = a.revision;
+                report.error.clone_from(&a.error);
+            }
+            (name, report)
+        })
+        .collect()
+}
+
+/// Downloads a bundle and its signature, continuing a partial one.
+fn fetch(remote: &Remote, digest: &str) -> Result<PathBuf, String> {
+    let parsed = Digest::parse(digest)?;
+    let dir = line::root().join(".incoming");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(parsed.hex());
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    loop {
+        let offset = file.metadata().map_err(|e| e.to_string())?.len();
+        let reply = remote.call(&json!({"op": "fetch", "bundle": digest, "offset": offset}))?;
+        if reply["ok"] != true {
+            return Err(reply["text"].as_str().unwrap_or("refused").into());
+        }
+        if let Some(signature) = reply["signature"].as_str() {
+            std::fs::write(super::bundle::signature_of(&path), signature)
+                .map_err(|e| e.to_string())?;
+        }
+        let chunk = unbase64(reply["data"].as_str().unwrap_or_default()).ok_or("bad data")?;
+        if chunk.is_empty() {
+            break;
+        }
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if Digest::of(&bytes) != parsed {
+        let _ = std::fs::remove_file(&path);
+        return Err("the download is damaged; it starts over".into());
+    }
+    Ok(path)
+}
+
+/// Makes one line what the server asks for.
+fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> Result<(), String> {
+    let mut line = Line::open(name)?;
+    let _lock = line.lock()?;
+    line.reload()?;
+    if let Some(digest) = &desired.bundle
+        && applied.bundle.as_ref() != Some(digest)
+    {
+        let file = fetch(remote, digest)?;
+        let trusted = std::fs::read_to_string(line::root().join("trusted-signers"))
+            .map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let result = line.apply(
+            &file,
+            desired.site.as_deref(),
+            &trusted,
+            desired.running,
+            LineLimits::default(),
+            None,
+        );
+        let _ = std::fs::remove_file(super::bundle::signature_of(&file));
+        let _ = std::fs::remove_file(&file);
+        result?;
+    } else if let Some(site) = &desired.site
+        && line.state.current.as_ref().and_then(|c| c.site.as_ref()) != Some(site)
+    {
+        line.replace_site(site, "fleet")?;
+    }
+    if line.state.current.is_some() {
+        if desired.running {
+            line.clear_failure()?;
+            line.start()?;
+        } else {
+            line.stop()?;
+        }
+    }
+    Ok(())
+}
+
+/// Reports and applies for as long as the agent runs.
+pub fn run(settings: &Settings, server: &str) {
+    let Some(pki) = settings.server_pki.clone().or_else(|| settings.pki.clone()) else {
+        eprintln!("fleet: `server` needs `pki` in agent.json");
+        return;
+    };
+    let mut applied: BTreeMap<String, Applied> = std::fs::read(applied_file())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    loop {
+        let round = (|| -> Result<(), String> {
+            let remote = Remote::connect(&address(server), &pki, &settings.device)?;
+            let reply: Value = remote.call(&json!({
+                "op": "report",
+                "os": format!("{}-{}", super::bundle::platform().0, super::bundle::platform().1),
+                "lines": reports(&applied),
+            }))?;
+            if reply["ok"] != true {
+                return Err(reply["text"].as_str().unwrap_or("refused").into());
+            }
+            let desired: BTreeMap<String, Desired> =
+                serde_json::from_value(reply["desired"].clone()).map_err(|e| e.to_string())?;
+            for (name, desired) in desired {
+                let before = applied.get(&name).cloned().unwrap_or_default();
+                // Each revision once: a version that failed is not tried again.
+                if desired.revision <= before.revision {
+                    continue;
+                }
+                let error = apply(&remote, &name, &desired, &before).err();
+                applied.insert(
+                    name,
+                    Applied {
+                        revision: desired.revision,
+                        bundle: desired.bundle.filter(|_| error.is_none()).or(before.bundle),
+                        error,
+                    },
+                );
+                let text = serde_json::to_vec(&applied).map_err(|e| e.to_string())?;
+                std::fs::write(applied_file(), text).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = round {
+            eprintln!("fleet: {e}");
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}

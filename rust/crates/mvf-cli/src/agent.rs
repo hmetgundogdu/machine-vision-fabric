@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::line::{self, Line, LineLimits};
 use super::settings::{self, Settings};
-use super::{collect, remote, service};
+use super::{collect, remote, service, sync};
 
 /// The name of the agent's local endpoint.
 const ENDPOINT: &str = "mvf-agent";
@@ -779,6 +779,10 @@ pub fn serve() -> Result<(), String> {
                 eprintln!("metrics on {address}: {e}");
             }
         });
+    }
+    if let Some(server) = settings.server.clone() {
+        let settings = settings.clone();
+        std::thread::spawn(move || sync::run(&settings, &server));
     }
     if let Some(collect) = settings.collect.clone() {
         std::thread::spawn(move || collect::upload_loop(collect));

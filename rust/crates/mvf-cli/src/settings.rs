@@ -22,6 +22,8 @@ pub struct Settings {
     pub metrics: Option<String>,
     /// A fleet server to report to (`https://host:port`); the site opens no inbound port.
     pub server: Option<String>,
+    /// Certificates for that server, when they are not the ones in `pki`.
+    pub server_pki: Option<PathBuf>,
     pub collect: Option<Collect>,
 }
 

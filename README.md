@@ -57,6 +57,6 @@ mvf agent add knob-line-1.0.0-win-x64.mvf             # starts now and after eve
 ## Learn more
 
 [Install](docs/install.md) · [Write a node](docs/nodes.md) · [mvf.yaml](docs/project.md) ·
-[Deploy](docs/deploy.md) · [Agent](docs/agent.md) · [Architecture](docs/architecture.md)
+[Deploy](docs/deploy.md) · [Agent](docs/agent.md) · [Fleet](docs/fleet.md) · [Architecture](docs/architecture.md)
 
 [Apache-2.0](LICENSE)

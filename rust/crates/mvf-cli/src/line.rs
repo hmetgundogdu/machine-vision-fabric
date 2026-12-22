@@ -822,6 +822,22 @@ impl Line {
         ))
     }
 
+    /// Replaces the whole site config, as one change.
+    pub fn replace_site(&mut self, site: &str, who: &str) -> Result<(), String> {
+        let before = self.state.current.as_ref().and_then(|c| c.site.clone());
+        self.change_site(Some(site.to_string()), None)?;
+        self.state.history.push(Change {
+            at_ms: now_ms(),
+            who: who.into(),
+            field: "site".into(),
+            old: before.clone().map_or(Value::Null, Value::String),
+            new: Value::String(site.into()),
+            secret: true,
+            before,
+        });
+        self.save()
+    }
+
     /// Undoes the last change, as a new change.
     pub fn revert_config(&mut self, who: &str) -> Result<String, String> {
         let last = self
