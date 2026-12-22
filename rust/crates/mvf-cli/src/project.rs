@@ -7,8 +7,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Command, Stdio};
 
 use mvf_contract::{Channel, ContractError, NodeContract, parse_contract, yaml};
 use mvf_engine::HostResolver;
@@ -60,18 +59,13 @@ struct SiteNode {
     config: Map<String, Value>,
 }
 
-/// The `egress` section.
+/// The `egress` section: which outputs a run may publish on its local endpoint.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Egress {
     /// Nodes whose outputs may leave the runtime; every node's state does.
     #[serde(default)]
     pub nodes: Vec<String>,
-    /// `tcp://`, `ws://`, `tcps://` or `wss://` addresses for `mvf-egress`.
-    pub listen: Vec<String>,
-    /// More `mvf-egress serve` arguments, such as `--pki DIR`.
-    #[serde(default)]
-    pub args: Vec<String>,
 }
 
 /// Contracts the project's nodes declared, in front of the host's builtins.
@@ -774,43 +768,4 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, String> {
         entries,
         ready_seconds: ready_ms / 1000 + 30,
     })
-}
-
-/// `mvf-egress`, next to this binary or on the path.
-fn gateway_program() -> PathBuf {
-    let name = format!("mvf-egress{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| Some(e.parent()?.join(&name)))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| name.into())
-}
-
-/// Starts the gateway for the engine of this process. It ends by itself when the engine does.
-pub fn gateway(e: &Egress, project: &Path, endpoint: &str) -> Result<Child, String> {
-    let state = project.join(".mvf");
-    std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-    let log = state.join("egress.log");
-    let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-    let mut child = Command::new(gateway_program())
-        .args(["serve", "--endpoint", endpoint, "--until-end"])
-        .args(e.listen.iter().flat_map(|u| ["--listen", u.as_str()]))
-        .args(&e.args)
-        .current_dir(project)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(out)
-        .spawn()
-        .map_err(|e| format!("{}: {e} (the stream needs it)", gateway_program().display()))?;
-    // It says so once every listener is open; before that it either works or exits.
-    loop {
-        let text = std::fs::read_to_string(&log).unwrap_or_default();
-        if text.matches("serving ").count() >= e.listen.len() {
-            return Ok(child);
-        }
-        if child.try_wait().ok().flatten().is_some() {
-            return Err(format!("egress: {}", text.trim()));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }

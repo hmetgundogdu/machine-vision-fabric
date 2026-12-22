@@ -42,3 +42,65 @@ key, whoever adds them.
 
 A service has no desktop. A window a node shows runs in the user's session (`mvf-display-host`); mark
 it `required: false` so the line never depends on it.
+
+## Remote access
+
+Nothing listens on the network until `agent.json` (in the lines directory) says so:
+
+```json
+{
+  "site": "plant-a",
+  "device": "pc-3",
+  "listen": "0.0.0.0:7443",
+  "pki": "C:/ProgramData/mvf/pki",
+  "metrics": "127.0.0.1:9477"
+}
+```
+
+```bash
+mvf agent pki init pki --name pc-3                        # where you keep the CA
+mvf agent pki issue pki alice --role operator             # or observer
+mvf agent --host pc-3 --pki pki --as alice status
+```
+
+Copy `ca.pem`, `server.pem`, `server.key` and `access.json` to the PC; keep `ca.key` off it. The
+connection is TLS 1.3 with client certificates, one address for every line. Every `mvf agent`
+command works with `--host`; an observer only reads. `mvf agent pki revoke` takes effect on the next
+request. Commands and refusals are written to `audit.jsonl`. `mvf agent --host pc-3 watch <line>`
+streams a line's [live records](../protocol/egress-v2.md) for the nodes its `egress` section names.
+
+## Config
+
+```bash
+mvf agent config get knob-line                    # values, what applies live, who changed what
+mvf agent config set knob-line inspect.threshold 0.7
+mvf agent config revert knob-line
+```
+
+A field with a binding in the running version applies live; any other restarts the line, and the old
+config comes back if it does not become ready. `--secret` makes a value write-only in `get` and in
+the history (it is still stored in the site file on the PC).
+
+## Updates
+
+`mvf agent add` sends the bundle in parts and resumes an interrupted send. With `--at +3600` it is
+installed now and activated later, or with `mvf agent activate <line>`.
+
+## Collecting results
+
+```json
+"collect": {
+  "spoolMib": 1024,
+  "s3": { "endpoint": "https://storage.plant:9000", "bucket": "mvf",
+          "accessKey": "...", "secretKey": "..." },
+  "lines": { "knob-line": { "nodes": ["camera", "inspect"], "sampleEvery": 100 } }
+}
+```
+
+A cycle whose JSON output has `ok: false` (`rejectWhenFalse` names another field) is kept, and every
+`sampleEvery`th accepted one. Each record carries site, device, line, bundle version, config
+version, cycle and time. It waits on disk, is sent at low priority with `curl` (7.75 or newer), and
+is removed once stored; sending it again overwrites the same objects. When the spool is full the
+oldest records are dropped and counted in `mvf_collect_dropped_total`. The line never waits.
+
+`metrics` serves Prometheus text at `/metrics`; `mvf agent metrics` prints the same.

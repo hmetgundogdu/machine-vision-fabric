@@ -43,6 +43,12 @@ pub struct State {
     pub last_start_ms: u64,
     pub current: Option<Installed>,
     pub previous: Option<Installed>,
+    /// Config changes, oldest first; its length is the config version.
+    #[serde(default)]
+    pub history: Vec<Change>,
+    /// A version installed to be activated later, and when (milliseconds since the epoch).
+    #[serde(default)]
+    pub pending: Option<(Installed, u64)>,
     /// Whether the line should be running.
     #[serde(default)]
     pub running: bool,
@@ -66,7 +72,7 @@ const MAX_FAILURES: u32 = 5;
 const STABLE: Duration = Duration::from_secs(600);
 const DEFAULT_QUOTA_MIB: u64 = 4096;
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -86,6 +92,23 @@ fn size_of(dir: &Path) -> u64 {
         .sum()
 }
 
+/// One config change: who, when, what, and the site config before it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    pub at_ms: u64,
+    pub who: String,
+    pub field: String,
+    pub old: Value,
+    pub new: Value,
+    /// Never shown again once set.
+    #[serde(default)]
+    pub secret: bool,
+    before: Option<String>,
+}
+
+const HIDDEN: &str = "(secret)";
+
 /// A line's state, as `mvf agent status` reports it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +118,7 @@ pub struct Status {
     pub state: String,
     pub version: Option<String>,
     pub previous: Option<String>,
+    pub config_version: usize,
     /// Frames per second the sources deliver.
     pub source_fps: Option<f64>,
     /// Results per second that reach the end of the graph.
@@ -133,6 +157,12 @@ impl std::fmt::Display for Status {
 }
 
 /// Where lines are installed: `MVF_DEPLOY_DIR`, else `~/.mvf/lines`.
+pub fn home() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 pub fn root() -> PathBuf {
     std::env::var_os("MVF_DEPLOY_DIR")
         .map(PathBuf::from)
@@ -307,6 +337,15 @@ impl Line {
     fn command(&self, installed: &Installed) -> Result<Command, String> {
         let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
         command.arg("run").arg(self.version_dir(&installed.key));
+        if let Some(rule) = super::settings::load()?
+            .collect
+            .and_then(|c| c.lines.get(&self.name).cloned())
+        {
+            command.arg("--egress");
+            for node in &rule.nodes {
+                command.args(["--egress-node", node]);
+            }
+        }
         let limits = &self.state.limits;
         for (flag, value) in [
             (
@@ -425,7 +464,8 @@ impl Line {
 
     /// Removes versions that are neither current nor previous.
     fn retain(&self) {
-        let keep: Vec<&str> = [&self.state.current, &self.state.previous]
+        let pending = self.state.pending.as_ref().map(|p| p.0.clone());
+        let keep: Vec<&str> = [&self.state.current, &self.state.previous, &pending]
             .into_iter()
             .flatten()
             .map(|i| i.key.as_str())
@@ -495,6 +535,7 @@ impl Line {
         trusted: &[String],
         start: bool,
         limits: LineLimits,
+        at_ms: Option<u64>,
     ) -> Result<String, String> {
         std::fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
         let quota = limits
@@ -517,6 +558,14 @@ impl Line {
             self.state.limits = limits;
         }
         self.state.failures = 0;
+        if let Some(at) = at_ms {
+            self.preflight(&next)
+                .map_err(|e| format!("preflight failed; nothing was changed:\n{e}"))?;
+            let version = next.version.clone();
+            self.state.pending = Some((next, at));
+            self.save()?;
+            return Ok(format!("{}: {version} waits to be activated", self.name));
+        }
         if self.state.current.as_ref() == Some(&next) && !changed {
             if start {
                 self.start()?;
@@ -555,6 +604,7 @@ impl Line {
             state,
             version: version(&self.state.current),
             previous: version(&self.state.previous),
+            config_version: self.state.history.len(),
             source_fps: None,
             result_fps: None,
             p99_us: None,
@@ -571,6 +621,244 @@ impl Line {
             health(snapshot, &mut status);
         }
         status
+    }
+
+    /// The management endpoint of the running engine.
+    pub fn endpoint(&self) -> Option<String> {
+        self.state.pid.and_then(registered).map(|(i, _)| i.endpoint)
+    }
+
+    /// What every collected record of this line carries.
+    pub fn collection_identity(
+        &self,
+        site: &str,
+        device: &str,
+    ) -> Option<(String, serde_json::Map<String, Value>)> {
+        let version = self.state.current.as_ref()?.version.clone();
+        let identity = json!({
+            "site": site,
+            "device": device,
+            "line": self.name,
+            "bundleVersion": version,
+            "configVersion": self.state.history.len(),
+        });
+        Some((self.endpoint()?, identity.as_object()?.clone()))
+    }
+
+    fn site_document(&self) -> Result<Value, String> {
+        let text = self.state.current.as_ref().and_then(|c| c.site.as_deref());
+        Ok(match text {
+            Some(text) => mvf_contract::yaml::parse_value(text, &Default::default())
+                .map_err(|e| format!("the site config: {e}"))?,
+            None => json!({}),
+        })
+    }
+
+    /// The config of this PC: the project's, with the site config over it. Secrets are not shown.
+    pub fn config(&self) -> Result<String, String> {
+        let installed = self
+            .state
+            .current
+            .as_ref()
+            .ok_or_else(|| format!("`{}` is not installed", self.name))?;
+        let file = self.version_dir(&installed.key).join(project::PROJECT_FILE);
+        let text = std::fs::read_to_string(&file).map_err(io(&file))?;
+        let project = mvf_contract::yaml::parse_value(&text, &Default::default())
+            .map_err(|e| e.to_string())?;
+        let site = self.site_document()?;
+        let secret: Vec<&str> = self
+            .state
+            .history
+            .iter()
+            .filter(|c| c.secret)
+            .map(|c| c.field.as_str())
+            .collect();
+        let mut nodes = serde_json::Map::new();
+        for (id, node) in project["nodes"].as_object().into_iter().flatten() {
+            let mut config = node["config"].as_object().cloned().unwrap_or_default();
+            config.extend(
+                site["nodes"][id]["config"]
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            for (field, value) in &mut config {
+                if secret.contains(&format!("{id}.{field}").as_str()) {
+                    *value = json!(HIDDEN);
+                }
+            }
+            let live: Vec<&String> = node["bindings"]
+                .as_object()
+                .into_iter()
+                .flat_map(|b| b.keys())
+                .collect();
+            nodes.insert(id.clone(), json!({ "config": config, "appliesLive": live }));
+        }
+        let history: Vec<Value> = self
+            .state
+            .history
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let show = |v: &Value| if c.secret { json!(HIDDEN) } else { v.clone() };
+                json!({"version": i + 1, "atMs": c.at_ms, "who": c.who, "field": c.field,
+                       "old": show(&c.old), "new": show(&c.new)})
+            })
+            .collect();
+        serde_json::to_string_pretty(&json!({
+            "line": self.name,
+            "configVersion": self.state.history.len(),
+            "nodes": nodes,
+            "history": history,
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    /// Whether `field` of `node` is applied to a running node without restarting the line.
+    fn applies_live(&self, node: &str, field: &str) -> bool {
+        let Some(installed) = &self.state.current else {
+            return false;
+        };
+        let file = self.version_dir(&installed.key).join(project::PROJECT_FILE);
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|t| mvf_contract::yaml::parse_value(&t, &Default::default()).ok())
+            .is_some_and(|p| !p["nodes"][node]["bindings"][field].is_null())
+    }
+
+    /// Makes `site` the site config of the current version: checked first; applied live when
+    /// `live` names a bound field, else by restarting the line, with the old config back if it
+    /// does not become ready.
+    fn change_site(
+        &mut self,
+        site: Option<String>,
+        live: Option<(&str, &str, &Value)>,
+    ) -> Result<&'static str, String> {
+        let old = self
+            .state
+            .current
+            .clone()
+            .ok_or_else(|| format!("`{}` is not installed", self.name))?;
+        let next = Installed {
+            site,
+            ..old.clone()
+        };
+        if let (Some((node, field, value)), Some(endpoint)) = (live, self.endpoint()) {
+            self.preflight(&next)?;
+            let reply = Client::connect(&endpoint, "mvf-config")
+                .and_then(|mut c| {
+                    c.command(
+                        &format!("config-{}", now_ms()),
+                        "configure",
+                        json!({"node": node, "field": field, "value": value}),
+                        Some(30_000),
+                    )
+                })
+                .map_err(|e| e.to_string())?;
+            if reply["status"] != "applied" {
+                return Err(format!("the line refused the value: {reply}"));
+            }
+            self.state.current = Some(next);
+            self.site_file(&self.state.current.clone().unwrap_or(old))?;
+            self.save()?;
+            return Ok("applied live");
+        }
+        self.preflight(&next)
+            .map_err(|e| format!("nothing was changed:\n{e}"))?;
+        let was_running = self.is_running();
+        if was_running {
+            self.stop()?;
+        }
+        self.state.current = Some(next);
+        self.save()?;
+        if was_running && let Err(why) = self.start() {
+            self.state.current = Some(old);
+            self.state.running = true;
+            self.save()?;
+            self.start()?;
+            return Err(format!("the line did not start with it; put back:\n{why}"));
+        }
+        Ok(if was_running {
+            "applied with a restart"
+        } else {
+            "applied; the line is stopped"
+        })
+    }
+
+    pub fn set_config(
+        &mut self,
+        node: &str,
+        field: &str,
+        value: Value,
+        secret: bool,
+        who: &str,
+    ) -> Result<String, String> {
+        let mut site = self.site_document()?;
+        let before = self.state.current.as_ref().and_then(|c| c.site.clone());
+        let old = site["nodes"][node]["config"][field].clone();
+        if !site.is_object() {
+            site = json!({});
+        }
+        site["nodes"][node]["config"][field] = value.clone();
+        let live = self
+            .applies_live(node, field)
+            .then_some((node, field, &value));
+        // JSON is YAML, and the loader reads it as such.
+        let how = self.change_site(Some(site.to_string()), live)?;
+        self.state.history.push(Change {
+            at_ms: now_ms(),
+            who: who.into(),
+            field: format!("{node}.{field}"),
+            old,
+            new: value,
+            secret,
+            before,
+        });
+        self.save()?;
+        Ok(format!(
+            "{}: {node}.{field} {how}; config version {}",
+            self.name,
+            self.state.history.len()
+        ))
+    }
+
+    /// Undoes the last change, as a new change.
+    pub fn revert_config(&mut self, who: &str) -> Result<String, String> {
+        let last = self
+            .state
+            .history
+            .last()
+            .cloned()
+            .ok_or_else(|| format!("`{}` has no config change to revert", self.name))?;
+        let before = self.state.current.as_ref().and_then(|c| c.site.clone());
+        let how = self.change_site(last.before.clone(), None)?;
+        self.state.history.push(Change {
+            at_ms: now_ms(),
+            who: who.into(),
+            field: last.field.clone(),
+            old: last.new,
+            new: last.old,
+            secret: last.secret,
+            before,
+        });
+        self.save()?;
+        Ok(format!(
+            "{}: {} reverted, {how}; config version {}",
+            self.name,
+            last.field,
+            self.state.history.len()
+        ))
+    }
+
+    /// Activates the version that was installed for later.
+    pub fn activate_pending(&mut self) -> Result<String, String> {
+        let (next, _) = self
+            .state
+            .pending
+            .take()
+            .ok_or_else(|| format!("`{}` has nothing waiting", self.name))?;
+        self.save()?;
+        self.activate(next, true)
     }
 
     /// Whether the agent should start this line now.

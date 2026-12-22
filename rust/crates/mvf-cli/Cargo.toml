@@ -19,6 +19,8 @@ mvf-contract = { path = "../mvf-contract" }
 mvf-engine = { path = "../mvf-engine" }
 mvf-graph = { path = "../mvf-graph" }
 mvf-management = { path = "../mvf-management" }
+mvf-remote = { path = "../mvf-remote" }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 mvf-compute = { path = "../mvf-compute" }
 mvf-storage = { path = "../mvf-storage" }
 mvf-worker = { path = "../mvf-worker" }

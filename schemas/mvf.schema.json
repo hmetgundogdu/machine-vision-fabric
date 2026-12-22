@@ -95,28 +95,19 @@
     "egress": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "listen"
-      ],
       "properties": {
         "nodes": {
           "type": "array",
           "items": {
             "type": "string"
           }
-        },
-        "listen": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
       }
     }
   }

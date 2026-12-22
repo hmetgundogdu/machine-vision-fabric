@@ -1605,9 +1605,11 @@ dependencies = [
  "mvf-engine",
  "mvf-graph",
  "mvf-management",
+ "mvf-remote",
  "mvf-storage",
  "mvf-worker",
  "ratatui",
+ "rustls",
  "serde",
  "serde_json",
  "tar",
@@ -1666,20 +1668,6 @@ dependencies = [
  "serde_json",
  "softbuffer",
  "winit",
-]
-
-[[package]]
-name = "mvf-egress"
-version = "3.0.1"
-dependencies = [
- "clap",
- "mvf-engine",
- "mvf-graph",
- "mvf-management",
- "mvf-remote",
- "ring",
- "rustls",
- "serde_json",
 ]
 
 [[package]]
@@ -1750,10 +1738,6 @@ dependencies = [
 name = "mvf-remote"
 version = "3.0.1"
 dependencies = [
- "clap",
- "libc",
- "mvf-engine",
- "mvf-graph",
  "mvf-management",
  "rcgen",
  "ring",
