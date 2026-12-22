@@ -169,6 +169,9 @@ enum Command {
     Check {
         #[command(flatten)]
         args: PipelineArgs,
+        /// One JSON document: `{ok, errors: [{file, line, code, message}]}`.
+        #[arg(long)]
+        json: bool,
     },
     /// Run a project (or a pipeline) until a limit, the end of its source, failure or Ctrl+C.
     Run(Box<RunArgs>),
@@ -241,13 +244,23 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(2, e),
         },
-        Command::Check { mut args } => {
+        Command::Check { mut args, json } => {
+            if json {
+                return check_json(args);
+            }
             if let Err(code) = open_project(&mut args) {
                 return code;
             }
             validate(&args)
         }
         Command::Run(mut args) => {
+            if args.json
+                && let Some(file) = project::file_of(&args.args.pipeline)
+                && let Err(errors) = project::compile(&file, args.args.site.as_deref())
+            {
+                println!("{}", serde_json::json!({ "errors": errors.0 }));
+                return ExitCode::from(2);
+            }
             if let Err(code) = open_project(&mut args.args) {
                 return code;
             }
@@ -271,6 +284,54 @@ fn main() -> ExitCode {
             command,
         ),
     }
+}
+
+/// `mvf check --json`: the same checks, as one document.
+fn check_json(mut args: PipelineArgs) -> ExitCode {
+    let errors = match project::file_of(&args.pipeline) {
+        Some(file) => match project::compile(&file, args.site.as_deref()) {
+            Ok(compiled) => {
+                args.pipeline = file;
+                args.project = Some(std::sync::Arc::new(compiled));
+                Vec::new()
+            }
+            Err(errors) => errors.0,
+        },
+        None => Vec::new(),
+    };
+    let mut report = serde_json::json!({ "ok": errors.is_empty(), "errors": errors });
+    if report["ok"] == true
+        && let Err(e) = build(&args)
+    {
+        report = serde_json::json!({ "ok": false, "errors": [{
+            "file": args.pipeline.display().to_string(), "line": 1,
+            "code": "graph.invalid", "message": e,
+        }]});
+    }
+    println!("{report}");
+    if report["ok"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
+/// Builds the engine of `args` without starting it.
+fn build(args: &PipelineArgs) -> Result<(), String> {
+    let services = services_for(args, HostServices::default());
+    let graph = match &args.project {
+        Some(p) => mvf_graph::build_from_document(&p.pipeline, &p.resolver),
+        None => {
+            let text = std::fs::read_to_string(&args.pipeline).map_err(|e| e.to_string())?;
+            let doc = mvf_graph::parse_document(&text).map_err(|e| e.to_string())?;
+            mvf_graph::build_from_document(&doc, &resolver(args))
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    let node_env = args.project.as_ref().map(|p| &p.node_env);
+    Engine::build(graph, &backends_for(node_env), &services)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Compiles the project `args` names, if it names one.
