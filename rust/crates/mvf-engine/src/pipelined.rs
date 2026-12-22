@@ -217,7 +217,7 @@ impl Engine {
     }
 
     /// Builds and starts the extra instances of replicated nodes (once per run).
-    fn ensure_replicas(&mut self, cancel: &CancellationToken) -> Result<(), EndReason> {
+    pub(crate) fn ensure_replicas(&mut self, cancel: &CancellationToken) -> Result<(), EndReason> {
         for i in 0..self.slots.len() {
             let want = self.graph.nodes[i].parallelism.max(1) as usize;
             while self.slots[i].replicas.len() + 1 < want {
