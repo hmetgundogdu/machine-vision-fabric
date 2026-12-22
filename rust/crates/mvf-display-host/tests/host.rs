@@ -37,7 +37,7 @@ fn package(dir: &Path, id: &str, binary: &str, display: &str) -> PathBuf {
     std::fs::write(
         pkg.join("node.yaml"),
         format!(
-            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: view, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe}, protocol: 1 }} ]\n  isolation: {{ minimum: process }}\n  permissions:\n    display: {display}\n  presentation: {{ title: {id}, width: 320, height: 240 }}\n"
+            "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: {id}, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n    outputs: [ {{ name: view, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {exe} }} ]\n  isolation: {{ minimum: process }}\n  permissions:\n    display: {display}\n  presentation: {{ title: {id}, width: 320, height: 240 }}\n"
         ),
     )
     .expect("contract");

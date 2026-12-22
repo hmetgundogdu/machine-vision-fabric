@@ -13,8 +13,6 @@ spec:
     - { backend: worker, runtime: python, entry: ftp_source.py }
   isolation:
     minimum: process
-  permissions:
-    network: host
   lifecycle:
     readinessTimeoutMs: 10000
     drainTimeoutMs: 2000

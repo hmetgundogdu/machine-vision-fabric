@@ -550,13 +550,4 @@ fn an_ftp_source_turns_each_uploaded_image_into_a_typed_frame() {
         pct(1.0),
         5.0 / (total as f64 / 1e6)
     );
-    let network_note = s
-        .logs
-        .events()
-        .iter()
-        .any(|e| e.message.starts_with("network: shares the host network"));
-    assert!(
-        network_note,
-        "a native worker says it is not network-isolated"
-    );
 }

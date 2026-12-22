@@ -147,13 +147,7 @@ fn a_changed_byte_and_an_untrusted_signer_are_refused() {
     assert!(ok(&root, &["bundle", "inspect", path]).contains("line 1.0.0"));
     let (accepted, text) = mvf(
         &root,
-        &[
-            "deploy",
-            "apply",
-            path,
-            "--trust-signer",
-            "other/signer.pub",
-        ],
+        &["agent", "add", path, "--trust-signer", "other/signer.pub"],
     );
     assert!(!accepted && text.contains("not a trusted signer"), "{text}");
 
