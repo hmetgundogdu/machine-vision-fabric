@@ -1687,6 +1687,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mvf-events"
+version = "1.0.1"
+dependencies = [
+ "mvf-contract",
+ "mvf-graph",
+ "serde_json",
+]
+
+[[package]]
 name = "mvf-graph"
 version = "1.0.1"
 dependencies = [
