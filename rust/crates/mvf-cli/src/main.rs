@@ -10,6 +10,7 @@ mod bundle;
 mod container;
 mod deploy;
 mod image;
+mod line;
 mod manage;
 mod module;
 mod new;
@@ -46,6 +47,9 @@ struct PipelineArgs {
     /// Project directory, `mvf.yaml`, or a pipeline file. Default: the current directory.
     #[arg(default_value = ".")]
     pipeline: PathBuf,
+    /// This device's config, laid over the project's.
+    #[arg(long)]
+    site: Option<PathBuf>,
     /// The compiled project, when `pipeline` names one.
     #[arg(skip)]
     project: Option<std::sync::Arc<project::Compiled>>,
@@ -95,9 +99,6 @@ struct RunArgs {
     /// Fail unless this host provides the GPU compute backend.
     #[arg(long)]
     require_gpu: bool,
-    /// How `mvf deploy` runs a container pipeline, until native bundles replace it (#44, #45).
-    #[arg(long, hide = true)]
-    containers: bool,
     /// Capture node state every N completed cycles (overrides `run.checkpoint.everyCycles`).
     #[arg(long)]
     checkpoint_every: Option<u64>,
@@ -177,15 +178,17 @@ enum Command {
         #[command(subcommand)]
         command: module::ModuleCommand,
     },
-    /// Pack a pipeline with all its images into one offline file.
-    Bundle {
-        #[command(subcommand)]
-        command: bundle::BundleCommand,
-    },
-    /// Named deployments with revisions: apply, start, stop, restart, update, rollback, logs.
+    /// Pack a project into one offline file; `inspect` and `verify` read one.
+    Bundle(bundle::BundleArgs),
+    /// Install, start, update and roll back bundles on this PC.
     Deploy {
         #[command(subcommand)]
         command: deploy::DeployCommand,
+    },
+    /// Make a signing key for bundles and packages.
+    Keygen {
+        /// Directory for `signer.pk8` (keep it private) and `signer.pub`.
+        directory: PathBuf,
     },
     /// Application containers on this host: list with usage, prune, describe the GPU.
     Container {
@@ -251,16 +254,18 @@ fn main() -> ExitCode {
             if let Err(code) = open_project(&mut args.args) {
                 return code;
             }
-            let policy = if args.containers {
-                ExecutionPolicy::Containers
-            } else {
-                ExecutionPolicy::Native
-            };
-            run_command(*args, policy)
+            run_command(*args, ExecutionPolicy::Native)
         }
         Command::Manage { command } => manage::run(command),
         Command::Module { command } => module::run(host_backends, command),
-        Command::Bundle { command } => bundle::run(command),
+        Command::Bundle(args) => bundle::run(args),
+        Command::Keygen { directory } => match mvf_management::signing::keygen(&directory) {
+            Ok(id) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(2, e),
+        },
         Command::Deploy { command } => deploy::run(command),
         Command::Container { command } => container::run(oci_backend(), command),
         Command::Host => host(),
@@ -278,9 +283,11 @@ fn main() -> ExitCode {
 /// Compiles the project `args` names, if it names one.
 fn open_project(args: &mut PipelineArgs) -> Result<(), ExitCode> {
     if let Some(file) = project::file_of(&args.pipeline) {
-        let compiled = project::compile(&file).map_err(|e| fail(2, e))?;
+        let compiled = project::compile(&file, args.site.as_deref()).map_err(|e| fail(2, e))?;
         args.pipeline = file;
         args.project = Some(std::sync::Arc::new(compiled));
+    } else if args.site.is_some() {
+        return Err(fail(2, "--site needs a project, not a pipeline file"));
     }
     Ok(())
 }
@@ -296,7 +303,6 @@ fn run_command(command: RunArgs, policy: ExecutionPolicy) -> ExitCode {
         expect_rollbacks,
         max_cutover_us,
         require_gpu,
-        containers: _,
         checkpoint_every,
         checkpoint_dir,
         mode,
@@ -573,9 +579,7 @@ fn policy_gate(declared: ExecutionPolicy, command: ExecutionPolicy) -> Result<()
             "execution.containers-removed: this pipeline declares `execution.policy: containers`; MVF runs nodes as native processes. {}",
             mvf_contract::CONTAINERS_REMOVED
         )),
-        (ExecutionPolicy::Native, _) => Err(
-            "execution.containers-only: `mvf deploy` and `mvf bundle` still take only container pipelines; native bundles are #44".into(),
-        ),
+        (ExecutionPolicy::Native, _) => Err("execution.containers-only".into()),
     }
 }
 

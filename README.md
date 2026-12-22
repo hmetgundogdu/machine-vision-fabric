@@ -12,7 +12,7 @@ MVF is being built to do that part
 
 - **Write** nodes in Python, C++ or C#, each with its own dependencies.
 - **Connect** them in one YAML file.
-- **Run** them natively. No containers.
+- **Ship** one file. The edge PC needs no Python and no internet.
 
 ## Example
 
@@ -44,6 +44,13 @@ flow:
 mvf new knob-line   # this project, with a simulated camera
 cd knob-line
 mvf run             # check, prepare, start; Ctrl+C stops
+```
+
+## On the edge PC
+
+```bash
+mvf bundle                                            # on your PC: makes one file
+mvf deploy apply knob-line-1.0.0-win-x64.mvf          # on the edge PC: check, switch, roll back if needed
 ```
 
 ## Learn more

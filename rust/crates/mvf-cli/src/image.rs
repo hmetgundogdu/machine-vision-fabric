@@ -6,6 +6,9 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use mvf_oci::{ArchiveFormat, ContentStore, Platform};
 
+/// Prefix of the references that keep a deployed image from being collected.
+const RETAINED: &str = "mvf.retained/";
+
 #[derive(Debug, Subcommand)]
 pub enum ImageCommand {
     /// Import an OCI layout (directory or tar) or a Docker archive (`docker save`).
@@ -111,7 +114,7 @@ fn du(store: &ContentStore) -> Result<(), mvf_oci::OciError> {
     let records: Vec<_> = store
         .records()?
         .into_iter()
-        .filter(|r| !r.name.starts_with(super::deploy::RETAINED))
+        .filter(|r| !r.name.starts_with(RETAINED))
         .collect();
     let mut uses = std::collections::BTreeMap::new();
     let mut sizes = std::collections::BTreeMap::new();

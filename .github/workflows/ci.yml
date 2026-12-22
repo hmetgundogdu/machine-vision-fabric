@@ -80,6 +80,8 @@ jobs:
         env:
           MVF_REQUIRE_CPP: "1"
           MVF_REQUIRE_DOTNET: "1"
+          # Bundles with the pinned Python and two versions of a package, installed and run.
+          MVF_BUNDLE_PYTHON_E2E: "1"
           # Display Fabric (#30): open real windows where the runner has a desktop session; a
           # runner without one reports BLOCKED from the session probe instead of failing.
           MVF_DISPLAY_SMOKE: "1"

@@ -1,349 +1,437 @@
-//! `mvf bundle …`: one offline file with everything a pipeline needs on another machine — the
-//! pipeline, its pinned contracts and artifact files, and every image.
+//! `mvf bundle`: one file per OS and architecture with everything a line needs.
 //!
-//! The file is a tar that is also a valid OCI image layout (`oci-layout`, `index.json`,
-//! `blobs/sha256`), so ordinary OCI tools can read its images. Layers shared by several images are
-//! stored once. Every blob is verified against its digest when it is written and again when it is
-//! installed; package files are pinned by the bundle's own manifest.
+//! A bundle is a gzip tar. Its first entry, `bundle.json`, lists every other file with its
+//! SHA-256; the rest is the project itself, the pinned Python and each node's installed packages in
+//! the layout `mvf run` already uses. Site config is not part of it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Subcommand;
-use mvf_contract::{Artifact, VolumeKind, validate::is_safe_relative_path};
-use mvf_graph::{ExecutionPolicy, PipelineDocument};
-use mvf_oci::{ContentStore, Descriptor, Digest, ImageRecord, Platform};
+use clap::{Args, Subcommand};
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use mvf_oci::Digest;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
-use super::PipelineArgs;
+use super::project;
 
-/// The bundle's own manifest inside the tar.
-const MANIFEST: &str = "mvf-bundle.json";
-const PACKAGE: &str = "package/";
-const MAX_PACKAGE_FILE: u64 = 4 << 30;
+/// The manifest's name inside the archive.
+pub const MANIFEST: &str = "bundle.json";
+const FORMAT: u32 = 1;
 
-#[derive(Debug, Subcommand)]
-pub enum BundleCommand {
-    /// Pack a container-only pipeline with its contracts, artifact files and images.
-    Create {
-        #[command(flatten)]
-        args: PipelineArgs,
-        /// Output file.
-        #[arg(short, long)]
-        output: PathBuf,
-    },
-    /// Show what a bundle holds.
-    Inspect {
-        /// Bundle file.
-        bundle: PathBuf,
-    },
-}
-
-/// What a bundle declares about itself.
+/// What a bundle says about itself.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Manifest {
     pub format: u32,
-    pub pipeline: String,
-    pub created_by: String,
-    /// Package files: relative path -> `sha256:…`.
+    pub id: String,
+    pub version: String,
+    /// `win`, `linux` or `osx`.
+    pub os: String,
+    /// `x64` or `arm64`.
+    pub arch: String,
+    /// The `mvf` that made it.
+    pub mvf: String,
+    /// What the host must have, as written by the project (`requires` in mvf.yaml), and the oldest
+    /// system the platform build runs on.
+    pub requires: BTreeMap<String, String>,
+    /// A node is ready when it answers; the longest the whole line may take, in seconds.
+    pub ready_seconds: u64,
+    /// Entry point of every node, relative to the project.
+    pub nodes: BTreeMap<String, String>,
+    /// Path -> SHA-256.
     pub files: BTreeMap<String, String>,
-    pub images: Vec<ImageRecord>,
 }
 
-/// A pipeline resolved into self-contained files.
-#[derive(Debug)]
-pub struct Package {
-    pub name: String,
-    /// Generated files (pipeline, contracts).
-    pub files: BTreeMap<String, Vec<u8>>,
-    /// Files copied from the source package (pinned artifacts).
-    pub copies: BTreeMap<String, PathBuf>,
-    pub images: Vec<ImageRecord>,
+/// This host, as bundles name it.
+pub fn platform() -> (&'static str, &'static str) {
+    let os = if cfg!(windows) {
+        "win"
+    } else if cfg!(target_os = "macos") {
+        "osx"
+    } else {
+        "linux"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    (os, arch)
 }
 
-/// Resolves `args` into a package: module references become contract files, and every image is
-/// looked up in the store.
-pub fn package(args: &PipelineArgs, store: &ContentStore) -> Result<Package, String> {
-    let text = std::fs::read_to_string(&args.pipeline)
-        .map_err(|e| format!("{}: {e}", args.pipeline.display()))?;
-    let mut doc: PipelineDocument = mvf_graph::parse_document(&text).map_err(|e| e.to_string())?;
-    super::policy_gate(doc.spec.execution.policy, ExecutionPolicy::Containers)?;
-    let graph =
-        mvf_graph::build_from_document(&doc, &super::resolver(args)).map_err(|e| e.to_string())?;
-    let base = args
-        .pipeline
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct BundleArgs {
+    #[command(subcommand)]
+    command: Option<BundleCommand>,
+    /// Project directory to pack.
+    #[arg(default_value = ".")]
+    project: PathBuf,
+    /// Output file (default: `<name>-<version>-<os>-<arch>.mvf` in the current directory).
+    #[arg(long, short)]
+    out: Option<PathBuf>,
+    /// Sign the bundle with this key (`mvf keygen`); writes `<file>.sig` next to it.
+    #[arg(long)]
+    sign: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+enum BundleCommand {
+    /// Show what a bundle contains.
+    Inspect { bundle: PathBuf },
+    /// Check every byte against the manifest, and the signature when a signer is named.
+    Verify {
+        bundle: PathBuf,
+        /// Require a signature by this key (`ed25519:<hex>` or a `signer.pub` file).
+        #[arg(long = "trust-signer")]
+        trust_signer: Vec<String>,
+    },
+}
+
+/// Files of the project that are part of it: not what `mvf` prepared, not earlier bundles, and not
+/// this machine's site config.
+fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if matches!(name, ".mvf" | ".git" | "__pycache__")
+            || (dir == root && name == "site.yaml")
+            || name.ends_with(".mvf")
+            || name.ends_with(".mvf.sig")
+        {
+            continue;
+        }
+        if path.is_dir() {
+            walk(root, &path, out)?;
+        } else {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn add_tree(
+    files: &mut BTreeMap<String, PathBuf>,
+    from: &Path,
+    prefix: &str,
+) -> Result<(), String> {
+    let mut found = Vec::new();
+    walk(from, from, &mut found)?;
+    for path in found {
+        let relative = path.strip_prefix(from).map_err(|e| e.to_string())?;
+        let name = format!("{prefix}{}", relative.to_string_lossy().replace('\\', "/"));
+        files.insert(name, path);
+    }
+    Ok(())
+}
+
+/// The managed interpreter's directory (`python/` of the unpacked archive).
+fn python_home(python: &Path) -> Option<&Path> {
+    if cfg!(windows) {
+        python.parent()
+    } else {
+        python.parent()?.parent()
+    }
+}
+
+/// Packs the project at `dir` and returns the file written.
+fn create(dir: &Path, out: Option<&Path>) -> Result<(PathBuf, Manifest), String> {
+    if std::env::var_os("MVF_PYTHON").is_some() {
+        return Err("a bundle carries the pinned Python; unset MVF_PYTHON to make one".into());
+    }
+    let file = project::file_of(dir)
+        .ok_or_else(|| format!("{}: not a project directory", dir.display()))?;
+    let compiled = project::compile(&file, None)?;
+    let root = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut files = BTreeMap::new();
-    let mut copies = BTreeMap::new();
-    let mut images: BTreeMap<String, ImageRecord> = BTreeMap::new();
-    let records = store.records().map_err(|e| e.to_string())?;
-    for (node, resolved) in doc.spec.nodes.iter_mut().zip(&graph.nodes) {
-        if node.primitive.is_some() {
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+
+    let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
+    add_tree(&mut files, &root, "")?;
+    let mut sealed = Vec::new();
+    let mut python = false;
+    for (id, env) in &compiled.node_env {
+        let Some(interpreter) = &env.python else {
             continue;
+        };
+        if !python {
+            python = true;
+            let home =
+                python_home(Path::new(interpreter)).ok_or("the interpreter has no directory")?;
+            add_tree(&mut files, home, ".mvf/python/")?;
         }
-        for a in &resolved.contract.spec.artifacts {
-            if let Artifact::Oci { image, digest, .. } = a {
-                let r = records
-                    .iter()
-                    .find(|r| r.manifest.digest.as_str() == digest)
-                    .ok_or_else(|| {
-                        format!(
-                            "node `{}`: image {image} ({digest}) is not in the store",
-                            node.id
-                        )
-                    })?;
-                images.insert(digest.clone(), r.clone());
-            }
+        let site = root.join(".mvf/env").join(id).join("site-packages");
+        if site.is_dir() {
+            add_tree(&mut files, &site, &format!(".mvf/env/{id}/site-packages/"))?;
         }
-        let file = format!("contracts/{}.yaml", node.id);
-        files.insert(
-            file.clone(),
-            mvf_container::package::contract_text(&resolved.contract).into_bytes(),
-        );
-        node.module = None;
-        node.contract = Some(file);
+        sealed.push(format!(".mvf/env/{id}/sealed"));
     }
-    for v in &doc.spec.volumes {
-        if v.kind != VolumeKind::Artifact {
-            continue;
-        }
-        for f in v.pinned() {
-            if !is_safe_relative_path(&f.file) {
-                return Err(format!(
-                    "artifact `{}`: `{}` leaves the package",
-                    v.name, f.file
-                ));
-            }
-            copies.insert(f.file.clone(), base.join(&f.file));
-        }
-    }
-    let pipeline = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
-    files.insert("pipeline.yaml".into(), pipeline);
-    Ok(Package {
-        name: doc.metadata.name.clone(),
-        files,
-        copies,
-        images: images.into_values().collect(),
-    })
-}
 
-fn descriptors(r: &ImageRecord) -> impl Iterator<Item = &Descriptor> {
-    std::iter::once(&r.manifest)
-        .chain(std::iter::once(&r.config))
-        .chain(r.layers.iter())
-}
-
-fn append(b: &mut tar::Builder<std::fs::File>, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let mut h = tar::Header::new_gnu();
-    h.set_size(bytes.len() as u64);
-    h.set_mode(0o644);
-    h.set_cksum();
-    b.append_data(&mut h, name, bytes)
-        .map_err(|e| format!("{name}: {e}"))
-}
-
-fn create(args: &PipelineArgs, output: &Path) -> Result<String, String> {
-    let store = ContentStore::open(super::image::default_store()).map_err(|e| e.to_string())?;
-    let p = package(args, &store)?;
-    let mut files: BTreeMap<String, String> = BTreeMap::new();
-    for (name, bytes) in &p.files {
-        files.insert(name.clone(), Digest::of(bytes).to_string());
-    }
-    let mut copied = BTreeMap::new();
-    for (name, path) in &p.copies {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        files.insert(name.clone(), Digest::of(&bytes).to_string());
-        copied.insert(name, bytes);
-    }
-    let manifest = Manifest {
-        format: 1,
-        pipeline: p.name.clone(),
-        created_by: format!("mvf {}", env!("CARGO_PKG_VERSION")),
-        files,
-        images: p.images.clone(),
-    };
-    let tmp = output.with_extension("part");
-    let file = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let mut b = tar::Builder::new(file);
-    append(
-        &mut b,
-        MANIFEST,
-        &serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
-    )?;
-    append(&mut b, "oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#)?;
-    let index = json!({
-        "schemaVersion": 2,
-        "mediaType": "application/vnd.oci.image.index.v1+json",
-        "manifests": p.images.iter().map(|r| json!({
-            "mediaType": r.manifest.media_type, "digest": r.manifest.digest, "size": r.manifest.size,
-            "platform": { "os": r.platform.os, "architecture": r.platform.architecture },
-            "annotations": { "org.opencontainers.image.ref.name": r.name },
-        })).collect::<Vec<_>>(),
+    let (os, arch) = platform();
+    let mut requires = compiled.requires.clone();
+    requires.entry("os".into()).or_insert_with(|| {
+        match os {
+            "win" => "Windows 10 1809 / Server 2019 or newer",
+            "osx" => "macOS 13 or newer",
+            _ => "Linux with glibc 2.39 or newer",
+        }
+        .into()
     });
-    append(&mut b, "index.json", index.to_string().as_bytes())?;
-    for (name, bytes) in &p.files {
-        append(&mut b, &format!("{PACKAGE}{name}"), bytes)?;
-    }
-    for (name, bytes) in &copied {
-        append(&mut b, &format!("{PACKAGE}{name}"), bytes)?;
-    }
-    let mut written = BTreeSet::new();
-    let (mut unique, mut total) = (0u64, 0u64);
-    for d in p.images.iter().flat_map(descriptors) {
-        total += d.size;
-        if !written.insert(d.digest.hex().to_string()) {
-            continue;
-        }
-        unique += d.size;
-        store.verify_blob(&d.digest).map_err(|e| e.to_string())?;
-        let mut blob = store.open_blob(&d.digest).map_err(|e| e.to_string())?;
-        b.append_file(format!("blobs/sha256/{}", d.digest.hex()), &mut blob)
-            .map_err(|e| format!("blob {}: {e}", d.digest))?;
-    }
-    b.into_inner()
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, output).map_err(|e| format!("{}: {e}", output.display()))?;
-    Ok(format!(
-        "{}: pipeline `{}`, {} image(s), {:.1} MiB of layers stored once ({:.1} MiB if every image carried its own)",
-        output.display(),
-        p.name,
-        p.images.len(),
-        unique as f64 / 1048576.0,
-        total as f64 / 1048576.0
-    ))
-}
-
-/// Reads the bundle manifest (always the first entry).
-pub fn manifest(bundle: &Path) -> Result<Manifest, String> {
-    let fail = |e: String| format!("{}: {e}", bundle.display());
-    let file = std::fs::File::open(bundle).map_err(|e| fail(e.to_string()))?;
-    let mut archive = tar::Archive::new(file);
-    let entry = archive
-        .entries()
-        .map_err(|e| fail(e.to_string()))?
-        .next()
-        .ok_or_else(|| fail("empty".into()))?
-        .map_err(|e| fail(e.to_string()))?;
-    if entry.path().map_err(|e| fail(e.to_string()))?.as_ref() != Path::new(MANIFEST) {
-        return Err(fail("not an MVF bundle (no manifest)".into()));
-    }
-    let mut text = String::new();
-    entry
-        .take(16 << 20)
-        .read_to_string(&mut text)
-        .map_err(|e| fail(e.to_string()))?;
-    let m: Manifest = serde_json::from_str(&text).map_err(|e| fail(e.to_string()))?;
-    if m.format != 1 {
-        return Err(fail(format!("unsupported bundle format {}", m.format)));
-    }
-    Ok(m)
-}
-
-/// Installs a bundle: images into `store` (each blob verified by digest), package files into `dest`
-/// (each verified against the manifest). Nothing outside those two places is written, and entries
-/// the manifest does not name are refused.
-pub fn install(bundle: &Path, store: &ContentStore, dest: &Path) -> Result<Manifest, String> {
-    let m = manifest(bundle)?;
-    let host = Platform::host_linux();
-    for r in &m.images {
-        if !host.accepts(&r.platform) {
-            return Err(format!(
-                "image {} is for {}, this host runs {host}",
-                r.name, r.platform
-            ));
-        }
-    }
-    let blobs: BTreeMap<String, &Descriptor> = m
-        .images
-        .iter()
-        .flat_map(descriptors)
-        .map(|d| (d.digest.hex().to_string(), d))
-        .collect();
-    let file = std::fs::File::open(bundle).map_err(|e| e.to_string())?;
-    let mut archive = tar::Archive::new(file);
-    let mut seen = BTreeSet::new();
-    for entry in archive.entries().map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry
-            .path()
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .to_string();
-        if matches!(path.as_str(), MANIFEST | "oci-layout" | "index.json") {
-            continue;
-        }
-        if let Some(hex) = path.strip_prefix("blobs/sha256/") {
-            let d = blobs
-                .get(hex)
-                .ok_or_else(|| format!("bundle holds an undeclared blob `{hex}`"))?;
-            if !store.has(&d.digest) {
-                store
-                    .put_verified(&d.digest, Some(d.size), entry)
-                    .map_err(|e| e.to_string())?;
-            }
-            continue;
-        }
-        let name = path
-            .strip_prefix(PACKAGE)
-            .filter(|n| is_safe_relative_path(n))
-            .ok_or_else(|| format!("bundle holds an unexpected entry `{path}`"))?;
-        let want = m
+    let mut manifest = Manifest {
+        format: FORMAT,
+        id: compiled.pipeline.metadata.name.clone(),
+        version: compiled.version.clone(),
+        os: os.into(),
+        arch: arch.into(),
+        mvf: env!("CARGO_PKG_VERSION").into(),
+        requires,
+        ready_seconds: compiled.ready_seconds,
+        nodes: compiled.entries.clone(),
+        files: BTreeMap::new(),
+    };
+    for (name, path) in &files {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        manifest
             .files
-            .get(name)
-            .ok_or_else(|| format!("bundle holds an undeclared file `{name}`"))?;
+            .insert(name.clone(), Digest::of(&bytes).to_string());
+    }
+    for name in &sealed {
+        manifest
+            .files
+            .insert(name.clone(), Digest::of(b"").to_string());
+    }
+
+    let out = out.map_or_else(
+        || {
+            PathBuf::from(format!(
+                "{}-{}-{os}-{arch}.mvf",
+                manifest.id, manifest.version
+            ))
+        },
+        Path::to_path_buf,
+    );
+    let partial = out.with_extension("mvf.part");
+    let failed = |e: std::io::Error| format!("{}: {e}", partial.display());
+    let writer = std::fs::File::create(&partial).map_err(failed)?;
+    let mut tar = tar::Builder::new(GzEncoder::new(writer, Compression::default()));
+    let text = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let append = |tar: &mut tar::Builder<GzEncoder<std::fs::File>>, name: &str, bytes: &[u8]| {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, name, bytes)
+    };
+    append(&mut tar, MANIFEST, &text).map_err(failed)?;
+    for (name, path) in &files {
+        // Keeps the executable bit, and stores what a link points at.
+        tar.append_path_with_name(path, name).map_err(failed)?;
+    }
+    for name in &sealed {
+        append(&mut tar, name, b"").map_err(failed)?;
+    }
+    tar.into_inner()
+        .and_then(GzEncoder::finish)
+        .and_then(|mut f| f.flush().and_then(|()| f.sync_all()))
+        .map_err(failed)?;
+    std::fs::rename(&partial, &out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok((out, manifest))
+}
+
+fn safe(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('\\')
+        && !name.contains(':')
+        && name.split('/').all(|p| !matches!(p, "" | "." | ".."))
+}
+
+/// Reads the bundle once, checking every file against the manifest. With `into`, also writes the
+/// files there; on any error what was written is the caller's to discard.
+pub fn read(bundle: &Path, into: Option<&Path>) -> Result<Manifest, String> {
+    let bad = |why: String| format!("{}: {why}", bundle.display());
+    let file = std::fs::File::open(bundle).map_err(|e| bad(e.to_string()))?;
+    let mut tar = tar::Archive::new(GzDecoder::new(file));
+    let mut manifest: Option<Manifest> = None;
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in tar.entries().map_err(|e| bad(format!("damaged: {e}")))? {
+        let mut entry = entry.map_err(|e| bad(format!("damaged: {e}")))?;
+        let name = entry
+            .path()
+            .map_err(|e| bad(e.to_string()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let mode = entry.header().mode().unwrap_or(0o644);
+        let regular = entry.header().entry_type().is_file();
         let mut bytes = Vec::new();
         entry
-            .take(MAX_PACKAGE_FILE)
             .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        let got = Digest::of(&bytes).to_string();
-        if &got != want {
-            return Err(format!("`{name}` is {got}, the bundle declares {want}"));
+            .map_err(|e| bad(format!("damaged at {name}: {e}")))?;
+        let Some(manifest) = &manifest else {
+            if name != MANIFEST {
+                return Err(bad("not a bundle: the manifest is not first".into()));
+            }
+            let parsed: Manifest =
+                serde_json::from_slice(&bytes).map_err(|e| bad(format!("manifest: {e}")))?;
+            if parsed.format != FORMAT {
+                return Err(bad(format!("bundle format {} is not known", parsed.format)));
+            }
+            if !mvf_contract::validate::is_valid_id(&parsed.id)
+                || !safe(&parsed.version)
+                || parsed.version.contains('/')
+            {
+                return Err(bad("the manifest has an unusable id or version".into()));
+            }
+            manifest = Some(parsed);
+            continue;
+        };
+        if !regular || !safe(&name) {
+            return Err(bad(format!("refused entry `{name}`")));
         }
-        write_file(dest, name, &bytes)?;
-        seen.insert(name.to_string());
-    }
-    if let Some(missing) = m.files.keys().find(|f| !seen.contains(*f)) {
-        return Err(format!(
-            "the bundle declares `{missing}` but does not hold it"
-        ));
-    }
-    for r in &m.images {
-        if let Some(d) = descriptors(r).find(|d| !store.has(&d.digest)) {
-            return Err(format!("image {}: blob {} is missing", r.name, d.digest));
+        match manifest.files.get(&name) {
+            Some(expected) if *expected == Digest::of(&bytes).to_string() => {}
+            Some(_) => return Err(bad(format!("`{name}` does not match its digest"))),
+            None => return Err(bad(format!("`{name}` is not in the manifest"))),
         }
-        store.save_record(r).map_err(|e| e.to_string())?;
+        if !seen.insert(name.clone()) {
+            return Err(bad(format!("`{name}` appears twice")));
+        }
+        if let Some(into) = into {
+            let to = into.join(&name);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| bad(e.to_string()))?;
+            }
+            std::fs::write(&to, &bytes).map_err(|e| bad(format!("{name}: {e}")))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&to, std::fs::Permissions::from_mode(mode & 0o755))
+                    .map_err(|e| bad(format!("{name}: {e}")))?;
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
+        }
     }
-    Ok(m)
+    // Reading past the last entry checks the gzip trailer.
+    std::io::copy(&mut tar.into_inner(), &mut std::io::sink())
+        .map_err(|e| bad(format!("damaged: {e}")))?;
+    let manifest = manifest.ok_or_else(|| bad("empty".into()))?;
+    if let Some(missing) = manifest.files.keys().find(|f| !seen.contains(*f)) {
+        return Err(bad(format!("`{missing}` is missing")));
+    }
+    Ok(manifest)
 }
 
-/// Writes `bytes` to `dest/name`, creating directories.
-pub fn write_file(dest: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let path = dest.join(name);
-    path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, bytes))
-        .map_err(|e| format!("{}: {e}", path.display()))
+/// `<bundle>.sig`.
+pub fn signature_of(bundle: &Path) -> PathBuf {
+    let mut name = bundle.as_os_str().to_owned();
+    name.push(".sig");
+    PathBuf::from(name)
 }
 
-pub fn run(command: BundleCommand) -> ExitCode {
-    let result = match command {
-        BundleCommand::Create { args, output } => create(&args, &output),
-        BundleCommand::Inspect { bundle } => manifest(&bundle)
-            .and_then(|m| serde_json::to_string_pretty(&m).map_err(|e| e.to_string())),
+/// Requires a signature of `manifest` by one of `trusted`, if any is named.
+pub fn trust(bundle: &Path, manifest: &Manifest, trusted: &[String]) -> Result<(), String> {
+    if trusted.is_empty() {
+        return Ok(());
+    }
+    let mut keys = Vec::new();
+    for t in trusted {
+        keys.push(if t.starts_with("ed25519:") {
+            t.clone()
+        } else {
+            std::fs::read_to_string(t)
+                .map_err(|e| format!("--trust-signer {t}: {e}"))?
+                .trim()
+                .to_string()
+        });
+    }
+    let file = signature_of(bundle);
+    let signature =
+        std::fs::read_to_string(&file).map_err(|e| format!("unsigned: {}: {e}", file.display()))?;
+    let signature: serde_json::Value =
+        serde_json::from_str(&signature).map_err(|e| format!("{}: {e}", file.display()))?;
+    let files = manifest
+        .files
+        .iter()
+        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+        .collect();
+    mvf_management::signing::verify(&keys, &signature, &subject(manifest), &files)
+        .map(|_| ())
+        .map_err(|e| format!("{}: {e}", bundle.display()))
+}
+
+/// What a bundle signature names besides the files.
+fn subject(m: &Manifest) -> String {
+    format!("bundle {} {} {}-{}", m.id, m.version, m.os, m.arch)
+}
+
+fn describe(m: &Manifest) -> String {
+    let requires: Vec<String> = m
+        .requires
+        .iter()
+        .map(|(k, v)| format!("\n  requires {k}: {v}"))
+        .collect();
+    format!(
+        "{} {} for {}-{} (mvf {}), {} files, nodes: {}{}",
+        m.id,
+        m.version,
+        m.os,
+        m.arch,
+        m.mvf,
+        m.files.len(),
+        m.nodes.keys().cloned().collect::<Vec<_>>().join(", "),
+        requires.concat()
+    )
+}
+
+pub fn run(args: BundleArgs) -> ExitCode {
+    let result = match args.command {
+        Some(BundleCommand::Inspect { bundle }) => read(&bundle, None).map(|m| describe(&m)),
+        Some(BundleCommand::Verify {
+            bundle,
+            trust_signer,
+        }) => read(&bundle, None).and_then(|m| {
+            trust(&bundle, &m, &trust_signer)?;
+            Ok(format!(
+                "{}: {} files verified",
+                bundle.display(),
+                m.files.len()
+            ))
+        }),
+        None => create(&args.project, args.out.as_deref()).and_then(|(out, manifest)| {
+            if let Some(key) = &args.sign {
+                let files = manifest
+                    .files
+                    .iter()
+                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                    .collect();
+                let signature = mvf_management::signing::sign(key, &subject(&manifest), &files)
+                    .map_err(|e| format!("{}: {e}", key.display()))?;
+                std::fs::write(signature_of(&out), signature.to_string())
+                    .map_err(|e| e.to_string())?;
+            }
+            let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+            Ok(format!(
+                "{}\n{} ({} MB)",
+                describe(&manifest),
+                out.display(),
+                size / 1_000_000
+            ))
+        }),
     };
     match result {
-        Ok(t) => {
-            println!("{t}");
+        Ok(text) => {
+            println!("{text}");
             ExitCode::SUCCESS
         }
-        Err(e) => super::fail(1, e),
+        Err(e) => super::fail(2, e),
     }
 }

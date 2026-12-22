@@ -15,12 +15,14 @@
 
 pub mod client;
 pub mod command;
+pub mod detach;
 pub mod egress;
 pub mod endpoint;
 pub mod feed;
 pub mod model;
 pub mod preview;
 pub mod server;
+pub mod signing;
 pub mod sys;
 pub mod upload;
 
