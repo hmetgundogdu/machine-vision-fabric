@@ -552,15 +552,23 @@ impl Engine {
             Ok(()) => {
                 self.resume_from_checkpoint();
                 let cancel = options.cancel.clone();
-                let t0 = Instant::now();
-                let end = if options.pipelined {
-                    self.run_cycles_pipelined(options, observer)
+                // Extra instances of a `parallelism` node are part of starting the line: their
+                // process start is not cycle time.
+                let replicas = if options.pipelined {
+                    self.ensure_replicas(&cancel)
                 } else {
-                    self.run_cycles(
+                    Ok(())
+                };
+                self.timings.0 = started_at.elapsed().as_secs_f64() * 1e3;
+                let t0 = Instant::now();
+                let end = match replicas {
+                    Err(end) => end,
+                    Ok(()) if options.pipelined => self.run_cycles_pipelined(options, observer),
+                    Ok(()) => self.run_cycles(
                         options,
                         observer,
                         &mut |e: &mut Engine, o: &mut dyn Observer| e.on_boundary(&cancel, o),
-                    )
+                    ),
                 };
                 self.timings.1 = t0.elapsed().as_secs_f64() * 1e3;
                 end

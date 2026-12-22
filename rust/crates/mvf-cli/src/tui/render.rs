@@ -117,7 +117,6 @@ fn badge(n: &Node, backend: &str) -> (char, Color) {
     }
     match backend {
         "worker" => ('W', STEEL),
-        "oci" => ('C', ORCHID),
         "compute" | "gpu" => ('G', GREEN),
         _ => ('B', SPRING),
     }
