@@ -84,6 +84,23 @@ def plc(result: Result) -> None:
 A node that needs packages has a `pyproject.toml` next to `main.py`; `requirements.lock` is written
 for it. Keep preprocessing, inference and postprocessing in one node.
 
+## Windows line PCs
+
+Before putting a line on one, read
+[what goes wrong](https://github.com/hmetgundogdu/machine-vision-fabric/blob/main/docs/windows.md).
+In short:
+
+- Ask first: is there an operator screen? Then `mvf agent install --user`, not the service, for the
+  account that is logged on (`--account` if the prompt is another one's).
+- Unsigned `mvf.exe` may be blocked by antivirus. Tell the user; never work around it.
+- Node ids are lower-case with `-`. In a `node.yaml`, `runtime: python-node` is a file with `@node`;
+  `runtime: python` is a script that serves itself.
+- First GPU start is slow: raise `readinessTimeoutMs` (at most 600000) and keep the model cache at a
+  fixed path outside the bundle, writable by the account that runs the line.
+- Take camera, threshold and PLC values from what runs today, never from an example. Outputs off
+  until tested; say that the line then signals nothing.
+- Try the bundle with sample images on a developer PC before copying it to the line PC.
+
 ## Error codes
 
 | Code | Meaning |
