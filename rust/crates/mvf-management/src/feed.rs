@@ -694,6 +694,11 @@ impl Observer for Tap {
         if let Some(&i) = self.index.get(node) {
             self.activity.running[i].fetch_add(1, Ordering::Relaxed);
         }
+        // A source may wait long for its first frame (a triggered camera). The line runs from
+        // here, not from the end of its first cycle: `mvf agent add` waits for this.
+        if self.status.is_some() {
+            self.publish(true);
+        }
     }
 
     fn node_stopped(&mut self, cycle: u64, node: &str) {
@@ -922,6 +927,19 @@ mod tests {
 
     /// The announcement of a pause meets a reader that holds the lock. No cycle follows, so it must
     /// not wait for one.
+    #[test]
+    fn a_line_waiting_for_its_first_frame_is_reported_running() {
+        let info = RuntimeInfo {
+            pipeline: "p".into(),
+            version: "t".into(),
+            mode: "serial".into(),
+        };
+        let feed = Feed::new(info, FeedConfig::default());
+        let mut tap = Tap::new(feed.clone(), ["cam".to_string()]);
+        tap.node_started(1, "cam");
+        assert_eq!(feed.snapshot().1["status"], "running");
+    }
+
     #[test]
     fn a_pause_announced_while_a_reader_holds_the_lock_is_published_while_paused() {
         let info = RuntimeInfo {
