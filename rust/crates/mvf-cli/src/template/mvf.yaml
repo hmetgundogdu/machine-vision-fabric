@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/hmetgundogdu/machine-vision-fabric/main/schemas/mvf.schema.json
+name: NAME
+version: 1.0.0
+
+nodes:
+  camera:  { path: nodes/camera }
+  inspect: { path: nodes/inspect, config: { threshold: 0.5 } }
+  plc:     { path: nodes/plc }
+
+flow:
+  - camera -> inspect -> plc

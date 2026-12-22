@@ -20,7 +20,8 @@ import struct
 
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
-    "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType"
+    "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",
+    "node", "Image", "Result", "Tensor"
 ]
 
 # ---- typed-payload descriptor (must match Mvf.Abstractions.PayloadDescriptor) ----
@@ -700,3 +701,6 @@ def run_node(module_id, handle, on_checkpoint=None, on_restore=None, on_start=No
 
     _serve(module_id, "analyzer", True, on_execute, on_checkpoint, on_restore, on_start,
            on_configure, extra_features=("inputs",))
+
+
+from ._declare import node, Image, Result, Tensor  # noqa: E402

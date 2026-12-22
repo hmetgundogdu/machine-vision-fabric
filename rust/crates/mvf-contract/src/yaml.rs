@@ -336,3 +336,84 @@ pub fn from_str<T: DeserializeOwned>(input: &str, limits: &YamlLimits) -> Result
         }
     })
 }
+/// The 1-based line of the value at `path` (mapping keys and sequence indexes) in a document that
+/// [`parse_value`] accepted, so that an error about a value can say where it is written. For a
+/// mapping entry it is the line of the key.
+pub fn line_of(input: &str, path: &[&str]) -> Option<usize> {
+    struct Level {
+        /// Index of the next item of a sequence; `None` in a mapping.
+        index: Option<usize>,
+        /// The key whose value comes next, in a mapping.
+        key: Option<(String, usize)>,
+        matched: bool,
+    }
+    let mut stack: Vec<Level> = Vec::new();
+    for item in Parser::new_from_str(input) {
+        let (event, span) = item.ok()?;
+        let line = span.start.line();
+        let segment = match (&event, stack.last_mut()) {
+            (Event::MappingEnd | Event::SequenceEnd, _) => {
+                stack.pop();
+                continue;
+            }
+            (Event::Scalar(value, ..), Some(level))
+                if level.index.is_none() && level.key.is_none() =>
+            {
+                level.key = Some((value.to_string(), line));
+                continue;
+            }
+            (
+                Event::Scalar(..) | Event::MappingStart(..) | Event::SequenceStart(..),
+                Some(level),
+            ) => match &mut level.index {
+                Some(i) => {
+                    *i += 1;
+                    Some(((*i - 1).to_string(), line))
+                }
+                None => level.key.take(),
+            },
+            _ => None,
+        };
+        let parent = stack.iter().all(|l| l.matched);
+        let depth = stack.len();
+        let matched = match &segment {
+            Some((name, at)) => {
+                let hit = parent && path.get(depth - 1) == Some(&name.as_str());
+                if hit && depth == path.len() {
+                    return Some(*at);
+                }
+                hit
+            }
+            None => true,
+        };
+        match event {
+            Event::MappingStart(..) => stack.push(Level {
+                index: None,
+                key: None,
+                matched,
+            }),
+            Event::SequenceStart(..) => stack.push(Level {
+                index: Some(0),
+                key: None,
+                matched,
+            }),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod line_tests {
+    #[test]
+    fn a_value_is_found_by_its_path() {
+        let text = "name: a\nnodes:\n  x:\n    path: p\n    config: { t: 1 }\nflow:\n  - a -> b\n  - b -> c\n";
+        assert_eq!(super::line_of(text, &["nodes", "x"]), Some(3));
+        assert_eq!(
+            super::line_of(text, &["nodes", "x", "config", "t"]),
+            Some(5)
+        );
+        assert_eq!(super::line_of(text, &["flow", "1"]), Some(8));
+        assert_eq!(super::line_of(text, &["nodes", "y"]), None);
+    }
+}

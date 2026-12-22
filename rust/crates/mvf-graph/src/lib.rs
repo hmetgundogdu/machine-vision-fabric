@@ -78,7 +78,7 @@ pub struct PipelineSpec {
     /// Volumes nodes may mount (#31): persistent, shared, host binds and pinned artifacts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<mvf_contract::VolumeDecl>,
-    /// How application nodes execute (#39). Absent = container-only.
+    /// How application nodes execute (#39). Absent = native.
     #[serde(default)]
     pub execution: ExecutionSpec,
 }

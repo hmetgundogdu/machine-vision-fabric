@@ -63,6 +63,13 @@ public static class WorkerModule
             reply.Value = result.Value;
         });
 
+    private static string Declaration(string capability) => capability switch
+    {
+        "classifier" => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"class","type":"classification"}]}""",
+        "processor" => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"}]}""",
+        _ => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"},{"name":"class","type":"classification"},{"name":"result","type":"json"}]}""",
+    };
+
     private static void WriteFrame(Arena arena, Request request, Output output, Reply reply)
     {
         if (request.Out < 0)
@@ -78,6 +85,13 @@ public static class WorkerModule
     private static int Serve(string moduleId, string capability, bool writable, ModuleHooks hooks,
         Action<Request, Payload, Arena, Reply> execute)
     {
+        // `MVF_DESCRIBE=1`: print the node's ports for `mvf check` and exit without serving.
+        if (Environment.GetEnvironmentVariable("MVF_DESCRIBE") == "1")
+        {
+            Console.Out.WriteLine(Declaration(capability));
+            return 0;
+        }
+
         var path = Environment.GetEnvironmentVariable("MVF_ARENA_PATH");
         if (string.IsNullOrEmpty(path))
         {

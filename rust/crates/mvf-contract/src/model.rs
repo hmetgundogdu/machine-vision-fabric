@@ -995,6 +995,8 @@ impl Artifact {
 pub enum WorkerRuntime {
     /// A Python script using the MVF Python SDK.
     Python,
+    /// A Python file with one `@node` function, served by `mvf_sdk.host`.
+    PythonNode,
     /// A native executable (e.g. built with the C++ SDK).
     Executable,
 }
