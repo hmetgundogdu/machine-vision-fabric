@@ -1594,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-cli"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-compute"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-contract",
  "mvf-engine",
@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-contract"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "saphyr-parser",
  "semver",
@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-display"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "crc32fast",
  "libc",
@@ -1656,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-display-host"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "memmap2",
  "mvf-contract",
@@ -1673,7 +1673,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-engine"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-contract",
  "mvf-display",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-graph"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-contract",
  "regex",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-ipc"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "libc",
  "mvf-engine",
@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-management"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "ed25519-dalek",
  "libc",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-memory"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "memmap2",
  "serde",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-remote"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "mvf-management",
  "rcgen",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-storage"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "libc",
  "mvf-contract",
@@ -1763,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "mvf-worker"
-version = "3.0.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "libc",
  "mvf-contract",

@@ -73,7 +73,7 @@ pub struct Node {
 }
 
 impl Node {
-    /// Colour family, as in the legacy dashboard.
+    /// Colour family.
     pub fn category(&self) -> &'static str {
         match self.primitive.as_deref() {
             Some("value") => "value",
@@ -334,7 +334,7 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
-/// Formats microseconds the way the legacy dashboard did (µs, ms, s, m).
+/// Formats microseconds (µs, ms, s, m).
 pub fn duration(us: f64) -> String {
     if us <= 0.0 {
         "-".into()

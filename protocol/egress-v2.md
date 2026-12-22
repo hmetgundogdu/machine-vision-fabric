@@ -1,17 +1,8 @@
 # Egress records, version 2
 
-The live stream of a run, as served by `mvf-egress`. Why it is built this way:
+The live stream of a run. Read it from the local management endpoint, or from another machine with
+`mvf agent --host <pc> watch <line>`. Why it is built this way:
 [ADR-0009](../docs/adr/0009-egress.md).
-
-## Transport
-
-| URL | One record is |
-|---|---|
-| `tcp://`, `tcps://` | `u32` length, then that many bytes |
-| `ws://`, `wss://` | one binary WebSocket message, **without** the length |
-
-The server only sends. The first record a viewer gets is the topology, as soon as a run exists. It comes again
-when a new run starts or a live replacement changes a module's version.
 
 ## Record
 
@@ -63,7 +54,7 @@ nonsense. Adding a field or a kind therefore needs a new version.
 
 ## The local side
 
-`mvf-egress` gets the records from the runtime's [management endpoint](management-v1.md): after `hello`, the
+A reader gets the records from the runtime's [management endpoint](management-v1.md): after `hello`, the
 request `{"op":"egress"}`, the reply `{"op":"egress","version":2,"payloads":["camera"]}`, and then records with
 a length prefix until the run ends. A role below `previewer` gets them without payloads. A runtime that was not
 started with `--egress` answers `not-enabled`.

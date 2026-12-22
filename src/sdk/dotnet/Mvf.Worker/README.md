@@ -6,7 +6,7 @@ the .NET counterpart of the Python (`src/sdk/python/mvf_sdk`) and C++ (`src/sdk/
 speaks the same protocol, so a .NET module can replace a Python or C++ one.
 
 It is not `MachineVisionFabric.Sdk` (`../Mvf.Sdk`). That package builds in-process modules for the
-.NET engine.
+engine.
 
 - **Control plane:** protocol v2 (binary frames, [`protocol/worker-v2.md`](../../../../protocol/worker-v2.md))
   when the engine offers it with `MVF_PROTOCOL=2`, otherwise v1 (JSON lines,

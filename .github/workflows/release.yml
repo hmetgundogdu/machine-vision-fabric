@@ -19,8 +19,7 @@ jobs:
       - name: Pack
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          # C# nodes run under `mvf` as workers built with this SDK (#32). The in-process SDK of the
-          # legacy runtime (Mvf.Sdk, Mvf.Graph, Mvf.Abstractions) is archived; its last packages are 1.1.0.
+          # C# nodes are worker programs built with this SDK.
           dotnet pack src/sdk/dotnet/Mvf.Worker/Mvf.Worker.csproj -c Release -p:Version="$VERSION" -o dist
       - uses: actions/upload-artifact@v4
         with:
@@ -142,4 +141,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

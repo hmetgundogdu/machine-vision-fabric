@@ -18,6 +18,8 @@ import json
 import mmap
 import struct
 
+__version__ = "1.0.0rc1"
+
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
     "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",

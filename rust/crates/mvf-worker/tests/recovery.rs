@@ -224,7 +224,7 @@ fn a_worker_takes_a_bound_config_field_live_and_is_reopened_when_it_refuses() {
 }
 
 /// A live edit belongs to the node, not to the generation that happened to run when it was made: a
-/// replacement (`mvf deploy apply`, `restart --node`) and a rollback keep it, as a restart does.
+/// replacement (`restart --node`) and a rollback keep it, as a restart does.
 #[test]
 fn a_live_edit_survives_a_replacement_and_the_rollback() {
     struct Driver {

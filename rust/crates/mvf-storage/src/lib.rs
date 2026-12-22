@@ -3,7 +3,7 @@
 //! MVF owns the declaration, binding, authorization, provisioning, lifecycle and accounting of a
 //! node's filesystem; the operating system does every read and write. There is no file proxy and
 //! no file API: a node opens `MVF_VOLUME_<NAME>` (a worker, a host path) or its mount target (an
-//! OCI node, a kernel bind or tmpfs) with `open()`, `pathlib`, `std::fs` or OpenCV.
+//! node) with `open()`, `pathlib`, `std::fs` or OpenCV.
 //!
 //! ```text
 //! <root>/volumes/<pipeline>/<volume>/data/        persistent and shared volumes (retained)

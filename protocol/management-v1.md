@@ -7,7 +7,7 @@ logs, and authorized commands that go through the engine's own validation
 Reference implementations:
 - `rust/crates/mvf-management`: the server and client;
 - `mvf manage`: the local CLI;
-- `rust/crates/mvf-remote`: the TLS relay and remote client;
+- `rust/crates/mvf-remote`: certificates and roles of the agent's remote endpoint ([agent](../docs/agent.md));
 - `clients/mvf-manage-py`: a Python client using only the standard library, local or over TLS.
 
 ## Endpoint
@@ -25,8 +25,8 @@ Reference implementations:
   - The registry file lives in `%LOCALAPPDATA%\mvf\run`.
 - **Discovery:** each runtime writes `<name>.json` next to its endpoint with `endpoint`, `pid`,
   `pipeline`, `startedAtMs` and `api`. Both files are removed when the runtime stops.
-- There is no network listener in the runtime. Remote access goes through the separate relay
-  (see [Remote](#remote-the-relay)).
+- There is no network listener in the runtime. Remote access goes through the
+  [agent](../docs/agent.md).
 
 ## Framing
 
@@ -145,7 +145,7 @@ Errors are `{"op":"error","code":…,"message":…}`. The codes:
 - **Line limit:** after an operator's `hello`, a request line may be up to 1 MiB (upload
   chunks); for everyone else it stays 64 KiB.
 - The endpoint's owner is an `operator`, as principal `local`.
-- **`onBehalfOf`:** a client running as the owner (the relay) may speak for someone else:
+- **`onBehalfOf`:** a client running as the owner may speak for someone else:
   `{"op":"hello","api":[1],"onBehalfOf":{"principal":"alice","role":"observer","via":"…"}}`.
   The session then has that principal and role, never more than `operator`. An unknown role is
   refused (`invalid`).
@@ -280,31 +280,13 @@ A prepared node package (a directory with `node.yaml` and its files) goes to
     differ from what was signed, or the signature is malformed).
   - The signature is kept as `signature.json` beside the staged package's `manifest.json`.
   - Without trusted signers, packages stage unsigned: trust then rests on who may upload.
-  - `mvf-remote sign keygen` and `mvf-remote sign package` make keys and signatures;
+  - `mvf keygen` makes keys;
     `--signature FILE` on `upload` sends one.
 
-## Remote: the relay
+## Remote access
 
-`mvf-remote serve` runs as the runtime's user, next to it, and listens only on the address it is
-given.
-
-- **Protocol:** the same JSON lines over **TLS 1.3 with a client certificate**. The relay checks
-  each connection in turn:
-  1. The certificate must chain to the relay's CA and be within its validity dates.
-  2. Its SHA-256 fingerprint must be in `access.json` and not revoked. The file is re-read for
-     every connection.
-  3. The listed name and role become `onBehalfOf` on the relay's own connection to the local
-     endpoint.
-- **Commands, uploads and previews:** the relay refuses an op the role does not allow
-  (`forbidden`) before it reaches the runtime, and the runtime would refuse it too. `preview`
-  needs a previewer and streams like `subscribe`. `upload` and `upload-status` need an operator,
-  whose request lines may be 1 MiB.
-- **Audit:** the runtime audits commands under the remote principal, `via` the relay and the
-  peer address. The relay keeps its own log of admitted and refused connections and forbidden
-  requests.
-- **Limits:** 8 clients, a 5 s handshake, a 5 min idle timeout, a 5 s write timeout, requests of
-  at most 64 KiB.
-- **Certificates:** `mvf-remote pki init|issue|revoke` manages a small private CA (ECDSA P-256).
+Nothing here is served to a network. Another machine reaches a PC through its agent:
+[agent](../docs/agent.md).
 
 ## Guarantees and budgets
 

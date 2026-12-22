@@ -1,4 +1,4 @@
-//! `mvf bundle` and `mvf deploy`: install, update, failed update and rollback of a native line.
+//! `mvf bundle` and `mvf agent`: install, update, failed update and rollback of a native line.
 //!
 //! The nodes are builtins, so no Python is downloaded; `python_bundle` covers a Python project.
 

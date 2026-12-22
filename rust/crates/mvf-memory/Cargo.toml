@@ -1,6 +1,6 @@
 [package]
 name = "mvf-memory"
-description = "MVF CPU data plane: typed payload descriptor (wire-compatible with the .NET engine) and the file-backed shared-memory arena."
+description = "MVF CPU data plane: typed payload descriptor and the file-backed shared-memory arena."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
