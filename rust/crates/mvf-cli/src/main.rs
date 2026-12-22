@@ -9,6 +9,7 @@
 mod agent;
 mod bundle;
 mod collect;
+mod fleet;
 mod line;
 mod manage;
 mod new;
@@ -17,6 +18,7 @@ mod pyenv;
 mod remote;
 mod service;
 mod settings;
+mod sync;
 mod tui;
 mod volume;
 
@@ -181,6 +183,11 @@ enum Command {
         #[command(subcommand)]
         command: agent::AgentCommand,
     },
+    /// See and control every PC from one place.
+    Fleet {
+        #[command(subcommand)]
+        command: fleet::FleetCommand,
+    },
     /// Make a signing key for bundles and packages.
     Keygen {
         /// Directory for `signer.pk8` (keep it private) and `signer.pub`.
@@ -256,6 +263,7 @@ fn main() -> ExitCode {
             Err(e) => fail(2, e),
         },
         Command::Agent { target, command } => agent::run(command, &target),
+        Command::Fleet { command } => fleet::run(command),
         Command::Host => host(),
         Command::Volume { storage, command } => volume::run(
             &storage
