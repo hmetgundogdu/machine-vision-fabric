@@ -1,8 +1,10 @@
 name: CI
 
+# A branch is checked through its pull request; a push run of the same commit would only take
+# runners (macOS ones are scarce).
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 concurrency:
