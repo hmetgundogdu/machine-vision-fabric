@@ -48,14 +48,11 @@ jobs:
   cpp-sdk:
     name: C++ SDK (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # GitHub often has no macOS runner to give: the release goes out without that file then.
-    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04,   label: linux-x64 }
-          - { os: macos-latest,   label: osx-arm64 }
           - { os: windows-latest, label: win-x64 }
     steps:
       - uses: actions/checkout@v4
@@ -82,14 +79,11 @@ jobs:
   cli:
     name: CLI (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    # GitHub often has no macOS runner to give: the release goes out without that file then.
-    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04,   label: linux-x64 }
-          - { os: macos-latest,   label: osx-arm64 }
           - { os: windows-latest, label: win-x64 }
     defaults:
       run:
@@ -147,3 +141,34 @@ jobs:
           files: artifacts/**/*
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+
+  # GitHub often has no macOS runner to give, and a queued job would hold the release for a day: the
+  # macOS files are added to the published release if and when a runner comes. Nothing checks them.
+  macos:
+    name: macOS files (osx-arm64)
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: C++ SDK
+        run: |
+          cmake -S src/sdk/cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release "-DMVF_SDK_VERSION=${GITHUB_REF_NAME#v}"
+          cmake --build build/cpp --config Release
+          cmake --install build/cpp --config Release --prefix stage
+          (cd stage && zip -r "../mvf-sdk-cpp-$GITHUB_REF_NAME-osx-arm64.zip" .)
+      - name: CLI
+        working-directory: rust
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_PROFILE_RELEASE_STRIP: "debuginfo"
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo build --release --locked -p mvf-cli -p mvf-display-host
+          name="mvf-$GITHUB_REF_NAME-osx-arm64"
+          mkdir -p "stage/$name"
+          cp target/release/mvf target/release/mvf-display-host ../LICENSE "stage/$name"
+          (cd stage && zip -r "../../$name.zip" "$name")
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" mvf-*osx-arm64.zip
