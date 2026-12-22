@@ -24,6 +24,11 @@ fn home() -> PathBuf {
 fn write_trust(dir: &Path, trusted: &[String]) -> Result<(), String> {
     let lines = dir.join("lines");
     std::fs::create_dir_all(&lines).map_err(|e| format!("{}: {e}", lines.display()))?;
+    write_keys(&lines, trusted)
+}
+
+/// The signers every bundle added in `lines` must be signed by one of.
+fn write_keys(lines: &Path, trusted: &[String]) -> Result<(), String> {
     let mut keys = String::new();
     for t in trusted {
         let key = if t.starts_with("ed25519:") {
@@ -250,4 +255,137 @@ pub fn run() -> Result<(), String> {
         unsafe { std::env::set_var(key, home.join(sub)) };
     }
     windows_service::service_dispatcher::start(NAME, service_entry).map_err(|e| format!("{e:?}"))
+}
+
+/// The logon start of a user's agent: a scheduled task, so that it can be given administrator
+/// rights without a prompt at every logon.
+#[cfg(windows)]
+fn task_xml(exe: &Path, user: &str, elevated: bool) -> String {
+    let escape = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let (user, exe) = (escape(user), escape(&exe.display().to_string()));
+    let level = if elevated {
+        "HighestAvailable"
+    } else {
+        "LeastPrivilege"
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>{level}</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>agent run --hidden</Arguments></Exec></Actions>
+</Task>
+"#
+    )
+}
+
+#[cfg(windows)]
+pub fn install_user(trusted: &[String], elevated: bool) -> Result<String, String> {
+    if command("sc", &["query", NAME]).is_ok() {
+        return Err(format!(
+            "the {NAME} service is installed; remove it first (`mvf agent uninstall`), one agent per PC"
+        ));
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = std::env::var("USERNAME").map_err(|_| "USERNAME is not set".to_string())?;
+    let user = match std::env::var("USERDOMAIN") {
+        Ok(domain) => format!("{domain}\\{name}"),
+        Err(_) => name,
+    };
+    let lines = super::line::root();
+    std::fs::create_dir_all(&lines).map_err(|e| format!("{}: {e}", lines.display()))?;
+    if !trusted.is_empty() {
+        write_keys(&lines, trusted)?;
+    }
+    let file = std::env::temp_dir().join(format!("mvf-agent-{}.xml", std::process::id()));
+    let mut bytes = vec![0xff, 0xfe];
+    for unit in task_xml(&exe, &user, elevated).encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    let path = file.display().to_string();
+    let created = command("schtasks", &["/Create", "/TN", NAME, "/XML", &path, "/F"]);
+    let _ = std::fs::remove_file(&file);
+    created.map_err(|e| {
+        if elevated {
+            format!("{e}(--elevated needs an elevated prompt)")
+        } else {
+            e
+        }
+    })?;
+    command("schtasks", &["/Run", "/TN", NAME])?;
+    Ok(format!(
+        "{NAME} starts at the logon of {user} and is running now; lines in {}",
+        lines.display()
+    ))
+}
+
+#[cfg(windows)]
+pub fn uninstall_user() -> Result<String, String> {
+    let _ = command("schtasks", &["/End", "/TN", NAME]);
+    command("schtasks", &["/Delete", "/TN", NAME, "/F"])?;
+    Ok(format!(
+        "{NAME} no longer starts at logon; stop lines with `mvf agent stop --all`"
+    ))
+}
+
+/// Starts the agent in a hidden console and keeps its notification-area icon, without a window.
+#[cfg(windows)]
+pub fn run_hidden() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = std::process::Command::new(exe)
+        .args(["agent", "run", "--attached"])
+        // Held open for as long as this process lives, however it ends.
+        .stdin(std::process::Stdio::piped())
+        // CREATE_NO_WINDOW
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // `Child::wait` would close it and end the agent: keep it apart.
+    let _held = child.stdin.take();
+    // SAFETY: detaches this process from its console; nothing is written to it afterwards.
+    unsafe { windows_sys::Win32::System::Console::FreeConsole() };
+    // Without an icon the agent still runs; wait for it then.
+    if super::tray::run(&mut child).is_ok() && matches!(child.try_wait(), Ok(None)) {
+        // "Exit agent" from the menu. The lines are their own processes and keep running.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        std::process::exit(status.code().unwrap_or(1))
+    }
+}
+
+#[cfg(unix)]
+const USER_AGENT_IS_WINDOWS_ONLY: &str = "--user is for Windows; on Linux use the service";
+
+#[cfg(unix)]
+pub fn install_user(_: &[String], _: bool) -> Result<String, String> {
+    Err(USER_AGENT_IS_WINDOWS_ONLY.into())
+}
+
+#[cfg(unix)]
+pub fn uninstall_user() -> Result<String, String> {
+    Err(USER_AGENT_IS_WINDOWS_ONLY.into())
+}
+
+#[cfg(unix)]
+pub fn run_hidden() -> Result<(), String> {
+    agent::serve()
 }
