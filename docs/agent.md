@@ -29,6 +29,25 @@ wrote, `remove` drops it, and a later `add` under the same name replaces it.
 `mvf agent install --trust-signer keys/signer.pub` makes the PC accept only bundles signed by that
 key, whoever adds them.
 
+## In a user's session (Windows)
+
+A service has no desktop, so a window a node opens is not seen. On a PC with an operator screen,
+install the agent for the user who is logged in instead:
+
+```powershell
+mvf agent install --user              # starts at logon, in the background, no window
+mvf agent install --user --elevated   # the same with administrator rights (elevated prompt)
+mvf agent add my-line.mvf --site site.yaml
+mvf agent uninstall --user
+```
+
+The agent sits in the notification area: right-click for status, the lines folder, stopping every
+line (asked first) and ending the agent; ending it stops no line.
+
+The lines are that user's (`~/.mvf/lines`), and they start when the user logs on, not at boot:
+set the PC to log on by itself if it has to come back unattended. One agent per PC: remove the
+service first. `--elevated` gives every node administrator rights too.
+
 ## Keeping lines healthy
 
 - A dead line is started again after 1, 2, 4, 8 and 16 seconds; after five starts that did not last
