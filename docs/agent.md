@@ -17,6 +17,8 @@ try them on a developer PC.
 
 ## The service
 
+Step by step on a Windows PC: [a line as a service](windows-service.md).
+
 | | Windows | Linux |
 |---|---|---|
 | Runs as | service `mvf-agent`, `NT AUTHORITY\LocalService` | systemd unit, user `mvf` |
