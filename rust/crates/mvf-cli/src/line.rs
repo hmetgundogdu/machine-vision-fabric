@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use mvf_contract::validate::is_valid_id;
 use mvf_management::detach::spawn_detached;
 use mvf_management::{Client, Instance, list, runtime_dir};
-use mvf_oci::Digest;
+use mvf_storage::Digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

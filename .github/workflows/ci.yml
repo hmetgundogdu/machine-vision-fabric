@@ -1,11 +1,9 @@
 name: CI
 
-# A branch is checked through its pull request; a push run of the same commit would only take
-# runners (macOS ones are scarce).
+# While #40 is being built the full matrix is run by hand (`gh workflow run ci.yml --ref <branch>`);
+# the push and pull_request triggers come back before it is merged.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

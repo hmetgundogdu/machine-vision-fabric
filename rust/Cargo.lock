@@ -1601,12 +1601,10 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "mvf-compute",
- "mvf-container",
  "mvf-contract",
  "mvf-engine",
  "mvf-graph",
  "mvf-management",
- "mvf-oci",
  "mvf-storage",
  "mvf-worker",
  "ratatui",
@@ -1626,21 +1624,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wgpu",
-]
-
-[[package]]
-name = "mvf-container"
-version = "3.0.1"
-dependencies = [
- "mvf-contract",
- "mvf-display",
- "mvf-engine",
- "mvf-graph",
- "mvf-oci",
- "mvf-storage",
- "mvf-worker",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1763,18 +1746,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mvf-oci"
-version = "3.0.1"
-dependencies = [
- "flate2",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tar",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "mvf-remote"
 version = "3.0.1"
 dependencies = [
@@ -1797,9 +1768,9 @@ version = "3.0.1"
 dependencies = [
  "libc",
  "mvf-contract",
- "mvf-oci",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
@@ -1815,7 +1786,6 @@ dependencies = [
  "mvf-graph",
  "mvf-ipc",
  "mvf-memory",
- "mvf-oci",
  "mvf-storage",
  "serde",
  "serde_json",

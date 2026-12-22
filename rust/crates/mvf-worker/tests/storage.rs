@@ -51,7 +51,7 @@ pub fn onnx(producer: &str) -> Vec<u8> {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    mvf_oci::Digest::of(bytes).to_string()
+    mvf_storage::Digest::of(bytes).to_string()
 }
 
 fn services(root: &Path, package: &Path) -> HostServices {

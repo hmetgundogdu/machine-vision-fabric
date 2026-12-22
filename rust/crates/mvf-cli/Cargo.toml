@@ -20,8 +20,6 @@ mvf-engine = { path = "../mvf-engine" }
 mvf-graph = { path = "../mvf-graph" }
 mvf-management = { path = "../mvf-management" }
 mvf-compute = { path = "../mvf-compute" }
-mvf-container = { path = "../mvf-container" }
-mvf-oci = { path = "../mvf-oci" }
 mvf-storage = { path = "../mvf-storage" }
 mvf-worker = { path = "../mvf-worker" }
 serde = { version = "1.0.229", features = ["derive"] }

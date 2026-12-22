@@ -64,7 +64,6 @@ impl ExecutionBackend for ComputeBackend {
             enforces_cpu_limit: false,
             enforces_pids_limit: false,
             replacement: vec![Replacement::Stateless],
-            grants: Default::default(),
             private_arenas: false,
             storage: Default::default(),
             display: Default::default(),

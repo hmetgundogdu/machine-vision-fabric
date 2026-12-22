@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mvf_oci::Digest;
+use mvf_storage::Digest;
 
 /// The CPython this release of `mvf` runs nodes with (python-build-standalone).
 const VERSION: &str = "3.12.16";

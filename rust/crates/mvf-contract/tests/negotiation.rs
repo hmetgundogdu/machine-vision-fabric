@@ -24,7 +24,6 @@ fn in_process() -> BackendCapabilities {
         enforces_cpu_limit: false,
         enforces_pids_limit: false,
         replacement: vec![Replacement::Stateless, Replacement::Stateful],
-        grants: Default::default(),
         private_arenas: false,
         storage: Default::default(),
         display: Default::default(),
@@ -43,7 +42,6 @@ fn worker() -> BackendCapabilities {
         enforces_cpu_limit: false,
         enforces_pids_limit: false,
         replacement: vec![Replacement::Stateless],
-        grants: Default::default(),
         private_arenas: false,
         storage: Default::default(),
         display: Default::default(),
@@ -62,7 +60,6 @@ fn compute() -> BackendCapabilities {
         enforces_cpu_limit: false,
         enforces_pids_limit: false,
         replacement: vec![Replacement::Stateless],
-        grants: Default::default(),
         private_arenas: false,
         storage: Default::default(),
         display: Default::default(),
@@ -101,40 +98,15 @@ fn missing_backend_is_a_structured_rejection() {
 
 #[test]
 fn sandbox_requirement_fails_closed_without_a_sandbox_backend() {
-    let mut fake_oci = worker();
-    fake_oci.kind = BackendKind::Oci; // a process backend posing as OCI is still only `process`
-    let err = negotiate(&load("oci-sandboxed-detector.yaml"), &[fake_oci]).unwrap_err();
-    let codes: Vec<_> = err.rejections[0].reasons.iter().map(|r| r.code).collect();
+    let contract = contract_with(
+        "  isolation: { minimum: sandbox }\n  resources: { memoryMib: 64, enforcement: required }\n",
+        "worker",
+    )
+    .expect("valid");
+    let err = negotiate(&contract, &[worker()]).unwrap_err();
+    let codes = codes_of(&err);
     assert!(codes.contains(&"negotiation.isolation-insufficient"));
     assert!(codes.contains(&"negotiation.resource-limit-unenforceable"));
-}
-
-#[test]
-fn enforcing_sandbox_backend_is_accepted() {
-    let oci = BackendCapabilities {
-        kind: BackendKind::Oci,
-        isolation: IsolationLevel::Sandbox,
-        targets: vec![Target::Cpu],
-        zero_copy_domains: vec![MemoryDomain::Host],
-        cancellation: Cancellation::Enforceable,
-        enforceable_termination: true,
-        enforces_memory_limit: true,
-        enforces_cpu_limit: true,
-        enforces_pids_limit: true,
-        replacement: vec![Replacement::Stateless],
-        grants: GrantSupport {
-            network: vec![NetworkPolicy::None],
-            devices: vec![],
-            cdi_devices: vec![],
-            lsm: vec![],
-        },
-        private_arenas: false,
-        storage: Default::default(),
-        display: Default::default(),
-    };
-    let p = negotiate(&load("oci-sandboxed-detector.yaml"), &[oci]).expect("placed");
-    assert_eq!(p.backend, BackendKind::Oci);
-    assert!(p.notes.is_empty());
 }
 
 #[test]
@@ -199,73 +171,6 @@ fn pinned_backend_is_never_substituted() {
     );
 }
 
-fn sandbox(grants: GrantSupport) -> BackendCapabilities {
-    BackendCapabilities {
-        kind: BackendKind::Oci,
-        isolation: IsolationLevel::Sandbox,
-        targets: vec![Target::Cpu],
-        zero_copy_domains: vec![MemoryDomain::Host],
-        cancellation: Cancellation::Enforceable,
-        enforceable_termination: true,
-        enforces_memory_limit: true,
-        enforces_cpu_limit: true,
-        enforces_pids_limit: true,
-        replacement: vec![Replacement::Stateless],
-        grants,
-        private_arenas: false,
-        storage: Default::default(),
-        display: Default::default(),
-    }
-}
-
-#[test]
-fn sandbox_permissions_are_default_deny_and_unavailable_grants_fail_closed() {
-    let mut contract = load("oci-sandboxed-detector.yaml");
-    let none = GrantSupport {
-        network: vec![NetworkPolicy::None],
-        devices: vec!["/dev/video0".into()],
-        cdi_devices: vec![],
-        lsm: vec![],
-    };
-    assert!(
-        negotiate(&contract, &[sandbox(none.clone())]).is_ok(),
-        "no grants requested"
-    );
-
-    contract.spec.permissions.network = NetworkPolicy::Loopback.into();
-    contract.spec.permissions.devices = vec![
-        DeviceGrant {
-            path: "/dev/video0".into(),
-            access: DeviceAccess::R,
-        },
-        DeviceGrant {
-            path: "/dev/ttyUSB0".into(),
-            access: DeviceAccess::Rw,
-        },
-    ];
-    contract.spec.permissions.cdi_devices = vec!["nvidia.com/gpu=0".into()];
-    let err = negotiate(&contract, &[sandbox(none)]).unwrap_err();
-    let codes: Vec<_> = err.rejections[0].reasons.iter().map(|r| r.code).collect();
-    assert_eq!(
-        codes,
-        [
-            "negotiation.permission-unsupported",
-            "negotiation.device-unavailable",
-            "negotiation.cdi-device-unavailable"
-        ]
-    );
-}
-
-#[test]
-fn permissions_do_not_apply_to_non_restricting_backends() {
-    let mut contract = load("python-worker-classifier.yaml");
-    contract.spec.permissions.devices = vec![DeviceGrant {
-        path: "/dev/video0".into(),
-        access: DeviceAccess::Rw,
-    }];
-    assert!(negotiate(&contract, &[worker()]).is_ok());
-}
-
 fn contract_with(spec_extra: &str, backend: &str) -> Result<NodeContract, ContractError> {
     let artifact = match backend {
         "worker" => "{ backend: worker, runtime: python, entry: m.py, protocol: 1 }",
@@ -320,109 +225,6 @@ fn contradictory_memory_and_parallelism_requests_are_invalid() {
     assert!(
         codes("  execution: { maxParallelism: 4 }\n  lifecycle: { replacement: stateless }\n")
             .is_empty()
-    );
-}
-
-fn network_contract(isolation: &str, network: &str) -> Result<NodeContract, ContractError> {
-    parse_contract(&format!(
-        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: test.net, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: frame, channel: data, type: frame }} ]\n  artifacts: [ {{ backend: oci, image: x, digest: \"sha256:{}\" }} ]\n  isolation: {{ minimum: {isolation} }}\n  permissions:\n    network:\n{network}",
-        "0".repeat(64)
-    ))
-}
-
-#[test]
-fn network_rules_are_validated() {
-    let codes = |isolation: &str, network: &str| match network_contract(isolation, network) {
-        Ok(_) => Vec::new(),
-        Err(ContractError::Invalid(issues)) => issues.iter().map(|i| i.code).collect(),
-        Err(e) => panic!("{e}"),
-    };
-    let ok = "      mode: restricted\n      inbound: [ { protocol: tcp, port: 2121, source: 192.168.1.10/32 }, { protocol: tcp, portRange: 50000-50100 } ]\n      outbound: [ { protocol: tcp, destination: 10.0.0.5, port: 502 } ]\n";
-    assert!(codes("sandbox", ok).is_empty());
-    assert_eq!(codes("process", ok), ["contract.isolation.needs-sandbox"]);
-    assert_eq!(
-        codes(
-            "sandbox",
-            "      mode: none\n      inbound: [ { protocol: tcp, port: 1 } ]\n"
-        ),
-        ["contract.permissions.network-rules-need-restricted"]
-    );
-    assert_eq!(
-        codes(
-            "sandbox",
-            "      mode: restricted\n      inbound: [ { protocol: tcp, port: 21, portRange: 1-2 } ]\n"
-        ),
-        ["contract.permissions.invalid-port"]
-    );
-    assert_eq!(
-        codes(
-            "sandbox",
-            "      mode: restricted\n      inbound: [ { protocol: tcp, portRange: 9-3 } ]\n"
-        ),
-        ["contract.permissions.invalid-port"]
-    );
-    assert_eq!(
-        codes(
-            "sandbox",
-            "      mode: restricted\n      inbound: [ { protocol: tcp, port: 21, source: 300.1.1.1/8 } ]\n"
-        ),
-        ["contract.permissions.invalid-cidr"]
-    );
-    assert_eq!(
-        codes(
-            "sandbox",
-            "      mode: restricted\n      outbound: [ { protocol: udp, destination: 10.0.0.0/33 } ]\n"
-        ),
-        ["contract.permissions.invalid-cidr"]
-    );
-    assert!(
-        network_contract("sandbox", "      mode: restricted\n      outbound: allow\n").is_err(),
-        "only `deny` or a list"
-    );
-}
-
-#[test]
-fn restricted_networking_needs_an_enforcing_backend_and_host_networking_is_reported() {
-    let rules = "      mode: restricted\n      inbound: [ { protocol: tcp, port: 2121 } ]\n";
-    let restricted = network_contract("sandbox", rules).expect("valid");
-    let mut grants = GrantSupport {
-        network: vec![NetworkPolicy::None, NetworkPolicy::Host],
-        devices: vec![],
-        cdi_devices: vec![],
-        lsm: vec![],
-    };
-    let err = negotiate(&restricted, &[sandbox(grants.clone())]).expect_err("no restricted grant");
-    assert!(
-        err.rejections
-            .iter()
-            .flat_map(|r| r.reasons.iter())
-            .any(|r| r.code == "negotiation.permission-unsupported")
-    );
-    grants.network.push(NetworkPolicy::Restricted);
-    assert!(negotiate(&restricted, &[sandbox(grants.clone())]).is_ok());
-    // A trusted backend shares the host network: restricted rules fail closed there.
-    let mut on_worker = restricted.clone();
-    on_worker.spec.artifacts = vec![Artifact::Worker {
-        runtime: WorkerRuntime::Python,
-        entry: "m.py".into(),
-        protocol: 1,
-        targets: None,
-    }];
-    let err = negotiate(&on_worker, &[worker()]).expect_err("not enforceable");
-    assert!(
-        err.rejections
-            .iter()
-            .flat_map(|r| r.reasons.iter())
-            .any(|r| r.code == "negotiation.network-not-enforceable")
-    );
-    // Host networking on a sandbox is allowed, and said out loud.
-    let host = network_contract("sandbox", "      host\n").expect("valid");
-    let placed = negotiate(&host, &[sandbox(grants)]).expect("placed");
-    assert!(
-        placed
-            .notes
-            .iter()
-            .any(|n| n.code == "placement.host-network")
     );
 }
 
