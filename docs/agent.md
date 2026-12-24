@@ -38,6 +38,8 @@ time left can only be told from `read` and `bytes`; the other steps have nothing
 
 ## The service
 
+Step by step on a Windows PC: [a line as a service](windows-service.md).
+
 Problems met on real Windows line PCs: [what goes wrong](windows.md).
 
 | | Windows | Linux |
