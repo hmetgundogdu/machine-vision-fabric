@@ -59,7 +59,11 @@ fn reports(applied: &BTreeMap<String, Applied>) -> BTreeMap<String, Reported> {
 }
 
 /// Downloads a bundle and its signature, continuing a partial one.
-fn fetch(remote: &Remote, digest: &str) -> Result<PathBuf, String> {
+fn fetch(
+    remote: &Remote,
+    digest: &str,
+    arrived: &mut dyn FnMut(u64, u64),
+) -> Result<PathBuf, String> {
     let parsed = Digest::parse(digest)?;
     let dir = line::root().join(".incoming");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -84,6 +88,10 @@ fn fetch(remote: &Remote, digest: &str) -> Result<PathBuf, String> {
             break;
         }
         file.write_all(&chunk).map_err(|e| e.to_string())?;
+        // A server from before this does not say how large the bundle is.
+        if let Some(all) = reply["size"].as_u64() {
+            arrived(offset + chunk.len() as u64, all);
+        }
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     if Digest::of(&bytes) != parsed {
@@ -101,7 +109,9 @@ fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> R
     if let Some(digest) = &desired.bundle
         && applied.bundle.as_ref() != Some(digest)
     {
-        let file = fetch(remote, digest)?;
+        line.downloading();
+        let file = fetch(remote, digest, &mut |got, all| line.downloaded(got, all))
+            .inspect_err(|e| line.download_failed(e))?;
         let trusted = std::fs::read_to_string(line::root().join("trusted-signers"))
             .map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
             .unwrap_or_default();

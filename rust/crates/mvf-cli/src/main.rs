@@ -17,6 +17,7 @@ mod new;
 mod project;
 mod pyenv;
 mod remote;
+mod report;
 mod service;
 mod settings;
 mod sync;

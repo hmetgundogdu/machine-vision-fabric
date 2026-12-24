@@ -423,12 +423,15 @@ impl Server {
                 let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
                 std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset))
                     .map_err(|e| e.to_string())?;
+                let size = file.metadata().map_err(|e| e.to_string())?.len();
                 let mut chunk = Vec::new();
                 file.take(CHUNK as u64)
                     .read_to_end(&mut chunk)
                     .map_err(|e| e.to_string())?;
                 let signature = std::fs::read_to_string(super::bundle::signature_of(&path)).ok();
-                return Ok(json!({"ok": true, "data": base64(&chunk), "signature": signature}));
+                return Ok(
+                    json!({"ok": true, "data": base64(&chunk), "size": size, "signature": signature}),
+                );
             }
             _ => {}
         }
@@ -689,11 +692,14 @@ fn run_command(command: FleetCommand) -> Result<String, String> {
             let digest = Digest::of(&bytes).to_string();
             let signature = std::fs::read_to_string(super::bundle::signature_of(&bundle)).ok();
             let remote = Remote::connect(&address(&at.server), &at.pki, &at.identity)?;
+            let all = bytes.len() as u64;
+            super::agent::progress(0, all);
             for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
                 say(
                     &remote,
                     &json!({"op": "upload", "bundle": digest, "offset": i * CHUNK, "data": base64(chunk), "signature": signature}),
                 )?;
+                super::agent::progress((i * CHUNK + chunk.len()) as u64, all);
             }
             say(
                 &remote,

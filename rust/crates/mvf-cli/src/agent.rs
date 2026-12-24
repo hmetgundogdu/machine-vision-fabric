@@ -661,6 +661,14 @@ fn pki(command: PkiCommand) -> Result<String, String> {
 }
 
 /// Sends a bundle in parts through `send`, continuing where an earlier attempt stopped.
+/// Says on stderr how much of a bundle has been sent, when `MVF_PROGRESS` is set: `upload SENT ALL`
+/// in bytes. For a program that shows a progress bar.
+pub fn progress(sent: u64, all: u64) {
+    if std::env::var_os("MVF_PROGRESS").is_some() {
+        eprintln!("upload {sent} {all}");
+    }
+}
+
 /// Sends a bundle in parts through `send`, continuing where an earlier attempt stopped.
 pub fn upload(
     bundle: &Path,
@@ -673,6 +681,7 @@ pub fn upload(
         .unwrap_or(0);
     // A complete upload, left by an install that failed, is not sent again.
     let mut offset = if have <= bytes.len() as u64 { have } else { 0 };
+    progress(offset, bytes.len() as u64);
     while offset < bytes.len() as u64 {
         let end = (offset as usize + CHUNK).min(bytes.len());
         send(&Request::Upload {
@@ -681,6 +690,7 @@ pub fn upload(
             data: base64(&bytes[offset as usize..end]),
         })?;
         offset = end as u64;
+        progress(offset, bytes.len() as u64);
     }
     Ok(id)
 }

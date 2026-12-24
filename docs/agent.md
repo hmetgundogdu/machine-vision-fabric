@@ -18,6 +18,24 @@ try them on a developer PC.
 A line whose first install failed stays listed as `failed`, with the reason. `logs` shows what it
 wrote, `remove` drops it, and a later `add` under the same name replaces it.
 
+## Following an update
+
+An install, rollback or activation keeps a report of its steps. `status` names one that is running or
+failed. `status --json` carries the whole report under `progress`, which stays until the next one:
+
+| Field | What it says |
+|---|---|
+| `step`, `stepMs` | The running step and how long it has run |
+| `steps` | Finished steps, each with its `ms` |
+| `before` | How long each step took the last time it succeeded |
+| `done`, `all` | Files, while the bundle is checked or unpacked |
+| `read`, `bytes` | Bytes of the bundle, while it is downloaded, checked or unpacked |
+| `elapsedMs`, `error`, `failedStep` | The total, and why and where it failed |
+
+The steps are `download` (from a fleet server only), `check`, `unpack`, `finalize`, `preflight`,
+`stop`, `start` and, when the new version does not start, `restore`. Times are measured on the PC. A
+time left can only be told from `read` and `bytes`; the other steps have nothing to count.
+
 ## The service
 
 Problems met on real Windows line PCs: [what goes wrong](windows.md).

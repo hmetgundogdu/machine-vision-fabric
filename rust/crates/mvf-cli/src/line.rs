@@ -18,6 +18,7 @@ use mvf_storage::Digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::report::{self, Report};
 use super::{bundle, project};
 
 /// One installed version and the site config it runs with.
@@ -151,6 +152,10 @@ pub struct Status {
     pub over_quota: bool,
     /// Why the last install failed.
     pub error: Option<String>,
+    /// An install, rollback or activation that is running or failed, in one line.
+    pub install: Option<String>,
+    /// The last of those with its steps and how long each took ([`report::view`]).
+    pub progress: Option<Value>,
 }
 
 impl std::fmt::Display for Status {
@@ -171,6 +176,10 @@ impl std::fmt::Display for Status {
         }
         if self.deadline_misses > 0 {
             write!(f, ", {} deadlines missed", self.deadline_misses)?;
+        }
+        if let Some(install) = &self.install {
+            let first = install.lines().next().unwrap_or_default();
+            write!(f, "; {first}")?;
         }
         if self.over_quota {
             write!(f, "; over its disk quota ({} MiB)", self.disk_mib)?;
@@ -230,6 +239,8 @@ pub struct Line {
     pub name: String,
     dir: PathBuf,
     pub state: State,
+    /// Of the operation this value is carrying out, if it reports one.
+    report: Option<Report>,
 }
 
 fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
@@ -257,6 +268,7 @@ impl Line {
             name: name.into(),
             dir,
             state,
+            report: None,
         })
     }
 
@@ -351,10 +363,70 @@ impl Line {
         }
     }
 
+    /// Begins an install's report before its bundle is on this PC: the download is its first step.
+    pub fn downloading(&mut self) {
+        self.report = Some(Report::begin(&self.dir, "install"));
+        self.step("download");
+    }
+
+    /// Bytes of the bundle that have arrived, of how many.
+    pub fn downloaded(&mut self, bytes: u64, all: u64) {
+        if let Some(report) = &mut self.report {
+            report.advance(0, 0, bytes, all);
+        }
+    }
+
+    pub fn download_failed(&mut self, error: &str) {
+        if let Some(report) = self.report.take() {
+            report.finish(Some(error));
+        }
+    }
+
+    fn step(&mut self, name: &str) {
+        if let Some(report) = &mut self.report {
+            report.step(name);
+        }
+    }
+
+    /// Runs `work`, keeping a report of its steps for `status`.
+    fn reported(
+        &mut self,
+        action: &str,
+        work: impl FnOnce(&mut Self) -> Result<String, String>,
+    ) -> Result<String, String> {
+        // A download may have begun it.
+        if self.report.is_none() {
+            self.report = Some(Report::begin(&self.dir, action));
+        }
+        let result = work(self);
+        if let Some(report) = self.report.take() {
+            report.finish(result.as_ref().err().map(String::as_str));
+        }
+        result
+    }
+
+    /// Reads the whole bundle once, reporting how far it is.
+    fn read_reported(
+        &mut self,
+        file: &Path,
+        into: Option<&Path>,
+    ) -> Result<bundle::Manifest, String> {
+        let report = &mut self.report;
+        bundle::read_counting(file, into, &mut |done, all, read, bytes| {
+            if let Some(report) = report {
+                report.advance(done, all, read, bytes);
+            }
+        })
+    }
+
     /// Unpacks `file` beside the installed versions. Nothing that runs is touched; a failure or an
     /// interruption leaves only a directory that the next install removes.
-    fn unpack(&self, file: &Path, trusted: &[String]) -> Result<Installed, String> {
-        let manifest = bundle::read(file, None)?;
+    fn unpack(&mut self, file: &Path, trusted: &[String]) -> Result<Installed, String> {
+        self.step("check");
+        let manifest = self.read_reported(file, None)?;
+        if let Some(report) = &mut self.report {
+            report.version(&manifest.version);
+        }
         bundle::trust(file, &manifest, trusted)?;
         let (os, arch) = bundle::platform();
         if (manifest.os.as_str(), manifest.arch.as_str()) != (os, arch) {
@@ -372,7 +444,9 @@ impl Line {
         let home = self.version_dir(&key);
         if !home.is_dir() {
             let partial = versions.join(format!("{key}.part"));
-            bundle::read(file, Some(&partial))?;
+            self.step("unpack");
+            self.read_reported(file, Some(&partial))?;
+            self.step("finalize");
             rename_patiently(&partial, &home)?;
         }
         Ok(Installed {
@@ -575,11 +649,16 @@ impl Line {
     /// Makes `next` the current version and, when `start` is set, runs it. A version that does not
     /// become ready is abandoned and the one before it runs again, with its own site config.
     fn activate(&mut self, next: Installed, start: bool) -> Result<String, String> {
+        if let Some(report) = &mut self.report {
+            report.version(&next.version);
+        }
+        self.step("preflight");
         self.preflight(&next)
             .map_err(|e| format!("preflight failed; nothing was changed:\n{e}"))?;
         let was_running = self.is_running();
         let before = self.state.current.clone();
         if was_running {
+            self.step("stop");
             self.stop()?;
         }
         self.state.current = Some(next.clone());
@@ -590,6 +669,7 @@ impl Line {
             self.retain();
             return Ok(format!("{}: {version} installed", self.name));
         }
+        self.step("start");
         match self.start() {
             Ok(()) => {
                 self.state.previous = before;
@@ -608,6 +688,9 @@ impl Line {
                 self.save()?;
                 // Nothing of the version that did not start stays on disk.
                 self.retain();
+                if was_running && before.is_some() {
+                    self.step("restore");
+                }
                 let back = match before {
                     Some(old) if was_running => match self.start() {
                         Ok(()) => format!("rolled back: {} is running again", old.version),
@@ -633,6 +716,20 @@ impl Line {
         at_ms: Option<u64>,
     ) -> Result<String, String> {
         std::fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
+        self.reported("install", |line| {
+            line.apply_bundle(file, site, trusted, start, limits, at_ms)
+        })
+    }
+
+    fn apply_bundle(
+        &mut self,
+        file: &Path,
+        site: Option<&str>,
+        trusted: &[String],
+        start: bool,
+        limits: LineLimits,
+        at_ms: Option<u64>,
+    ) -> Result<String, String> {
         let quota = limits
             .disk_quota_mib
             .or(self.state.limits.disk_quota_mib)
@@ -655,6 +752,7 @@ impl Line {
         }
         self.state.failures = 0;
         if let Some(at) = at_ms {
+            self.step("preflight");
             self.preflight(&next)
                 .map_err(|e| format!("preflight failed; nothing was changed:\n{e}"))?;
             let version = next.version.clone();
@@ -682,7 +780,7 @@ impl Line {
             .clone()
             .ok_or_else(|| format!("`{}` has no previous version", self.name))?;
         let start = self.state.running;
-        self.activate(previous, start)
+        self.reported("rollback", |line| line.activate(previous, start))
     }
 
     pub fn status(&self) -> Status {
@@ -696,6 +794,7 @@ impl Line {
             (None, false) => "stopped".into(),
         };
         let disk_mib = self.used_mib();
+        let progress = report::view(&self.dir);
         let mut status = Status {
             name: self.name.clone(),
             state,
@@ -712,6 +811,8 @@ impl Line {
                 .clone()
                 .filter(|_| self.state.current.is_none()),
             disk_mib,
+            install: progress.as_ref().and_then(report::summary),
+            progress,
             over_quota: disk_mib
                 > self
                     .state
@@ -976,7 +1077,7 @@ impl Line {
             .take()
             .ok_or_else(|| format!("`{}` has nothing waiting", self.name))?;
         self.save()?;
-        self.activate(next, true)
+        self.reported("activation", |line| line.activate(next, true))
     }
 
     /// Whether the agent should start this line now.

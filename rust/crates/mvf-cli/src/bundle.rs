@@ -260,9 +260,33 @@ fn safe(name: &str) -> bool {
 /// Reads the bundle once, checking every file against the manifest. With `into`, also writes the
 /// files there; on any error what was written is the caller's to discard.
 pub fn read(bundle: &Path, into: Option<&Path>) -> Result<Manifest, String> {
+    read_counting(bundle, into, &mut |_, _, _, _| {})
+}
+
+/// Counts the bytes read from the file under it.
+struct Counted<R>(R, std::rc::Rc<std::cell::Cell<u64>>);
+
+impl<R: Read> Read for Counted<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read(buffer)?;
+        self.1.set(self.1.get() + n as u64);
+        Ok(n)
+    }
+}
+
+/// [`read`], telling after each file how many of them are done, and how many of the bundle's own
+/// bytes have been read of how many. The bytes are what a time left can be told from: one file may
+/// be far larger than another.
+pub fn read_counting(
+    bundle: &Path,
+    into: Option<&Path>,
+    done: &mut dyn FnMut(usize, usize, u64, u64),
+) -> Result<Manifest, String> {
     let bad = |why: String| format!("{}: {why}", bundle.display());
     let file = std::fs::File::open(bundle).map_err(|e| bad(e.to_string()))?;
-    let mut tar = tar::Archive::new(GzDecoder::new(file));
+    let bytes_all = file.metadata().map_err(|e| bad(e.to_string()))?.len();
+    let bytes_read = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut tar = tar::Archive::new(GzDecoder::new(Counted(file, bytes_read.clone())));
     let mut manifest: Option<Manifest> = None;
     let mut seen = std::collections::BTreeSet::new();
     for entry in tar.entries().map_err(|e| bad(format!("damaged: {e}")))? {
@@ -307,6 +331,12 @@ pub fn read(bundle: &Path, into: Option<&Path>) -> Result<Manifest, String> {
         if !seen.insert(name.clone()) {
             return Err(bad(format!("`{name}` appears twice")));
         }
+        done(
+            seen.len(),
+            manifest.files.len(),
+            bytes_read.get(),
+            bytes_all,
+        );
         if let Some(into) = into {
             let to = into.join(&name);
             if let Some(parent) = to.parent() {
