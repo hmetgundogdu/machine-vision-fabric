@@ -86,7 +86,12 @@ struct State {
     recent_events: VecDeque<Value>,
     /// Executions in progress per node, as last sampled (only nodes that ever ran).
     activity: BTreeMap<String, u32>,
+    /// The process that runs each node, as the supervisor last named it.
+    pids: BTreeMap<String, u32>,
 }
+
+/// The engine's shared-memory arena, which appears when first used.
+type ArenaCell = Arc<OnceLock<Arc<mvf_memory::Arena>>>;
 
 /// Executions in progress per node (#35). The engine thread counts with relaxed atomics; the
 /// feed's sampler reads them every `publish_every`, off the hot path, so "this node is running"
@@ -126,6 +131,8 @@ pub struct Feed {
     previews: OnceLock<Arc<PreviewHub>>,
     /// Realtime egress, when the operator turned it on.
     egress: OnceLock<Arc<crate::egress::EgressHub>>,
+    /// Where to read how full the arena is.
+    arena: OnceLock<ArenaCell>,
 }
 
 impl Feed {
@@ -156,6 +163,7 @@ impl Feed {
             deferred: AtomicU64::new(0),
             previews: OnceLock::new(),
             egress: OnceLock::new(),
+            arena: OnceLock::new(),
         })
     }
 
@@ -169,6 +177,11 @@ impl Feed {
     /// Serves `hub` on the management endpoint (op `egress`). Off by default.
     pub fn enable_egress(&self, hub: Arc<crate::egress::EgressHub>) {
         let _ = self.egress.set(hub);
+    }
+
+    /// Shows the use of the engine's arena in snapshots.
+    pub fn watch_arena(&self, cell: ArenaCell) {
+        let _ = self.arena.set(cell);
     }
 
     /// The egress hub, if egress is on.
@@ -329,6 +342,14 @@ impl Feed {
     /// wait for a reader's copy of the ring, never for a client.
     pub fn log(&self, e: &LogEvent) {
         let mut s = self.lock();
+        // The supervisor names the process that runs a node; kept even when the line is dropped.
+        if e.level == "supervisor"
+            && let Some((what, rest)) = e.message.split_once(" pid=")
+            && matches!(what, "spawned" | "ready")
+            && let Some(Ok(pid)) = rest.split_whitespace().next().map(str::parse)
+        {
+            s.state.pids.insert(e.node.to_string(), pid);
+        }
         let now = Instant::now();
         let refill = now.duration_since(s.refilled).as_secs_f64() * self.config.logs_per_second;
         s.tokens = (s.tokens + refill).min(self.config.log_burst);
@@ -429,6 +450,11 @@ impl Feed {
             "cycle": s.state.cycle,
             "topology": *s.topology,
             "nodes": s.state.nodes,
+            "pids": s.state.pids,
+            "arena": self.arena.get().and_then(|cell| cell.get()).map(|arena| {
+                json!({"slots": arena.slot_count(), "slotBytes": arena.slot_size(),
+                       "inUse": arena.in_use(), "refusals": arena.metrics().admission_refusals})
+            }),
             "recentLogs": s.state.recent_logs,
             "recentEvents": s.state.recent_events,
             "activity": s.state.activity,

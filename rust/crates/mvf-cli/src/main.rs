@@ -18,6 +18,7 @@ mod project;
 mod pyenv;
 mod remote;
 mod report;
+mod resources;
 mod service;
 mod settings;
 mod sync;
@@ -990,6 +991,7 @@ fn run(
                 .map(|s| (s.id, s.backend))
                 .collect();
             feed.set_topology(&mvf_management::Topology::of(engine.graph(), &backends));
+            feed.watch_arena(services.arena_cell.clone());
             let m = manage.clone().unwrap_or(ManageOptions {
                 audit: None,
                 preview: Vec::new(),

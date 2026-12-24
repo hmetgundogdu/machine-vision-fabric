@@ -28,7 +28,7 @@ const REMEMBERED: usize = 256;
 fn read_only(op: &str) -> bool {
     matches!(
         op,
-        "status" | "logs" | "metrics" | "config-get" | "uploaded" | "watch"
+        "status" | "logs" | "metrics" | "resources" | "config-get" | "uploaded" | "watch"
     )
 }
 

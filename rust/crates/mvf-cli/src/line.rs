@@ -826,6 +826,15 @@ impl Line {
         status
     }
 
+    /// What the running engine uses.
+    pub fn resources(&self) -> Result<Value, String> {
+        let pid = self.state.pid;
+        let (pid, snapshot) = pid
+            .and_then(|p| registered(p).map(|(_, s)| (p, s)))
+            .ok_or_else(|| format!("`{}` is not running", self.name))?;
+        super::resources::measure(pid, &snapshot)
+    }
+
     /// The management endpoint of the running engine.
     pub fn endpoint(&self) -> Option<String> {
         self.state.pid.and_then(registered).map(|(i, _)| i.endpoint)

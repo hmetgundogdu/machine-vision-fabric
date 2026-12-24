@@ -188,6 +188,8 @@ pub enum AgentCommand {
     Activate { name: String },
     /// Metrics of every line, in Prometheus format.
     Metrics,
+    /// CPU, memory and GPU of each node of a running line, and the PC's load, as JSON.
+    Resources { name: String },
     /// Copy the live stream of a line to stdout (`protocol/egress-v2.md`).
     Watch { name: String },
     /// Certificates for remote access.
@@ -241,6 +243,9 @@ pub enum Request {
         name: String,
     },
     Metrics,
+    Resources {
+        name: String,
+    },
     Start {
         name: String,
     },
@@ -366,6 +371,7 @@ pub fn execute(request: Request) -> Result<String, String> {
             line.activate_pending()
         }
         Request::Metrics => Ok(metrics()),
+        Request::Resources { name } => Ok(Line::installed(&name)?.resources()?.to_string()),
         Request::Start { name } => {
             let mut line = Line::installed(&name)?;
             let _lock = line.lock()?;
@@ -907,6 +913,7 @@ fn run_command(command: AgentCommand, target: &Target) -> Result<String, String>
         AgentCommand::Remove { name } => Request::Remove { name },
         AgentCommand::Activate { name } => Request::Activate { name },
         AgentCommand::Metrics => Request::Metrics,
+        AgentCommand::Resources { name } => Request::Resources { name },
         AgentCommand::Config { command } => match command {
             ConfigCommand::Get { name } => Request::ConfigGet { name },
             ConfigCommand::Revert { name } => Request::ConfigRevert {
