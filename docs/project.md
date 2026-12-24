@@ -46,6 +46,26 @@ mvf run --tui       # with the terminal panel
 A `node.yaml` in the node's directory replaces the node's own declaration. It is for programs that
 do not use the SDK.
 
+## Events
+
+A node can publish what is not part of a cycle's data, from a thread of its own if it likes:
+
+```yaml
+events:
+  part.rejected: { publishers: [plc], schema: { type: object, required: [score] } }
+  door.state:    { kind: state, publishers: [monitor] }
+```
+
+```python
+from mvf_sdk import publish
+
+publish("door.state", {"open": True})
+```
+
+A topic, publisher or payload the project does not allow is refused with a warning. Accepted events
+show in the line's log as `event` lines; other nodes cannot receive them yet. A node still needs at
+least one input or output port.
+
 ## Flow
 
 `a -> b` connects the two nodes when exactly one output of `a` fits an input of `b`. Otherwise the

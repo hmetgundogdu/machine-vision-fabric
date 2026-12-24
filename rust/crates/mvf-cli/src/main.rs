@@ -9,6 +9,7 @@
 mod agent;
 mod bundle;
 mod collect;
+mod events;
 mod fleet;
 mod line;
 mod live;
@@ -932,10 +933,17 @@ fn run(
         )
     });
     let log_feed = feed.clone();
+    // Events a node publishes are checked against the project's topics before anyone sees them.
+    let topics = args.project.as_ref().map(|p| p.events.clone());
+    let published_events = match events::Events::new(topics.unwrap_or_default()) {
+        Ok(e) => e,
+        Err(e) => return fail(2, format!("events: {e}")),
+    };
     let services = services_for(
         args,
         HostServices {
             logs: Logs::streaming(move |e| {
+                let e = &published_events.admit(e.clone());
                 // Under --tui the logs are on the dashboard; printing would tear the screen.
                 if !tui {
                     print_log(e, json);

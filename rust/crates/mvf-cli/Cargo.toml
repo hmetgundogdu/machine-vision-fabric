@@ -17,6 +17,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = "3.5.3"
 mvf-contract = { path = "../mvf-contract" }
 mvf-engine = { path = "../mvf-engine" }
+mvf-events = { path = "../mvf-events" }
 mvf-graph = { path = "../mvf-graph" }
 mvf-management = { path = "../mvf-management" }
 mvf-remote = { path = "../mvf-remote" }

@@ -11,11 +11,13 @@ use std::process::{Command, Stdio};
 
 use mvf_contract::{Channel, ContractError, NodeContract, parse_contract, yaml};
 use mvf_engine::HostResolver;
+use mvf_events::{Kind, Overflow, Topic};
 use mvf_graph::{ContractResolver, PipelineDocument};
 use mvf_worker::NodeEnv;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::events::Events;
 use super::pyenv;
 
 /// The project file.
@@ -39,6 +41,9 @@ struct File {
     /// Who may watch. Nothing is published without it.
     #[serde(default)]
     egress: Option<Egress>,
+    /// Topics nodes may publish to (#21).
+    #[serde(default)]
+    events: BTreeMap<String, EventTopic>,
     /// What the host must have (driver, …); written into the bundle.
     #[serde(default)]
     requires: BTreeMap<String, String>,
@@ -57,6 +62,58 @@ struct Site {
 struct SiteNode {
     #[serde(default)]
     config: Map<String, Value>,
+}
+
+/// One topic of the `events` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct EventTopic {
+    /// `event` (something happened) or `state` (the latest value, one publisher).
+    #[serde(default)]
+    kind: EventKind,
+    publishers: Vec<String>,
+    /// JSON Schema every payload is checked against (default: any object).
+    #[serde(default)]
+    schema: Option<Value>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum EventKind {
+    #[default]
+    Event,
+    State,
+}
+
+/// The declared topics as the router takes them; every publisher has to be a node.
+fn topics(
+    declared: &BTreeMap<String, EventTopic>,
+    nodes: &BTreeMap<String, Map<String, Value>>,
+) -> Result<Vec<Topic>, String> {
+    declared
+        .iter()
+        .map(|(name, topic)| {
+            if let Some(unknown) = topic.publishers.iter().find(|p| !nodes.contains_key(*p)) {
+                return Err(format!(
+                    "topic `{name}`: the project has no node `{unknown}`"
+                ));
+            }
+            Ok(Topic {
+                name: name.clone(),
+                kind: match topic.kind {
+                    EventKind::Event => Kind::Event,
+                    EventKind::State => Kind::State,
+                },
+                schema: topic
+                    .schema
+                    .clone()
+                    .unwrap_or_else(|| json!({"type": "object"})),
+                publishers: topic.publishers.iter().cloned().collect(),
+                subscribers: Default::default(),
+                overflow: Overflow::default(),
+            })
+        })
+        .collect()
 }
 
 /// The `egress` section: which outputs a run may publish on its local endpoint.
@@ -103,6 +160,8 @@ pub struct Compiled {
     pub node_env: BTreeMap<String, NodeEnv>,
     /// The `egress` section.
     pub egress: Option<Egress>,
+    /// The `events` section: the topics nodes may publish to.
+    pub events: Vec<Topic>,
     /// The project's version.
     pub version: String,
     /// The `requires` section.
@@ -836,11 +895,15 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
         .map(|(_, c)| c.spec.lifecycle.readiness_timeout_ms)
         .sum();
     let (node_env, entries) = (builder.node_env, builder.entries);
+    let declared = topics(&parsed.events, &parsed.nodes)
+        .and_then(|t| Events::new(t.clone()).map(|_| t))
+        .map_err(|e| whole(file, "project.events", e))?;
     Ok(Compiled {
         pipeline,
         resolver,
         node_env,
         egress: parsed.egress,
+        events: declared,
         version: parsed.version,
         requires: parsed.requires,
         entries,

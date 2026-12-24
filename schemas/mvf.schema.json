@@ -92,6 +92,34 @@
       "type": "object",
       "description": "Run settings: maxCycles, checkpoint, ..."
     },
+    "events": {
+      "type": "object",
+      "description": "Topics nodes may publish to, by name (#21).",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "publishers"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "event",
+              "state"
+            ]
+          },
+          "publishers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "type": "object"
+          }
+        }
+      }
+    },
     "egress": {
       "type": "object",
       "additionalProperties": false,

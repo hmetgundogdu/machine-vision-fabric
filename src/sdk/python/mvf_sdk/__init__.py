@@ -23,7 +23,7 @@ __version__ = "1.0.3"
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
     "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",
-    "node", "Image", "Result", "Tensor"
+    "node", "Image", "Result", "Tensor", "publish"
 ]
 
 # ---- typed-payload descriptor (must match Mvf.Abstractions.PayloadDescriptor) ----
@@ -331,6 +331,20 @@ def channel():
 
 def _send(obj):
     channel().send(obj)
+
+
+def publish(topic, payload):
+    """Publish an event or a new state value on a topic the project declares (``events:``).
+
+    Call it from anywhere in the node, also from a thread of its own, between frames. It never waits
+    for whoever reads. A topic, publisher or payload the project does not allow is refused and shows
+    as a warning in the node's log. Payloads up to 4 KiB; nothing is delivered to other nodes yet.
+    """
+    message = json.dumps({"topic": topic, "payload": payload})
+    if len(message) > 4096:
+        raise ValueError("an event payload is at most 4 KiB")
+    sys.stderr.write(json.dumps({"level": "event", "message": message}) + "\n")
+    sys.stderr.flush()
 
 
 def log(message, level="info"):

@@ -1603,6 +1603,7 @@ dependencies = [
  "mvf-compute",
  "mvf-contract",
  "mvf-engine",
+ "mvf-events",
  "mvf-graph",
  "mvf-management",
  "mvf-remote",
@@ -1685,6 +1686,15 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mvf-events"
+version = "1.0.3"
+dependencies = [
+ "mvf-contract",
+ "mvf-graph",
+ "serde_json",
 ]
 
 [[package]]
