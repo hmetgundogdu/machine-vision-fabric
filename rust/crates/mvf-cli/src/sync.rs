@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mvf_management::preview::unbase64;
@@ -145,6 +145,38 @@ fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> R
     Ok(())
 }
 
+/// An apply that runs beside the reports, so that a long one does not make this PC look offline.
+/// It gives nothing back when it did not get as far as trying.
+type Applying = std::thread::JoinHandle<Option<(String, Applied)>>;
+
+fn start_apply(
+    settings: &Settings,
+    server: &str,
+    pki: &Path,
+    name: String,
+    desired: Desired,
+    before: Applied,
+) -> Applying {
+    let (server, pki) = (address(server), pki.to_path_buf());
+    let device = settings.device.clone();
+    std::thread::spawn(move || {
+        let remote = match Remote::connect(&server, &pki, &device) {
+            Ok(remote) => remote,
+            Err(e) => {
+                eprintln!("fleet: {e}");
+                return None;
+            }
+        };
+        let error = apply(&remote, &name, &desired, &before).err();
+        let applied = Applied {
+            revision: desired.revision,
+            bundle: desired.bundle.filter(|_| error.is_none()).or(before.bundle),
+            error,
+        };
+        Some((name, applied))
+    })
+}
+
 /// Reports and applies for as long as the agent runs.
 pub fn run(settings: &Settings, server: &str) {
     let Some(pki) = settings.server_pki.clone().or_else(|| settings.pki.clone()) else {
@@ -157,8 +189,21 @@ pub fn run(settings: &Settings, server: &str) {
         .unwrap_or_default();
     // One sender per watched line; it ends by itself when nobody asks any more.
     let mut watched: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
+    // One at a time: the next starts in the round after this one ends.
+    let mut applying: Option<Applying> = None;
     loop {
         let round = (|| -> Result<(), String> {
+            if applying.as_ref().is_some_and(|a| a.is_finished()) {
+                match applying.take().map(Applying::join) {
+                    Some(Ok(Some((name, done)))) => {
+                        applied.insert(name, done);
+                        let text = serde_json::to_vec(&applied).map_err(|e| e.to_string())?;
+                        std::fs::write(applied_file(), text).map_err(|e| e.to_string())?;
+                    }
+                    Some(Err(_)) => eprintln!("fleet: an update ended unexpectedly"),
+                    _ => {}
+                }
+            }
             let remote = Remote::connect(&address(server), &pki, &settings.device)?;
             let reply: Value = remote.call(&json!({
                 "op": "report",
@@ -184,22 +229,15 @@ pub fn run(settings: &Settings, server: &str) {
             let desired: BTreeMap<String, Desired> =
                 serde_json::from_value(reply["desired"].clone()).map_err(|e| e.to_string())?;
             for (name, desired) in desired {
+                if applying.is_some() {
+                    break;
+                }
                 let before = applied.get(&name).cloned().unwrap_or_default();
                 // Each revision once: a version that failed is not tried again.
                 if desired.revision <= before.revision {
                     continue;
                 }
-                let error = apply(&remote, &name, &desired, &before).err();
-                applied.insert(
-                    name,
-                    Applied {
-                        revision: desired.revision,
-                        bundle: desired.bundle.filter(|_| error.is_none()).or(before.bundle),
-                        error,
-                    },
-                );
-                let text = serde_json::to_vec(&applied).map_err(|e| e.to_string())?;
-                std::fs::write(applied_file(), text).map_err(|e| e.to_string())?;
+                applying = Some(start_apply(settings, server, &pki, name, desired, before));
             }
             Ok(())
         })();

@@ -32,6 +32,10 @@ the new version; if a PC fails to apply it, or the line falls over, the rollout 
 offline PC catches up when it returns. `mvf fleet revoke` refuses a PC or a person from then on.
 Every command is in `audit.jsonl`.
 
+A PC applies one change at a time and keeps reporting while it does, however long the download and
+start take: `status` shows it online and the change `pending`. `mvf agent status` on the PC says
+[how far it is](agent.md#following-an-update).
+
 A PC owns its settings. `fleet config` sends a site file once: after the PC has applied or refused it,
 the server forgets it, so a later `agent config set` on the PC stays through `stop`, `start`,
 `rollout` and `rollback`. A file sent to an offline PC still replaces what is there when it returns.

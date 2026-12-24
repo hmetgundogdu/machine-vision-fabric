@@ -216,6 +216,32 @@ fn five_pcs_are_rolled_out_one_at_a_time_and_a_bad_version_stops_at_the_first() 
         world.ok("pc-2", &["agent", "config", "get", "second"])
     );
 
+    // A PC keeps reporting while an update takes long: here it waits for the line's lock, which
+    // the test holds.
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("pc-3/lines/second/lock"))
+        .expect("lock");
+    lock.lock().expect("held");
+    ask(&world, &["fleet", "config", "pc-3", "second", site]);
+    let seen = || {
+        let state = std::fs::read(dir.join("fleet/fleet.json")).expect("fleet.json");
+        let state: serde_json::Value = serde_json::from_slice(&state).unwrap_or_default();
+        state["devices"]["pc-3"]["seenMs"].as_u64().unwrap_or(0)
+    };
+    // The PC has the change after one report; from then on it is busy with it.
+    std::thread::sleep(Duration::from_secs(8));
+    let before = seen();
+    std::thread::sleep(Duration::from_secs(12));
+    assert!(seen() > before, "pc-3 stopped reporting while it applied");
+    assert!(status(&world).contains("pending"), "{}", status(&world));
+    lock.unlock().expect("released");
+    until("the sent setting on pc-3", || {
+        world
+            .ok("pc-3", &["agent", "config", "get", "second"])
+            .contains("\"intervalMs\": 60")
+    });
+
     // Without the server every line carries on.
     let mut server_process = world.children.remove(0);
     server_process.kill().expect("kill");
