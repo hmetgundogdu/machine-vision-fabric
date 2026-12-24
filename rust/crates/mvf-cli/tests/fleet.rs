@@ -184,6 +184,38 @@ fn five_pcs_are_rolled_out_one_at_a_time_and_a_bad_version_stops_at_the_first() 
     assert_eq!(running(&world, "first", "1.0.0"), 5, "{}", status(&world));
     assert!(status(&world).contains("4 waiting"));
 
+    // A setting sent from the server is applied once: what is changed on the PC afterwards stays.
+    let site = dir.join("site.yaml");
+    std::fs::write(&site, "nodes:\n  cam: { config: { intervalMs: 60 } }\n").expect("site");
+    let ask = |world: &World, args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(at);
+        world.ok("admin", &args)
+    };
+    let interval = |world: &World, value: u32| {
+        world
+            .ok("pc-2", &["agent", "config", "get", "second"])
+            .contains(&format!("\"intervalMs\": {value}"))
+    };
+    let site = site.to_str().expect("path");
+    ask(&world, &["fleet", "config", "pc-2", "second", site]);
+    until("the sent setting on pc-2", || interval(&world, 60));
+    world.ok(
+        "pc-2",
+        &["agent", "config", "set", "second", "cam.intervalMs", "70"],
+    );
+    ask(&world, &["fleet", "stop", "pc-2", "second"]);
+    until("second stops", || running(&world, "second", "1.0.0") == 4);
+    ask(&world, &["fleet", "start", "pc-2", "second"]);
+    until("second runs again", || {
+        running(&world, "second", "1.0.0") == 5
+    });
+    assert!(
+        interval(&world, 70),
+        "{}",
+        world.ok("pc-2", &["agent", "config", "get", "second"])
+    );
+
     // Without the server every line carries on.
     let mut server_process = world.children.remove(0);
     server_process.kill().expect("kill");

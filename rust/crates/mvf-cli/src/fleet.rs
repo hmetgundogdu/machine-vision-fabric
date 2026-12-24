@@ -48,8 +48,25 @@ pub struct Desired {
     pub bundle: Option<String>,
     pub previous: Option<String>,
     pub running: bool,
-    /// The site config, when the server sets it.
+    /// A site config sent to the PC, kept only until the PC has answered: it owns its settings.
     pub site: Option<String>,
+    /// The revision that sent `site`.
+    pub site_revision: u64,
+}
+
+impl Desired {
+    /// Forgets a sent site config once the PC has applied or refused it, so that a later change
+    /// made on the PC stays. A line the PC does not have yet keeps it for its first install.
+    fn answered(&mut self, reported: &Reported) {
+        // A `fleet.json` written before `site_revision` existed has none.
+        let sent = match self.site_revision {
+            0 => self.revision,
+            n => n,
+        };
+        if reported.version.is_some() && reported.revision >= sent {
+            self.site = None;
+        }
+    }
 }
 
 /// What a PC says about one line.
@@ -336,6 +353,11 @@ impl Server {
         known.os = request["os"].as_str().unwrap_or_default().into();
         known.reported =
             serde_json::from_value(request["lines"].clone()).map_err(|e| e.to_string())?;
+        for (line, desired) in &mut known.desired {
+            if let Some(reported) = known.reported.get(line) {
+                desired.answered(reported);
+            }
+        }
         let desired = known.desired.clone();
         advance(&mut fleet, now_ms());
         save(&self.dir, &fleet)?;
@@ -426,7 +448,10 @@ impl Server {
             match op {
                 "start" => target.running = true,
                 "stop" => target.running = false,
-                "config" => target.site = Some(field("site")),
+                "config" => {
+                    target.site = Some(field("site"));
+                    target.site_revision = target.revision + 1;
+                }
                 "rollback" => {
                     let previous = target.previous.take().ok_or("no earlier version")?;
                     target.previous = target.bundle.replace(previous);
@@ -681,6 +706,28 @@ mod tests {
             .filter(|d| !d.desired.is_empty())
             .count();
         assert_eq!(touched, 1);
+    }
+
+    #[test]
+    fn a_sent_site_config_is_forgotten_once_the_pc_has_answered() {
+        let sent = Desired {
+            revision: 3,
+            site: Some("nodes: {}".into()),
+            site_revision: 2,
+            ..Desired::default()
+        };
+        let answer = |revision, version: Option<&str>| {
+            let mut desired = sent.clone();
+            desired.answered(&Reported {
+                revision,
+                version: version.map(str::to_string),
+                ..Reported::default()
+            });
+            desired.site
+        };
+        assert!(answer(1, Some("1.0.0")).is_some(), "not there yet");
+        assert!(answer(2, Some("1.0.0")).is_none(), "answered");
+        assert!(answer(2, None).is_some(), "waits for the first install");
     }
 
     #[test]
