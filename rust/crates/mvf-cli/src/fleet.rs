@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::line::now_ms;
+use super::live::{self, Watched};
 use super::remote::Remote;
 
 const PORT: u16 = 7444;
@@ -52,6 +53,8 @@ pub struct Desired {
     pub site: Option<String>,
     /// The revision that sent `site`.
     pub site_revision: u64,
+    /// The revision that last asked for a restart.
+    pub restart_revision: u64,
 }
 
 impl Desired {
@@ -154,6 +157,23 @@ pub enum FleetCommand {
     Stop {
         device: String,
         line: String,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Stop a line and start it again.
+    Restart {
+        device: String,
+        line: String,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// The graph of a line and what its nodes produce, as lines of JSON.
+    Watch {
+        device: String,
+        line: String,
+        /// Stop after this many cycles.
+        #[arg(long)]
+        cycles: Option<u64>,
         #[command(flatten)]
         at: Where,
     },
@@ -334,6 +354,7 @@ struct Server {
     dir: PathBuf,
     fleet: Mutex<Fleet>,
     audit: Audit,
+    watched: Watched,
 }
 
 impl Server {
@@ -361,13 +382,41 @@ impl Server {
         let desired = known.desired.clone();
         advance(&mut fleet, now_ms());
         save(&self.dir, &fleet)?;
-        Ok(json!({"ok": true, "desired": desired}))
+        let watch = self.watched.wanted(device, now_ms());
+        Ok(json!({"ok": true, "desired": desired, "watch": watch}))
     }
 
     fn handle(&self, who: &str, role: Role, request: &Value) -> Result<Value, String> {
         let op = request["op"].as_str().unwrap_or_default();
         match op {
             "report" => return self.report(who, request),
+            // Kept under the sender's own name, so a PC can only speak for itself.
+            "publish" => {
+                let watched = self.watched.publish(who, request, now_ms());
+                return Ok(json!({"ok": true, "watched": watched}));
+            }
+            "watch" => {
+                let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
+                if fleet.devices.contains_key(who) {
+                    return Err("a PC's certificate cannot watch".into());
+                }
+                let device = request["device"].as_str().unwrap_or_default();
+                let line = request["line"].as_str().unwrap_or_default();
+                if !fleet.devices.contains_key(device) {
+                    return Err(format!("`{device}` is not enrolled"));
+                }
+                drop(fleet);
+                // Like a line's own stream: an observer sees it run, not what it produces.
+                let data = role >= Role::Previewer;
+                let after = request["after"].as_u64().unwrap_or(0);
+                let (reply, new) = self.watched.watch(device, line, after, data, now_ms());
+                if new {
+                    self.audit.record(
+                        json!({"event": "watch", "who": who, "device": device, "line": line}),
+                    );
+                }
+                return Ok(reply);
+            }
             "fetch" => {
                 let path = self.bundle_path(request["bundle"].as_str().unwrap_or_default())?;
                 let offset = request["offset"].as_u64().unwrap_or(0);
@@ -448,6 +497,10 @@ impl Server {
             match op {
                 "start" => target.running = true,
                 "stop" => target.running = false,
+                "restart" => {
+                    target.running = true;
+                    target.restart_revision = target.revision + 1;
+                }
                 "config" => {
                     target.site = Some(field("site"));
                     target.site_revision = target.revision + 1;
@@ -514,6 +567,7 @@ fn serve(dir: &Path, listen: &str) -> Result<(), String> {
         dir: dir.to_path_buf(),
         fleet: Mutex::new(load(dir)?),
         audit: Audit::open(&dir.join("audit.jsonl")).map_err(|e| e.to_string())?,
+        watched: Watched::default(),
     });
     let listener = TcpListener::bind(listen).map_err(|e| format!("{listen}: {e}"))?;
     eprintln!("fleet server on {listen}");
@@ -602,7 +656,17 @@ fn run_command(command: FleetCommand) -> Result<String, String> {
         FleetCommand::Status(at) => ask(&at, &json!({"op": "status"})),
         FleetCommand::Start { device, line, at } => line_op(&at, "start", device, line),
         FleetCommand::Stop { device, line, at } => line_op(&at, "stop", device, line),
+        FleetCommand::Restart { device, line, at } => line_op(&at, "restart", device, line),
         FleetCommand::Rollback { device, line, at } => line_op(&at, "rollback", device, line),
+        FleetCommand::Watch {
+            device,
+            line,
+            cycles,
+            at,
+        } => {
+            let remote = Remote::connect(&address(&at.server), &at.pki, &at.identity)?;
+            live::follow(&remote, &device, &line, cycles).map(|()| String::new())
+        }
         FleetCommand::Config {
             device,
             line,
@@ -642,7 +706,9 @@ fn run_command(command: FleetCommand) -> Result<String, String> {
 pub fn run(command: FleetCommand) -> ExitCode {
     match run_command(command) {
         Ok(text) => {
-            println!("{text}");
+            if !text.is_empty() {
+                println!("{text}");
+            }
             ExitCode::SUCCESS
         }
         Err(e) => super::fail(1, e),

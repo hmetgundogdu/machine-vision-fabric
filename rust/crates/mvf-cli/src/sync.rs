@@ -1,7 +1,7 @@
 //! The agent's outbound side: report to the fleet server, apply what differs. A server that is
 //! away changes nothing; the lines carry on and the PC catches up when it returns.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::fleet::{Desired, Reported, address};
 use super::line::{self, Line, LineLimits};
+use super::live;
 use super::remote::Remote;
 use super::settings::Settings;
 
@@ -123,6 +124,9 @@ fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> R
     if line.state.current.is_some() {
         if desired.running {
             line.clear_failure()?;
+            if desired.restart_revision > applied.revision {
+                line.stop()?;
+            }
             line.start()?;
         } else {
             line.stop()?;
@@ -141,6 +145,8 @@ pub fn run(settings: &Settings, server: &str) {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    // One sender per watched line; it ends by itself when nobody asks any more.
+    let mut watched: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     loop {
         let round = (|| -> Result<(), String> {
             let remote = Remote::connect(&address(server), &pki, &settings.device)?;
@@ -151,6 +157,19 @@ pub fn run(settings: &Settings, server: &str) {
             }))?;
             if reply["ok"] != true {
                 return Err(reply["text"].as_str().unwrap_or("refused").into());
+            }
+            watched.retain(|_, sender| !sender.is_finished());
+            for name in reply["watch"].as_array().into_iter().flatten() {
+                let Some(name) = name.as_str() else { continue };
+                watched.entry(name.to_string()).or_insert_with(|| {
+                    let (server, pki) = (address(server), pki.clone());
+                    let (device, name) = (settings.device.clone(), name.to_string());
+                    std::thread::spawn(move || {
+                        if let Err(e) = live::publish(&server, &pki, &device, &name) {
+                            eprintln!("fleet: watching {name}: {e}");
+                        }
+                    })
+                });
             }
             let desired: BTreeMap<String, Desired> =
                 serde_json::from_value(reply["desired"].clone()).map_err(|e| e.to_string())?;

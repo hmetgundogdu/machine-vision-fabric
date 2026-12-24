@@ -661,6 +661,7 @@ fn pki(command: PkiCommand) -> Result<String, String> {
 }
 
 /// Sends a bundle in parts through `send`, continuing where an earlier attempt stopped.
+/// Sends a bundle in parts through `send`, continuing where an earlier attempt stopped.
 pub fn upload(
     bundle: &Path,
     send: &dyn Fn(&Request) -> Result<String, String>,

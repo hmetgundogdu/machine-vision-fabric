@@ -204,6 +204,21 @@ fn render(frame: &Value, max_pixels: u64) -> Json {
         return json!({"format": "none", "reason": "the payload is not readable on the host"});
     };
     let t0 = Instant::now();
+    let (ow, oh, pixels) = downscale(bytes, h, w, c, max_pixels);
+    let png = png(ow as u32, oh as u32, c as u8, &pixels);
+    json!({
+        "format": "png",
+        "width": ow,
+        "height": oh,
+        "sourceWidth": w,
+        "sourceHeight": h,
+        "renderUs": t0.elapsed().as_micros() as u64,
+        "data": base64(&png),
+    })
+}
+
+/// Nearest-neighbour downscale of 8-bit pixels to at most `max_pixels`: width, height, pixels.
+fn downscale(bytes: &[u8], h: u64, w: u64, c: u64, max_pixels: u64) -> (usize, usize, Vec<u8>) {
     let scale = ((h * w) as f64 / max_pixels.max(1) as f64).sqrt().max(1.0);
     let (oh, ow) = (
         ((h as f64 / scale).floor() as u64).max(1),
@@ -219,15 +234,53 @@ fn render(frame: &Value, max_pixels: u64) -> Json {
             pixels.extend_from_slice(bytes.get(at..at + c).unwrap_or(&[0, 0, 0, 0][..c]));
         }
     }
-    let png = png(ow as u32, oh as u32, c as u8, &pixels);
-    json!({
-        "format": "png",
-        "width": ow,
-        "height": oh,
-        "sourceWidth": w,
-        "sourceHeight": h,
-        "renderUs": t0.elapsed().as_micros() as u64,
-        "data": base64(&png),
+    (ow, oh, pixels)
+}
+
+/// An image made small enough to send.
+#[derive(Debug)]
+pub struct Picture {
+    /// Width of `png`.
+    pub width: u64,
+    /// Height of `png`.
+    pub height: u64,
+    /// Width of the original.
+    pub source_width: u64,
+    /// Height of the original.
+    pub source_height: u64,
+    /// The encoded image.
+    pub png: Vec<u8>,
+}
+
+/// A PNG of at most `max_pixels` from 8-bit grey, RGB or RGBA pixels of `shape` (height, width,
+/// channels), or from a BMP file; `None` for anything else.
+pub fn picture(shape: &[u64], bytes: &[u8], max_pixels: u64) -> Option<Picture> {
+    if bytes.starts_with(b"BM") {
+        let (w, h, ow, oh, pixels) = bmp(bytes, max_pixels).ok()?;
+        return Some(Picture {
+            width: ow as u64,
+            height: oh as u64,
+            source_width: w as u64,
+            source_height: h as u64,
+            png: png(ow as u32, oh as u32, 3, &pixels),
+        });
+    }
+    let (h, w, c) = match *shape {
+        [h, w] => (h, w, 1),
+        [h, w, c] => (h, w, c),
+        _ => return None,
+    };
+    let size = h.checked_mul(w)?.checked_mul(c)?;
+    if !matches!(c, 1 | 3 | 4) || size == 0 || size != bytes.len() as u64 {
+        return None;
+    }
+    let (ow, oh, pixels) = downscale(bytes, h, w, c, max_pixels);
+    Some(Picture {
+        width: ow as u64,
+        height: oh as u64,
+        source_width: w,
+        source_height: h,
+        png: png(ow as u32, oh as u32, c as u8, &pixels),
     })
 }
 

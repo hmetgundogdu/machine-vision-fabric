@@ -22,7 +22,8 @@ From your own PC (with `ca.pem` and `clients/alice.*`), add `--server fleet.plan
 ```bash
 mvf fleet status                                   # inventory, health, desired against actual
 mvf fleet rollout knob-line-1.1.0-win-x64.mvf --to pc-1,pc-2,pc-3
-mvf fleet stop pc-3 knob-line                      # and: start, rollback
+mvf fleet stop pc-3 knob-line                      # and: start, restart, rollback
+mvf fleet watch pc-3 knob-line                     # its graph and cycles, as lines of JSON
 mvf fleet config pc-3 knob-line site.yaml
 ```
 
@@ -34,6 +35,22 @@ Every command is in `audit.jsonl`.
 A PC owns its settings. `fleet config` sends a site file once: after the PC has applied or refused it,
 the server forgets it, so a later `agent config set` on the PC stays through `stop`, `start`,
 `rollout` and `rollback`. A file sent to an offline PC still replaces what is there when it returns.
+
+## Watching a line
+
+`fleet watch` prints the graph of a line and then its cycles: what every node produced, on which
+port, how long it took, and whether the cycle was accepted. Nothing is sent until someone asks, and
+it starts within about five seconds.
+
+- State and timing come from every node. What a node produced comes only from the nodes named in the
+  project's `egress` section (or a `collect` rule of the PC).
+- An `observer` sees state and timing; the data needs an `operator`.
+- The stream is sampled, at most two cycles a second; `skipped` counts those left out. Images are
+  downscaled to 320×240, a tensor shows its first 64 values, a JSON output over 8 KiB is left out.
+- The server keeps the last 40 cycles of a watched line in memory and nothing on disk. Who watches
+  what is in `audit.jsonl`.
+
+A line started by an earlier agent cannot be watched until it is restarted.
 
 Charts and alerts: point Prometheus at each agent's `/metrics` ([agent](agent.md)) and use Grafana.
 Images go to S3-compatible storage; remote desktop is a VPN's job.

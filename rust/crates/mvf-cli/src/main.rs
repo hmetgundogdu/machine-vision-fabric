@@ -11,6 +11,7 @@ mod bundle;
 mod collect;
 mod fleet;
 mod line;
+mod live;
 mod manage;
 mod new;
 mod project;

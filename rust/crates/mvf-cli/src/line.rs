@@ -82,6 +82,7 @@ pub fn now_ms() -> u64 {
 }
 
 /// The size of a directory's files.
+/// The size of a directory's files.
 fn size_of(dir: &Path) -> u64 {
     std::fs::read_dir(dir)
         .into_iter()
@@ -303,6 +304,8 @@ impl Line {
 
     /// Unpacks `file` beside the installed versions. Nothing that runs is touched; a failure or an
     /// interruption leaves only a directory that the next install removes.
+    /// Unpacks `file` beside the installed versions. Nothing that runs is touched; a failure or an
+    /// interruption leaves only a directory that the next install removes.
     fn unpack(&self, file: &Path, trusted: &[String]) -> Result<Installed, String> {
         let manifest = bundle::read(file, None)?;
         bundle::trust(file, &manifest, trusted)?;
@@ -377,11 +380,13 @@ impl Line {
     fn command(&self, installed: &Installed) -> Result<Command, String> {
         let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
         command.arg("run").arg(self.version_dir(&installed.key));
+        // Every line can be watched: state and timing of each node. What a node produced only
+        // leaves for the nodes named below or in the project's `egress` section.
+        command.arg("--egress");
         if let Some(rule) = super::settings::load()?
             .collect
             .and_then(|c| c.lines.get(&self.name).cloned())
         {
-            command.arg("--egress");
             for node in &rule.nodes {
                 command.args(["--egress-node", node]);
             }
