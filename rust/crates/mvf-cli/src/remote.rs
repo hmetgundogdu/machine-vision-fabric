@@ -19,6 +19,8 @@ use super::agent;
 pub const PORT: u16 = 7443;
 const MAX_LINE: u64 = 8 * 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(300);
+/// Installing and switching versions answers only when done, which on a slow PC takes long.
+const LONG: Duration = Duration::from_secs(2 * 60 * 60);
 /// Replies kept so that a repeated command is answered, not run again.
 const REMEMBERED: usize = 256;
 
@@ -91,9 +93,15 @@ impl Server {
         }
         let reply = agent::answer(request);
         if writes && op != "upload" {
-            self.audit.record(
-                json!({"event": "command", "who": who, "role": role.as_str(), "op": op, "ok": reply["ok"]}),
-            );
+            let mut record = json!({"event": "command", "who": who, "role": role.as_str(), "op": op, "ok": reply["ok"]});
+            if reply["ok"] != true {
+                record["error"] = json!(
+                    reply["text"]
+                        .as_str()
+                        .map(|t| { t.chars().take(500).collect::<String>() })
+                );
+            }
+            self.audit.record(record);
         }
         if let Some(id) = id
             && let Ok(mut seen) = self.seen.lock()
@@ -220,6 +228,15 @@ impl Remote {
 
     pub fn call(&self, request: &Value) -> Result<Value, String> {
         let mut stream = self.stream.lock().map_err(|e| e.to_string())?;
+        let long = matches!(
+            request["op"].as_str(),
+            Some("add" | "rollback" | "activate" | "config-set" | "config-revert" | "start")
+        );
+        stream
+            .get_ref()
+            .sock
+            .set_read_timeout(Some(if long { LONG } else { IDLE }))
+            .map_err(|e| e.to_string())?;
         send(stream.get_mut(), request).map_err(|e| e.to_string())?;
         line_of(&mut *stream)
             .map_err(|e| e.to_string())?

@@ -671,7 +671,8 @@ pub fn upload(
     let have: u64 = send(&Request::Uploaded { id: id.clone() })?
         .parse()
         .unwrap_or(0);
-    let mut offset = if have < bytes.len() as u64 { have } else { 0 };
+    // A complete upload, left by an install that failed, is not sent again.
+    let mut offset = if have <= bytes.len() as u64 { have } else { 0 };
     while offset < bytes.len() as u64 {
         let end = (offset as usize + CHUNK).min(bytes.len());
         send(&Request::Upload {

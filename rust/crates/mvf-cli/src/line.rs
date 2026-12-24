@@ -82,6 +82,23 @@ pub fn now_ms() -> u64 {
 }
 
 /// The size of a directory's files.
+/// Renames a folder that was just written. On Windows a virus scanner may still hold one of its
+/// files for a while, which refuses the rename.
+fn rename_patiently(from: &Path, to: &Path) -> Result<(), String> {
+    let until = Instant::now() + Duration::from_secs(180);
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if Instant::now() < until && e.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Err(e) => return Err(format!("{}: {e}", to.display())),
+        }
+    }
+}
+
 /// The size of a directory's files.
 fn size_of(dir: &Path) -> u64 {
     std::fs::read_dir(dir)
@@ -304,6 +321,36 @@ impl Line {
 
     /// Unpacks `file` beside the installed versions. Nothing that runs is touched; a failure or an
     /// interruption leaves only a directory that the next install removes.
+    /// What counts against the line's quota: not the version kept for rollback, which the next
+    /// update replaces, and not an install that is not finished.
+    fn used_mib(&self) -> u64 {
+        let spare = self
+            .state
+            .previous
+            .as_ref()
+            .filter(|p| self.state.current.as_ref().is_none_or(|c| c.key != p.key))
+            .map_or(0, |p| size_of(&self.version_dir(&p.key)));
+        let unfinished: u64 = self.unfinished().iter().map(|p| size_of(p)).sum();
+        size_of(&self.dir).saturating_sub(spare + unfinished) / (1024 * 1024)
+    }
+
+    fn unfinished(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.dir.join("versions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .map(|e| e.path())
+            .collect()
+    }
+
+    /// Removes what an install that failed left behind. Only under the line's lock.
+    fn drop_unfinished(&self) {
+        for path in self.unfinished() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+
     /// Unpacks `file` beside the installed versions. Nothing that runs is touched; a failure or an
     /// interruption leaves only a directory that the next install removes.
     fn unpack(&self, file: &Path, trusted: &[String]) -> Result<Installed, String> {
@@ -321,19 +368,12 @@ impl Line {
         let key = format!("{}-{}", manifest.version, &digest[7..15]);
         let versions = self.dir.join("versions");
         std::fs::create_dir_all(&versions).map_err(io(&versions))?;
-        for entry in std::fs::read_dir(&versions)
-            .map_err(io(&versions))?
-            .flatten()
-        {
-            if entry.file_name().to_string_lossy().ends_with(".part") {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
+        self.drop_unfinished();
         let home = self.version_dir(&key);
         if !home.is_dir() {
             let partial = versions.join(format!("{key}.part"));
             bundle::read(file, Some(&partial))?;
-            std::fs::rename(&partial, &home).map_err(io(&home))?;
+            rename_patiently(&partial, &home)?;
         }
         Ok(Installed {
             key,
@@ -597,7 +637,8 @@ impl Line {
             .disk_quota_mib
             .or(self.state.limits.disk_quota_mib)
             .unwrap_or(DEFAULT_QUOTA_MIB);
-        let used = size_of(&self.dir) / (1024 * 1024);
+        self.drop_unfinished();
+        let used = self.used_mib();
         if used > quota {
             return Err(format!(
                 "`{}` already uses {used} MiB of its {quota} MiB",
@@ -654,7 +695,7 @@ impl Line {
             (None, false) if self.state.current.is_none() => "failed".into(),
             (None, false) => "stopped".into(),
         };
-        let disk_mib = size_of(&self.dir) / (1024 * 1024);
+        let disk_mib = self.used_mib();
         let mut status = Status {
             name: self.name.clone(),
             state,
