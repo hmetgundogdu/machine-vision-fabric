@@ -22,6 +22,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Mutex, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -282,10 +283,30 @@ impl LogSink {
     }
 }
 
+/// The stderr level with which a child says its handler finished one delivered message.
+const EVENT_DONE: &str = "event-done";
+/// How long a request waits for the stdin lock before the child is taken to be stuck.
+const STDIN_WAIT: Duration = Duration::from_secs(5);
+
+/// The child's stdin, shared with the thread that delivers events to it.
+pub(crate) type Stdin = Arc<Mutex<Option<ChildStdin>>>;
+
+/// Writes one frame. `false` = the child is gone.
+pub(crate) fn write_frame(stdin: &Stdin, bytes: &[u8]) -> bool {
+    let Ok(mut guard) = stdin.lock() else {
+        return false;
+    };
+    guard
+        .as_mut()
+        .is_some_and(|s| s.write_all(bytes).and_then(|_| s.flush()).is_ok())
+}
+
 /// A running worker child.
 pub struct WorkerProcess {
     child: Child,
-    stdin: Option<ChildStdin>,
+    stdin: Stdin,
+    /// One `()` per delivered message the child has handled; taken by the delivery thread.
+    handled: Option<Receiver<()>>,
     rx: Rx,
     readers: Vec<JoinHandle<()>>,
     exit: Option<ExitInfo>,
@@ -550,6 +571,7 @@ impl WorkerProcess {
         let err_sink = sink.clone();
         let err_node = node.to_string();
         let err_generation = Arc::clone(&shared_generation);
+        let (done, handled) = mpsc::channel();
         readers.push(std::thread::spawn(move || {
             read_lines(BufReader::new(stderr), |line| {
                 let (level, message) = match line {
@@ -559,6 +581,10 @@ impl WorkerProcess {
                         format!("discarded an overlong stderr line ({n} bytes)"),
                     ),
                 };
+                if level == EVENT_DONE {
+                    let _ = done.send(());
+                    return;
+                }
                 err_sink.push(LogEvent {
                     node: err_node.clone(),
                     generation: err_generation.load(Ordering::Relaxed),
@@ -570,7 +596,8 @@ impl WorkerProcess {
         }));
 
         Ok(Self {
-            stdin: child.stdin.take(),
+            stdin: Arc::new(Mutex::new(child.stdin.take())),
+            handled: Some(handled),
             child,
             rx,
             readers,
@@ -588,6 +615,16 @@ impl WorkerProcess {
     /// new generation).
     pub fn set_generation(&self, generation: u64) {
         self.generation.store(generation, Ordering::Relaxed);
+    }
+
+    /// What a delivery thread needs: the child's stdin and its "handled" signal.
+    pub(crate) fn delivery_channel(&mut self) -> Option<(Stdin, Receiver<()>)> {
+        Some((Arc::clone(&self.stdin), self.handled.take()?))
+    }
+
+    /// The generation stamped on frames to this child.
+    pub(crate) fn current_generation(&self) -> u32 {
+        self.generation.load(Ordering::Relaxed) as u32
     }
 
     /// The protocol the child speaks (0 before its `hello`).
@@ -623,13 +660,27 @@ impl WorkerProcess {
     /// Sends one message. A broken pipe means the child is gone.
     pub fn send(&mut self, message: &HostMessage) -> Result<(), WaitError> {
         let bytes = message.to_frame(self.generation.load(Ordering::Relaxed) as u32);
-        let Some(stdin) = self.stdin.as_mut() else {
-            return Err(WaitError::Exited(self.reap()));
-        };
-        if stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_err() {
+        // The delivery thread holds the lock only while it writes one small frame. A child that
+        // does not take even that is stuck: killing it frees the lock.
+        let since = Instant::now();
+        while matches!(self.stdin.try_lock(), Err(TryLockError::WouldBlock)) {
+            if since.elapsed() > STDIN_WAIT {
+                return Err(WaitError::Exited(self.kill()));
+            }
+            std::thread::sleep(Duration::from_micros(50));
+        }
+        if !write_frame(&self.stdin, &bytes) {
             return Err(WaitError::Exited(self.reap()));
         }
         Ok(())
+    }
+
+    /// Closes the child's stdin, unless a delivery is being written (its write fails once the
+    /// child is gone).
+    fn close_stdin(&self) {
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
+        }
     }
 
     /// Waits for a message accepted by `accept`, bounded by `deadline` and `cancel`. Messages that
@@ -734,7 +785,7 @@ impl WorkerProcess {
         if let Some(exit) = self.exit {
             return exit;
         }
-        self.stdin.take();
+        self.close_stdin();
         let info = match self.child.wait() {
             Ok(status) => ExitInfo::from_status(status),
             Err(_) => ExitInfo {
@@ -755,7 +806,7 @@ impl WorkerProcess {
         if self.protocol != 0 {
             let _ = self.send(&HostMessage::Shutdown);
         }
-        self.stdin.take();
+        self.close_stdin();
         let until = Instant::now() + grace;
         let outcome = loop {
             if self.exit().is_some() {

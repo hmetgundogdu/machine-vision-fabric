@@ -5,7 +5,7 @@ import os
 import sys
 import typing
 
-from . import MediaType, NodeOutput, run_node, run_source, source_frame
+from . import MediaType, NodeOutput, _handlers, run_node, run_source, source_frame
 from ._declare import Image, Result, Tensor, _describe, _registered
 
 
@@ -51,6 +51,9 @@ def serve(function, module_id):
     description = _describe(function)
     hints = typing.get_type_hints(function)
     config = {}
+    # A node without ports is never executed: its function runs once, with the config, as setup.
+    resident = not (description["source"] or description["inputs"] or description["outputs"])
+    set_up = []
 
     def on_configure(new):
         unknown = [k for k in new if k not in description["config"]]
@@ -58,6 +61,9 @@ def serve(function, module_id):
             raise ValueError("unknown config: {}".format(", ".join(unknown)))
         config.clear()
         config.update(new)
+        if resident and not set_up:
+            set_up.append(True)
+            function(**config)
 
     if description["source"]:
         frames = []
@@ -96,6 +102,7 @@ def main(argv=None):
         # Only the declaration goes to stdout; whatever the node prints goes to stderr.
         out, sys.stdout = sys.stdout, sys.stderr
         description = _describe(load(path))
+        description["subscribes"] = sorted(_handlers)
         sys.stdout = out
         print(json.dumps(description))
         return

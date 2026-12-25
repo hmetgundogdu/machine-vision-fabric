@@ -247,6 +247,23 @@ impl Router {
         self.mail.notify_all();
     }
 
+    /// The generation `node` is attached with, if any.
+    pub fn generation(&self, node: &str) -> Option<u32> {
+        self.state().nodes.get(node).and_then(|m| m.generation)
+    }
+
+    /// Whether `node` publishes or subscribes to any topic.
+    pub fn takes_part(&self, node: &str) -> bool {
+        self.topics
+            .values()
+            .any(|t| t.publishers.contains(node) || t.subscribers.contains(node))
+    }
+
+    /// Whether `node` subscribes to any topic.
+    pub fn subscribes(&self, node: &str) -> bool {
+        self.topics.values().any(|t| t.subscribers.contains(node))
+    }
+
     /// A node stopped or died. What it had not read is lost and counted.
     pub fn detach(&self, node: &str) {
         if let Some(mailbox) = self.state().nodes.get_mut(node) {

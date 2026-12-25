@@ -57,6 +57,9 @@ pub enum Kind {
     Cancel = 14,
     /// Engine -> child: exit.
     Shutdown = 15,
+    /// Engine -> child: a message of a subscribed topic (JSON: topic, source, payload). Only sent
+    /// to a child whose `hello` lists the `events` feature.
+    Deliver = 16,
 }
 
 impl Kind {
@@ -79,6 +82,7 @@ impl Kind {
             13 => Pong,
             14 => Cancel,
             15 => Shutdown,
+            16 => Deliver,
             _ => return None,
         })
     }

@@ -84,6 +84,8 @@ pub struct HostServices {
     pub recorder: Recorder,
     /// Node logs.
     pub logs: Logs,
+    /// The run's event router (#21), when the project declares topics.
+    pub events: Option<Arc<mvf_events::Router>>,
     /// Sizing for the engine-owned arena.
     pub arena_config: ArenaConfig,
     /// The arena, created on first use.
