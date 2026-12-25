@@ -148,6 +148,8 @@ pub struct Status {
     /// Slowest node's p99 latency, in microseconds.
     pub p99_us: Option<u64>,
     pub deadline_misses: u64,
+    /// Cycles since the start in which a node's fallback stood in for a result.
+    pub fallbacks: u64,
     pub disk_mib: u64,
     pub over_quota: bool,
     /// Why the last install failed.
@@ -176,6 +178,9 @@ impl std::fmt::Display for Status {
         }
         if self.deadline_misses > 0 {
             write!(f, ", {} deadlines missed", self.deadline_misses)?;
+        }
+        if self.fallbacks > 0 {
+            write!(f, ", {} results stood in by a fallback", self.fallbacks)?;
         }
         if let Some(install) = &self.install {
             let first = install.lines().next().unwrap_or_default();
@@ -805,6 +810,7 @@ impl Line {
             result_fps: None,
             p99_us: None,
             deadline_misses: 0,
+            fallbacks: 0,
             error: self
                 .state
                 .failure
@@ -1164,6 +1170,7 @@ fn health(snapshot: &Value, status: &mut Status) {
                     .is_some_and(|v| v == node || v.starts_with(&format!("{node}.")))
         })
     };
+    status.fallbacks = snapshot["fallbacks"].as_u64().unwrap_or(0);
     let Some(nodes) = snapshot["nodes"].as_object() else {
         return;
     };

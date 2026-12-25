@@ -169,6 +169,17 @@ pub struct FailurePolicy {
     /// Upper bound of one backoff.
     #[serde(default = "default_max_backoff")]
     pub max_backoff_ms: u64,
+    /// What this node gives, by output port, in a cycle where a failure — its own or one before
+    /// it — leaves it with no result. Written by the project; the engine invents no result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<BTreeMap<String, serde_json::Value>>,
+    /// Cycles in a row the fallback may stand in before the run ends; `0` = no end.
+    #[serde(default = "default_fallback_limit")]
+    pub fallback_limit: u32,
+}
+
+fn default_fallback_limit() -> u32 {
+    10
 }
 
 fn default_backoff() -> u64 {
@@ -186,6 +197,8 @@ impl Default for FailurePolicy {
             limit: 0,
             backoff_ms: default_backoff(),
             max_backoff_ms: default_max_backoff(),
+            fallback: None,
+            fallback_limit: default_fallback_limit(),
         }
     }
 }
@@ -845,6 +858,15 @@ pub fn build_from_document(
                 .or(role_default.as_ref())
                 .map(FailurePolicySpec::policy)
                 .unwrap_or_default();
+            for (port, value) in on_error.fallback.iter().flatten() {
+                if let Err(why) = fallback_fits(&contract, port, value) {
+                    issue(
+                        "graph.node.fallback",
+                        format!("{path}.onError.fallback.{port}"),
+                        why,
+                    );
+                }
+            }
             nodes.push(GraphNode {
                 id: node.id.clone(),
                 index: i,
@@ -1147,6 +1169,43 @@ pub fn build_from_document(
         loop_edges,
         volumes: spec.volumes.clone(),
     })
+}
+
+/// Whether `value` can stand for output `port`: data a project can write down.
+fn fallback_fits(
+    contract: &NodeContract,
+    port: &str,
+    value: &serde_json::Value,
+) -> Result<(), String> {
+    use mvf_contract::PortType as T;
+    let declared = contract
+        .spec
+        .ports
+        .outputs
+        .iter()
+        .find(|p| p.name == port)
+        .ok_or_else(|| format!("the node has no output `{port}`"))?;
+    if declared.channel != Channel::Data {
+        return Err(format!(
+            "`{port}` is a control output; a fallback gives data only"
+        ));
+    }
+    match declared.port_type {
+        T::Json | T::Value => Ok(()),
+        T::Classification => {
+            let known =
+                |k: &String| ["label", "measurement", "unit", "details"].contains(&k.as_str());
+            match value.as_object() {
+                Some(o) if o.get("label").is_some_and(|l| l.is_string()) && o.keys().all(known) => {
+                    Ok(())
+                }
+                _ => Err("a classification is `{ label, measurement?, unit?, details? }`".into()),
+            }
+        }
+        _ => Err(format!(
+            "`{port}` carries an image, tensor or signal; no fallback for those"
+        )),
+    }
 }
 
 fn volume_issues(spec: &PipelineSpec) -> Vec<GraphIssue> {

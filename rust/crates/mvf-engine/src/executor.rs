@@ -16,11 +16,11 @@
 //! - a node failure ends the run (`fail` policy) and is reported with the node, cycle and cause;
 //! - every emitted value is re-checked against the producer's declared output port and type.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use mvf_contract::{Channel, NodeContract};
+use mvf_contract::{Channel, NodeContract, PortType};
 use mvf_graph::Graph;
 use serde::Serialize;
 
@@ -28,9 +28,9 @@ use crate::backend::{BackendRegistry, InstantiateRequest};
 use crate::builtins::HostServices;
 use crate::live::{IterationReport, LiveEvent};
 use crate::node::*;
-use crate::recovery::{CheckpointState, Recovery, RecoveryEvent};
+use crate::recovery::{CheckpointState, Recovery, RecoveryEvent, RecoveryKind, note_event};
 use crate::replace::{ControlCommand, Pending, ReplacementEvent, Standby};
-use crate::value::Value;
+use crate::value::{Classification, Value};
 
 /// Why a node did not run in a cycle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -201,6 +201,8 @@ pub struct NodeStats {
     pub restarts: u64,
     /// Cycles skipped by the `skip` failure policy.
     pub failures_skipped: u64,
+    /// Cycles in which the node's fallback was given instead of a result.
+    pub fallbacks: u64,
     /// Cycles dropped by the `drop` backpressure policy.
     pub dropped: u64,
     /// Cycle in which an `on-demand` node was first activated (absent: resident, or never needed).
@@ -307,6 +309,8 @@ pub(crate) struct NodeSlot {
     pub(crate) standby: Option<Standby>,
     /// Remaining probation cycles while `standby` is present.
     pub(crate) probation: u64,
+    /// Cycles in a row the fallback has stood in.
+    pub(crate) fallback_run: u32,
 }
 
 /// A validated graph bound to node handles.
@@ -415,6 +419,7 @@ impl Engine {
                 pending: None,
                 standby: None,
                 probation: 0,
+                fallback_run: 0,
             });
         }
         crate::live::check_select_criteria(&graph, services)?;
@@ -693,6 +698,66 @@ impl Engine {
         end
     }
 
+    /// Node `i` has no result because of a failure. Gives its fallback, if it declares one; ends
+    /// the run when the fallback has stood in for too many cycles in a row.
+    fn no_result(
+        &mut self,
+        i: usize,
+        cycle: u64,
+        values: &mut HashMap<(usize, String), Value>,
+        failed: &mut HashSet<usize>,
+        observer: &mut dyn Observer,
+    ) -> Option<EndReason> {
+        failed.insert(i);
+        let slot = &mut self.slots[i];
+        let fallback = slot.on_error.fallback.clone()?;
+        slot.fallback_run += 1;
+        let limit = slot.on_error.fallback_limit;
+        if limit > 0 && slot.fallback_run > limit {
+            return Some(EndReason::NodeFailed {
+                node: slot.id.clone(),
+                cycle,
+                error: NodeError::new(
+                    NodeErrorKind::Failed,
+                    format!(
+                        "no result for more than {limit} cycles in a row; the fallback stands in no longer"
+                    ),
+                ),
+            });
+        }
+        slot.stats.fallbacks += 1;
+        note_event(
+            &self.services,
+            &mut self.recovery_log,
+            Some((&slot.id, slot.generation)),
+            cycle,
+            RecoveryKind::Fallback,
+            None,
+            Some("no result after a failure; gave the fallback".into()),
+        );
+        let outputs: std::collections::BTreeMap<String, Value> = slot
+            .contract
+            .spec
+            .ports
+            .outputs
+            .iter()
+            .filter_map(|p| {
+                let value = fallback.get(&p.name)?;
+                Some((p.name.clone(), fallback_value(p.port_type, value)))
+            })
+            .collect();
+        if outputs.len() == slot.contract.spec.ports.outputs.len() {
+            failed.remove(&i);
+        }
+        if observer.wants_outputs(&slot.id) {
+            observer.outputs(cycle, &slot.id, &outputs);
+        }
+        for (port, value) in outputs {
+            values.insert((i, port), value);
+        }
+        None
+    }
+
     fn run_cycle_nodes(
         &mut self,
         cycle: u64,
@@ -700,11 +765,14 @@ impl Engine {
         observer: &mut dyn Observer,
     ) -> Option<EndReason> {
         let mut values: HashMap<(usize, String), Value> = HashMap::new();
+        // Nodes a failure left without a result in this cycle.
+        let mut failed: HashSet<usize> = HashSet::new();
         'nodes: for oi in 0..self.exec_order.len() {
             let i = self.exec_order[oi];
             let node = &self.graph.nodes[i];
             let mut inputs = Inputs::new();
             let mut skip = None;
+            let mut after_failure = false;
             for port in &node.contract.spec.ports.inputs {
                 let Some(source) = self.feeds.get(&(i, port.name.clone())) else {
                     continue; // optional and unconnected
@@ -726,9 +794,11 @@ impl Engine {
                         inputs.insert(port.name.clone(), v.clone())
                     }
                     (None, Channel::Control) => {
+                        after_failure |= failed.contains(&source.0);
                         skip.get_or_insert(SkipReason::ControlAbsent(port.name.clone()));
                     }
                     (None, Channel::Data) if port.required => {
+                        after_failure |= failed.contains(&source.0);
                         skip.get_or_insert(SkipReason::MissingInput(port.name.clone()));
                     }
                     (None, Channel::Data) => {}
@@ -744,6 +814,11 @@ impl Engine {
                     slot.generation,
                     &NodeOutcome::Skipped(reason),
                 );
+                if after_failure
+                    && let Some(end) = self.no_result(i, cycle, &mut values, &mut failed, observer)
+                {
+                    return Some(end);
+                }
                 continue;
             }
 
@@ -765,6 +840,11 @@ impl Engine {
                             slot.generation,
                             &NodeOutcome::Skipped(reason),
                         );
+                        if let Some(end) =
+                            self.no_result(i, cycle, &mut values, &mut failed, observer)
+                        {
+                            return Some(end);
+                        }
                         continue 'nodes;
                     }
                     Recovery::End(end) => return Some(end),
@@ -837,6 +917,11 @@ impl Engine {
                                 slot.generation,
                                 &NodeOutcome::Skipped(reason),
                             );
+                            if let Some(end) =
+                                self.no_result(i, cycle, &mut values, &mut failed, observer)
+                            {
+                                return Some(end);
+                            }
                             continue 'nodes;
                         }
                         Recovery::End(end) => return Some(end),
@@ -852,6 +937,7 @@ impl Engine {
                 }
             };
 
+            self.slots[i].fallback_run = 0;
             let count = outputs.len();
             if observer.wants_outputs(&self.slots[i].id) {
                 observer.outputs(cycle, &self.slots[i].id, &outputs);
@@ -871,6 +957,21 @@ impl Engine {
             );
         }
         None
+    }
+}
+
+/// A project's fallback as the value of an output; the graph has checked that it fits.
+fn fallback_value(kind: PortType, value: &serde_json::Value) -> Value {
+    let text = |k: &str| value[k].as_str().map(str::to_string);
+    match kind {
+        PortType::Classification => Value::Classification(Classification {
+            label: text("label").unwrap_or_default(),
+            measurement: value["measurement"].as_f64(),
+            unit: text("unit"),
+            details: text("details"),
+        }),
+        PortType::Value => Value::Scalar(value.clone()),
+        _ => Value::Json(value.clone()),
     }
 }
 

@@ -51,6 +51,8 @@ pub enum RecoveryKind {
     RestartsExhausted,
     /// The failure was skipped (`onError: skip`).
     Skipped,
+    /// The node's declared fallback stood in for a result a failure took away.
+    Fallback,
     /// The cycle was dropped (`backpressure: drop`).
     Dropped,
     /// An epoch checkpoint was captured.

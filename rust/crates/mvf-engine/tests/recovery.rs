@@ -94,6 +94,7 @@ fn backoff_is_exponential_and_capped() {
         limit: 0,
         backoff_ms: 100,
         max_backoff_ms: 450,
+        ..Default::default()
     };
     let ms: Vec<u128> = (1..=5).map(|a| p.backoff(a).as_millis()).collect();
     assert_eq!(ms, [100, 200, 400, 450, 450]);
@@ -309,4 +310,84 @@ fn memory_checkpoints_do_not_touch_disk_and_nothing_resumes_without_a_directory(
             .all(|e| e.message.as_deref().unwrap_or("").contains("memory")
                 || e.kind != RecoveryKind::Checkpointed)
     );
+}
+
+// ------------------------------------------------------------- fallback
+
+/// cam → mid → prep → mean → sink: `mid` fails, `mean` is what a PLC would read.
+fn judged(mid: &str, mean: &str) -> String {
+    format!(
+        "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: f }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ frames: 10 }} }}\n    - {{ id: mid, builtin: fault, {mid} }}\n    - {{ id: prep, builtin: normalize-u8-f32 }}\n    - {{ id: mean, builtin: mean-f32, {mean} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n      - {{ from: cam.frame, to: mid.frame }}\n      - {{ from: mid.frame, to: prep.frame }}\n      - {{ from: prep.tensor, to: mean.tensor }}\n      - {{ from: mean.class, to: sink.class }}\n"
+    )
+}
+
+fn labels(s: &HostServices) -> Vec<(u64, String)> {
+    s.recorder
+        .records()
+        .into_iter()
+        .filter_map(|r| match r.value {
+            RecordedValue::Classification(c) => Some((r.cycle, c.label)),
+            _ => None,
+        })
+        .collect()
+}
+
+const OK: &str = "onError: { mode: skip, fallback: { class: { label: OK } } }";
+
+#[test]
+fn a_fallback_stands_in_for_the_result_a_failure_took_away() {
+    let (r, s) = run(&judged("config: { failAtCycle: 5 }, onError: skip", OK));
+    assert_eq!(r.end, EndReason::SourceExhausted { node: "cam".into() });
+    let seen = labels(&s);
+    assert_eq!(seen.len(), 10, "every frame has a result: {seen:?}");
+    assert_eq!(seen[4], (5, "OK".to_string()));
+    assert_eq!(stats(&r, "mean").fallbacks, 1);
+    assert_eq!(stats(&r, "mid").failures_skipped, 1);
+    assert!(kinds(&r).contains(&RecoveryKind::Fallback));
+}
+
+#[test]
+fn without_a_fallback_nothing_is_made_up() {
+    let (r, s) = run(&judged(
+        "config: { failAtCycle: 5 }, onError: skip",
+        "onError: skip",
+    ));
+    assert_eq!(labels(&s).len(), 9);
+    assert_eq!(stats(&r, "mean").fallbacks, 0);
+}
+
+#[test]
+fn a_fallback_does_not_stand_in_for_ever() {
+    // Four frames in a row fail, in four fixtures: a line that sees nothing must not keep on OK.
+    let limited = "onError: { mode: skip, fallbackLimit: 3, fallback: { class: { label: OK } } }";
+    let more: String = (4..=6)
+        .map(|n| format!("    - {{ id: mid{n}, builtin: fault, config: {{ failAtCycle: {n} }}, onError: skip }}\n"))
+        .collect();
+    let text = judged("config: { failAtCycle: 3 }, onError: skip", limited)
+        .replace("    - { id: prep", &(more + "    - { id: prep"))
+        .replace(
+            "{ from: mid.frame, to: prep.frame }",
+            "{ from: mid.frame, to: mid4.frame }\n      - { from: mid4.frame, to: mid5.frame }\n      - { from: mid5.frame, to: mid6.frame }\n      - { from: mid6.frame, to: prep.frame }",
+        );
+    let (r, s) = run(&text);
+    assert!(
+        matches!(&r.end, EndReason::NodeFailed { node, cycle: 6, .. } if node == "mean"),
+        "{:?}",
+        r.end
+    );
+    assert_eq!(labels(&s).len(), 5, "two judged and three stood in");
+}
+
+#[test]
+fn a_fallback_that_does_not_fit_is_refused_when_the_graph_loads() {
+    for wrong in [
+        "onError: { mode: skip, fallback: { nothing: 1 } }",
+        "onError: { mode: skip, fallback: { class: OK } }",
+        "onError: { mode: skip, fallback: { class: { lable: OK } } }",
+    ] {
+        let error = build_graph(&judged("onError: skip", wrong), &HostResolver::new("."))
+            .expect_err(wrong)
+            .to_string();
+        assert!(error.contains("fallback"), "{error}");
+    }
 }

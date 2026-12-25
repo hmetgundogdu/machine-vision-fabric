@@ -88,6 +88,8 @@ struct State {
     activity: BTreeMap<String, u32>,
     /// The process that runs each node, as the supervisor last named it.
     pids: BTreeMap<String, u32>,
+    /// Cycles in which a node's fallback stood in for a result, since the run started.
+    fallbacks: u64,
 }
 
 /// The engine's shared-memory arena, which appears when first used.
@@ -350,6 +352,10 @@ impl Feed {
         {
             s.state.pids.insert(e.node.to_string(), pid);
         }
+        // Counted here so that it holds even when the line itself is dropped.
+        if e.level == "warn" && e.message.starts_with("Fallback:") {
+            s.state.fallbacks += 1;
+        }
         let now = Instant::now();
         let refill = now.duration_since(s.refilled).as_secs_f64() * self.config.logs_per_second;
         s.tokens = (s.tokens + refill).min(self.config.log_burst);
@@ -451,6 +457,7 @@ impl Feed {
             "topology": *s.topology,
             "nodes": s.state.nodes,
             "pids": s.state.pids,
+            "fallbacks": s.state.fallbacks,
             "arena": self.arena.get().and_then(|cell| cell.get()).map(|arena| {
                 json!({"slots": arena.slot_count(), "slotBytes": arena.slot_size(),
                        "inUse": arena.in_use(), "refusals": arena.metrics().admission_refusals})

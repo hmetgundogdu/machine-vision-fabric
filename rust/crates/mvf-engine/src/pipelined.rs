@@ -145,6 +145,16 @@ impl Engine {
         options: &RunOptions,
         observer: &mut dyn Observer,
     ) -> EndReason {
+        if let Some(slot) = self.slots.iter().find(|s| s.on_error.fallback.is_some()) {
+            return EndReason::NodeFailed {
+                node: slot.id.clone(),
+                cycle: 0,
+                error: NodeError::new(
+                    NodeErrorKind::Failed,
+                    "`onError.fallback` works in serial mode only",
+                ),
+            };
+        }
         let queue = options.queue.unwrap_or(DEFAULT_QUEUE).max(1);
         if let Err(end) = self.ensure_replicas(&options.cancel) {
             return end;

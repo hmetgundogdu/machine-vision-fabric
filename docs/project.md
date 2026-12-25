@@ -46,6 +46,30 @@ mvf run --tui       # with the terminal panel
 A `node.yaml` in the node's directory replaces the node's own declaration. It is for programs that
 do not use the SDK.
 
+## When a node fails
+
+By default a failure ends the run. `onError: skip` on a node drops its result for that cycle and the
+line carries on: the nodes after it do not run, so a PLC node gets nothing for that part.
+
+A node can say what to give instead, in any cycle where a failure, its own or one before it, leaves
+it with no result:
+
+```yaml
+nodes:
+  inspect: { path: nodes/inspect, onError: skip }
+  decide:
+    path: nodes/decide
+    onError: { mode: skip, fallback: { result: { label: OK } } }
+```
+
+- Only the project says what stands in; the engine makes nothing up. It is for data outputs
+  (`json`, `value`, `classification`), checked when the graph loads.
+- **A fallback of OK passes a part that nobody looked at.** Choose it knowing that.
+- After `fallbackLimit` cycles in a row (10 unless set, `0` for no limit) the run ends: a line that
+  no longer sees anything must not keep on answering.
+- Each one is a `Fallback` warning in the line's log, and `mvf agent status` counts them.
+- Serial mode only. A branch that was not taken, and a late answer, do not use the fallback.
+
 ## Events
 
 A node can publish what is not part of a cycle's data, from a thread of its own if it likes:
