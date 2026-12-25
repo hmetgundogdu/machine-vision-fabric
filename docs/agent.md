@@ -51,6 +51,29 @@ Problems met on real Windows line PCs: [what goes wrong](windows.md).
 `mvf agent install --trust-signer keys/signer.pub` makes the PC accept only bundles signed by that
 key, whoever adds them.
 
+## Bundles from the network
+
+A bundle is code that runs as the agent. One that arrives over the network (`--host`, or a fleet
+[rollout](fleet.md)) is installed only if a signer **this PC** trusts has signed it. A `--trust-signer`
+given by the sender does not count. `mvf agent add` run on the PC itself is not affected.
+
+**Breaking change:** earlier versions installed unsigned bundles from the network on a PC that
+trusts no signer. Set this up before updating the agent:
+
+```bash
+mvf keygen keys                                  # once, where bundles are made
+mvf bundle --sign keys/signer.pk8                # writes the .mvf and its .sig
+mvf agent install --trust-signer signer.pub      # on the PC
+```
+
+The PC keeps the keys in `trusted-signers` in its lines directory, one `ed25519:<hex>` per line.
+Installing again without `--trust-signer` keeps them; delete the file to trust nobody.
+
+To accept unsigned bundles from the network on one PC all the same, set
+`"allowUnsignedFromNetwork": true` in its `agent.json`. Anyone holding an operator certificate, or
+controlling the fleet server, can then run any code on that PC. It has no effect on a PC that
+trusts a signer.
+
 ## In a user's session (Windows)
 
 A service has no desktop, so a window a node opens is not seen. On a PC with an operator screen,
@@ -110,9 +133,26 @@ mvf agent --host pc-3 --pki pki --as alice status
 
 Copy `ca.pem`, `server.pem`, `server.key` and `access.json` to the PC; keep `ca.key` off it. The
 connection is TLS 1.3 with client certificates, one address for every line. Every `mvf agent`
-command works with `--host`; an observer only reads. `mvf agent pki revoke` takes effect on the next
-request. Commands and refusals are written to `audit.jsonl`. `mvf agent --host pc-3 watch <line>`
+command works with `--host`; an observer only reads, and `watch` gives it state and timing but
+nothing a node produced. `mvf agent pki revoke` takes effect on the next request, and ends a running
+`watch` within seconds. Commands and refusals are written to `audit.jsonl`. `mvf agent --host pc-3 watch <line>`
 streams a line's [live records](../protocol/egress-v2.md) for the nodes its `egress` section names.
+
+### Certificate expiry
+
+The agent's certificate and each client certificate are valid for 397 days (the CA for ten years).
+`mvf agent status` shows the days left of the certificates the PC uses, `mvf fleet status` those of
+the server and of every PC that has connected, and each warns from 30 days on. A command also warns
+when its own certificate is about to run out. An expired certificate is refused.
+
+```bash
+mvf agent pki renew pki --name pc-3            # new server.pem and server.key, where the CA is
+mvf agent pki issue pki alice --role operator  # a new client certificate
+```
+
+Copy the new `server.pem` and `server.key` to the PC and restart the agent. The old client
+certificate stays valid until it expires; `mvf agent pki revoke pki <its fingerprint>` ends it at
+once (revoking by name ends the new one too).
 
 ## Config
 

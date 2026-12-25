@@ -27,8 +27,12 @@ fn write_trust(dir: &Path, trusted: &[String]) -> Result<(), String> {
     write_keys(&lines, trusted)
 }
 
-/// The signers every bundle added in `lines` must be signed by one of.
+/// The signers every bundle added in `lines` must be signed by one of. Installing again without
+/// naming any keeps the ones there are.
 fn write_keys(lines: &Path, trusted: &[String]) -> Result<(), String> {
+    if trusted.is_empty() {
+        return Ok(());
+    }
     let mut keys = String::new();
     for t in trusted {
         let key = if t.starts_with("ed25519:") {
@@ -416,4 +420,20 @@ pub fn uninstall_user() -> Result<String, String> {
 #[cfg(unix)]
 pub fn run_hidden() -> Result<(), String> {
     agent::serve()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installing_again_without_signers_keeps_the_ones_there_are() {
+        let dir = std::env::temp_dir().join(format!("mvf-signers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        write_keys(&dir, &["ed25519:aa".into()]).expect("write");
+        write_keys(&dir, &[]).expect("again");
+        let kept = std::fs::read_to_string(dir.join("trusted-signers")).expect("read");
+        assert_eq!(kept.trim(), "ed25519:aa");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

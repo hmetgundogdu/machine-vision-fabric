@@ -21,9 +21,11 @@ use super::project;
 /// The manifest's name inside the archive.
 pub const MANIFEST: &str = "bundle.json";
 const FORMAT: u32 = 1;
+/// A larger manifest is not read: it comes before anything can be checked.
+const MAX_MANIFEST: u64 = 64 << 20;
 
 /// What a bundle says about itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
     pub format: u32,
@@ -298,14 +300,27 @@ pub fn read_counting(
             .replace('\\', "/");
         let mode = entry.header().mode().unwrap_or(0o644);
         let regular = entry.header().entry_type().is_file();
+        // Refused before its contents are taken into memory.
+        match &manifest {
+            None if name != MANIFEST => {
+                return Err(bad("not a bundle: the manifest is not first".into()));
+            }
+            None if entry.size() > MAX_MANIFEST => {
+                return Err(bad("the manifest is too large".into()));
+            }
+            Some(_) if !regular || !safe(&name) => {
+                return Err(bad(format!("refused entry `{name}`")));
+            }
+            Some(m) if !m.files.contains_key(&name) => {
+                return Err(bad(format!("`{name}` is not in the manifest")));
+            }
+            _ => {}
+        }
         let mut bytes = Vec::new();
         entry
             .read_to_end(&mut bytes)
             .map_err(|e| bad(format!("damaged at {name}: {e}")))?;
         let Some(manifest) = &manifest else {
-            if name != MANIFEST {
-                return Err(bad("not a bundle: the manifest is not first".into()));
-            }
             let parsed: Manifest =
                 serde_json::from_slice(&bytes).map_err(|e| bad(format!("manifest: {e}")))?;
             if parsed.format != FORMAT {
@@ -320,9 +335,6 @@ pub fn read_counting(
             manifest = Some(parsed);
             continue;
         };
-        if !regular || !safe(&name) {
-            return Err(bad(format!("refused entry `{name}`")));
-        }
         match manifest.files.get(&name) {
             Some(expected) if *expected == Digest::of(&bytes).to_string() => {}
             Some(_) => return Err(bad(format!("`{name}` does not match its digest"))),
@@ -387,8 +399,12 @@ pub fn trust(bundle: &Path, manifest: &Manifest, trusted: &[String]) -> Result<(
         });
     }
     let file = signature_of(bundle);
-    let signature =
-        std::fs::read_to_string(&file).map_err(|e| format!("unsigned: {}: {e}", file.display()))?;
+    let signature = std::fs::read_to_string(&file).map_err(|e| {
+        format!(
+            "unsigned: {}: {e} (sign with `mvf bundle --sign <key>` and keep the .sig beside the bundle)",
+            file.display()
+        )
+    })?;
     let signature: serde_json::Value =
         serde_json::from_str(&signature).map_err(|e| format!("{}: {e}", file.display()))?;
     let files = manifest
@@ -486,5 +502,32 @@ pub fn run(args: BundleArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => super::fail(2, e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manifest_too_large_to_hold_is_refused() {
+        let file = std::env::temp_dir().join(format!("mvf-manifest-{}.mvf", std::process::id()));
+        let writer = std::fs::File::create(&file).expect("file");
+        let mut tar = tar::Builder::new(GzEncoder::new(writer, Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(MAX_MANIFEST + 1);
+        header.set_mode(0o644);
+        tar.append_data(
+            &mut header,
+            MANIFEST,
+            std::io::repeat(b' ').take(MAX_MANIFEST + 1),
+        )
+        .expect("append");
+        tar.into_inner()
+            .and_then(GzEncoder::finish)
+            .expect("finish");
+        let refused = read(&file, None).expect_err("refused");
+        assert!(refused.contains("too large"), "{refused}");
+        let _ = std::fs::remove_file(&file);
     }
 }

@@ -110,11 +110,9 @@ fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> R
         && applied.bundle.as_ref() != Some(digest)
     {
         line.downloading();
+        let trusted = super::agent::network_trust().inspect_err(|e| line.download_failed(e))?;
         let file = fetch(remote, digest, &mut |got, all| line.downloaded(got, all))
             .inspect_err(|e| line.download_failed(e))?;
-        let trusted = std::fs::read_to_string(line::root().join("trusted-signers"))
-            .map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
-            .unwrap_or_default();
         let result = line.apply(
             &file,
             desired.site.as_deref(),

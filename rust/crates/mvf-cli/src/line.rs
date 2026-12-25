@@ -450,7 +450,11 @@ impl Line {
         if !home.is_dir() {
             let partial = versions.join(format!("{key}.part"));
             self.step("unpack");
-            self.read_reported(file, Some(&partial))?;
+            // The file is read again: what is unpacked must be what was checked and signed.
+            if self.read_reported(file, Some(&partial))? != manifest {
+                let _ = std::fs::remove_dir_all(&partial);
+                return Err("the bundle changed while it was being installed".into());
+            }
             self.step("finalize");
             rename_patiently(&partial, &home)?;
         }

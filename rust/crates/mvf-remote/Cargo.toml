@@ -16,6 +16,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }
 ring = "0.17.14"
 time = "0.3.55"
+x509-parser = "0.18.1"
 
 [lints]
 workspace = true

@@ -32,6 +32,10 @@ the new version; if a PC fails to apply it, or the line falls over, the rollout 
 offline PC catches up when it returns. `mvf fleet revoke` refuses a PC or a person from then on.
 Every command is in `audit.jsonl`.
 
+A PC installs a rolled-out bundle only if it is signed by a signer that PC trusts; see
+[bundles from the network](agent.md#bundles-from-the-network). This is a breaking change: sign with
+`mvf bundle --sign` and give each PC the key, or opt that PC out, before updating its agent.
+
 A PC applies one change at a time and keeps reporting while it does, however long the download and
 start take: `status` shows it online and the change `pending`. `mvf agent status` on the PC says
 [how far it is](agent.md#following-an-update).
@@ -39,6 +43,13 @@ start take: `status` shows it online and the change `pending`. `mvf agent status
 A PC owns its settings. `fleet config` sends a site file once: after the PC has applied or refused it,
 the server forgets it, so a later `agent config set` on the PC stays through `stop`, `start`,
 `rollout` and `rollback`. A file sent to an offline PC still replaces what is there when it returns.
+
+## Certificates
+
+`fleet status` shows the days left of the server's certificate and of each PC's, and warns from 30
+days on. On the server, renew with `mvf agent pki renew fleet/pki --name fleet.plant` and restart
+it. Run `mvf fleet enrol` or `mvf fleet user` again for a new PC or person certificate and copy it
+over; a PC's `site` is kept unless you give another.
 
 ## Watching a line
 

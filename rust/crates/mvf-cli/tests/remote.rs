@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+use mvf_management::egress::wire::{Decoded, Record, decode};
+
 struct Pc {
     dir: PathBuf,
     name: String,
@@ -125,8 +127,62 @@ fn bundle(pc: &Pc, name: &str, version: &str, extra: &str) -> String {
         .join(format!("{name}-{version}.mvf"))
         .display()
         .to_string();
-    pc.ok(&["bundle", source.to_str().expect("path"), "--out", &file]);
+    pack(pc, &source, &file);
     file
+}
+
+/// Bundles `source`, signed when the PC of the test has made its key.
+fn pack(pc: &Pc, source: &Path, file: &str) {
+    let mut args = vec!["bundle", source.to_str().expect("path"), "--out", file];
+    if pc.dir.join("keys/signer.pk8").is_file() {
+        args.extend(["--sign", "keys/signer.pk8"]);
+    }
+    pc.ok(&args);
+}
+
+fn watched_bundle(pc: &Pc) -> String {
+    let source = pc.dir.join("src-seen");
+    std::fs::create_dir_all(&source).expect("dir");
+    std::fs::write(
+        source.join("mvf.yaml"),
+        "name: seen\nversion: 1.0.0\nnodes:\n  cam: { builtin: synthetic-source, config: { frames: 1000000, width: 64, height: 48, channels: 3, intervalMs: 50 } }\n  sink: { builtin: record }\nflow:\n  - cam -> sink\negress:\n  nodes: [cam]\n",
+    )
+    .expect("yaml");
+    let file = pc.dir.join("seen.mvf").display().to_string();
+    pack(pc, &source, &file);
+    file
+}
+
+/// Runs `agent watch` until the camera has run once: the size of its output, and whether the
+/// output itself came along.
+fn watched_camera(mut command: Command) -> (i64, bool) {
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("watch");
+    let mut out = child.stdout.take().expect("stdout");
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        while let Ok(Some(record)) = Record::read(&mut out) {
+            if let Ok(Decoded::Node {
+                node,
+                bytes,
+                payload,
+                ..
+            }) = decode(record.body())
+                && node == "cam"
+            {
+                let _ = send.send((bytes, payload.is_some()));
+                break;
+            }
+        }
+    });
+    let seen = receive.recv_timeout(Duration::from_secs(60));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = reader.join();
+    seen.expect("a record of the camera")
 }
 
 #[test]
@@ -173,8 +229,53 @@ fn another_machine_configures_updates_and_is_refused_by_role() {
         text
     };
 
-    operator(&["add", &bundle(&pc, "first", "1.0.0", "")]);
+    // A bundle from the network needs a signer this PC trusts: not one the sender names, and not
+    // none. What the PC's own user adds does not.
+    let refused = |args: &[&str], why: &str| {
+        let (accepted, text) = remote("operator", args);
+        assert!(!accepted && text.contains(why), "{args:?}: {text}");
+    };
+    let unsigned = bundle(&pc, "plain", "1.0.0", "");
+    refused(&["add", &unsigned], "trusts no signer");
+    pc.ok(&["agent", "add", &unsigned, "--no-start"]);
+    pc.ok(&["keygen", "keys"]);
+    pc.ok(&["keygen", "other"]);
+    let signed = bundle(&pc, "first", "1.0.0", "");
+    refused(
+        &["add", &signed, "--trust-signer", "keys/signer.pub"],
+        "trusts no signer",
+    );
+    // The PC's settings can opt out, for unsigned bundles too.
+    let settings = std::fs::read(dir.join("lines/agent.json")).expect("settings");
+    let mut open: serde_json::Value = serde_json::from_slice(&settings).expect("json");
+    open["allowUnsignedFromNetwork"] = true.into();
+    std::fs::write(dir.join("lines/agent.json"), open.to_string()).expect("settings");
+    operator(&["add", &unsigned, "--name", "opted", "--no-start"]);
+    std::fs::write(dir.join("lines/agent.json"), settings).expect("settings");
+    std::fs::copy(
+        dir.join("keys/signer.pub"),
+        dir.join("lines/trusted-signers"),
+    )
+    .expect("trust");
+    refused(&["add", &unsigned], "unsigned");
+    let stranger = dir.join("stranger.mvf").display().to_string();
+    pc.ok(&[
+        "bundle",
+        "src-first-1.0.0",
+        "--out",
+        &stranger,
+        "--sign",
+        "other/signer.pk8",
+    ]);
+    refused(&["add", &stranger], "not a trusted signer");
+
+    operator(&["add", &signed]);
     operator(&["add", &bundle(&pc, "second", "1.0.0", "")]);
+    let status = pc.ok(&["agent", "status"]);
+    assert!(
+        status.contains("certificate of the remote endpoint: 39"),
+        "{status}"
+    );
     let second = pc.ok(&["agent", "status", "second", "--json"]);
 
     // Change a config value, then revert it.
@@ -202,6 +303,19 @@ fn another_machine_configures_updates_and_is_refused_by_role() {
             .contains("\"running\""),
         "{second}"
     );
+
+    // Watching: an operator sees what a published node produced, an observer only that it ran.
+    operator(&["add", &watched_bundle(&pc)]);
+    let watch = |who: &str| {
+        watched_camera(pc.command(&[
+            "agent", "--host", &host, "--pki", "pki", "--as", who, "watch", "seen",
+        ]))
+    };
+    let (bytes, payload) = watch("operator");
+    assert!(bytes > 0 && payload, "an operator gets the image");
+    let (bytes, payload) = watch("viewer");
+    assert!(bytes > 0, "an observer still sees state");
+    assert!(!payload, "an observer gets no node output");
 
     // An observer reads and changes nothing.
     let (ok, text) = remote("viewer", &["status"]);

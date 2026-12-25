@@ -40,6 +40,9 @@ Stop whatever used the camera port or the PLC before: there must be one writer.
 & "C:\Program Files\mvf\mvf.exe" agent install --trust-signer signer.pub
 ```
 
+With `--trust-signer` the PC also takes signed updates over the network
+([bundles from the network](agent.md#bundles-from-the-network)).
+
 It runs as `NT AUTHORITY\LocalService`, starts with Windows and keeps its data in
 `%ProgramData%\mvf`. A line that listens needs its own firewall rule, for example:
 
