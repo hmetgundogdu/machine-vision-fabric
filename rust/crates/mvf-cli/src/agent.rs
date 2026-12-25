@@ -98,6 +98,13 @@ pub enum PkiCommand {
     },
     /// Refuse a client from now on.
     Revoke { directory: PathBuf, client: String },
+    /// A new certificate and key for the agent or fleet server, before the old one expires. Needs
+    /// the CA key; restart the server afterwards.
+    Renew {
+        directory: PathBuf,
+        #[arg(long = "name", required = true)]
+        names: Vec<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -297,6 +304,39 @@ fn trusted_here() -> Vec<String> {
         .unwrap_or_default()
 }
 
+const NO_SIGNER: &str = "this PC trusts no signer, so it installs no bundle from the network: sign it (`mvf bundle --sign <key>`) and trust the key here (`mvf agent install --trust-signer signer.pub`), or set \"allowUnsignedFromNetwork\": true in this PC's agent.json";
+
+/// The signers a bundle that came over the network must be signed by one of. Refused when there is
+/// none, unless this PC's settings opt out: empty then, and nothing is required.
+pub fn network_trust() -> Result<Vec<String>, String> {
+    let own = trusted_here();
+    if own.is_empty() && !settings::load()?.allow_unsigned_from_network {
+        return Err(NO_SIGNER.into());
+    }
+    Ok(own)
+}
+
+/// How long the certificates this PC shows are still valid.
+fn certificates(settings: &Settings) -> String {
+    let mut shown = Vec::new();
+    if let (Some(_), Some(pki)) = (&settings.listen, &settings.pki) {
+        shown.push(("of the remote endpoint", pki.join("server.pem")));
+    }
+    if settings.server.is_some()
+        && let Some(pki) = settings.server_pki.as_ref().or(settings.pki.as_ref())
+    {
+        let file = pki.join("clients").join(format!("{}.pem", settings.device));
+        shown.push(("for the fleet server", file));
+    }
+    shown
+        .into_iter()
+        .filter_map(|(what, file)| {
+            let until = mvf_remote::pki::expires(&file).ok()?;
+            Some(format!("\n{}", remote::certificate_left(what, until)))
+        })
+        .collect()
+}
+
 pub fn execute(request: Request) -> Result<String, String> {
     match request {
         Request::Upload { id, offset, data } => {
@@ -415,14 +455,15 @@ pub fn execute(request: Request) -> Result<String, String> {
             if asked {
                 return serde_json::to_string_pretty(&all).map_err(|e| e.to_string());
             }
-            Ok(if all.is_empty() {
+            let text = if all.is_empty() {
                 "no lines are installed".into()
             } else {
                 all.iter()
                     .map(line::Status::to_string)
                     .collect::<Vec<_>>()
                     .join("\n")
-            })
+            };
+            Ok(text + &certificates(&settings::load().unwrap_or_default()))
         }
         Request::Logs { name, tail } => {
             let text = std::fs::read(Line::present(&name)?.log_path()).unwrap_or_default();
@@ -487,6 +528,7 @@ fn serve_metrics(address: &str) -> std::io::Result<()> {
             continue;
         };
         let _ = connection.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = connection.set_write_timeout(Some(Duration::from_secs(2)));
         let mut head = [0u8; 1024];
         let n = std::io::Read::read(&mut connection, &mut head).unwrap_or(0);
         let (status, body) = if head[..n].starts_with(b"GET /metrics") {
@@ -677,6 +719,13 @@ fn pki(command: PkiCommand) -> Result<String, String> {
             let issued = mvf_remote::pki::issue(&directory, &client, Some(role), from, to)
                 .map_err(failed)?;
             Ok(format!("{} {}", issued.cert.display(), issued.fingerprint))
+        }
+        PkiCommand::Renew { directory, names } => {
+            mvf_remote::pki::renew(&directory, &names).map_err(failed)?;
+            Ok(format!(
+                "{}: new server.pem and server.key; copy them to the server and restart it",
+                directory.display()
+            ))
         }
         PkiCommand::Revoke { directory, client } => {
             let file = directory.join("access.json");

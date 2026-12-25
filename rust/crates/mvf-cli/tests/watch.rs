@@ -96,12 +96,9 @@ fn a_line_is_watched_and_restarted_through_the_server() {
     world.ok("admin", &["fleet", "enrol", "fleet", "pc-1"]);
     let lines = dir.join("pc-1").join("lines");
     std::fs::create_dir_all(&lines).expect("dir");
-    std::fs::write(
-        lines.join("agent.json"),
-        serde_json::json!({"device": "pc-1", "server": server, "serverPki": dir.join("fleet/pki")})
-            .to_string(),
-    )
-    .expect("settings");
+    let mut settings =
+        serde_json::json!({"device": "pc-1", "server": server, "serverPki": dir.join("fleet/pki")});
+    std::fs::write(lines.join("agent.json"), settings.to_string()).expect("settings");
     let listen = format!("127.0.0.1:{port}");
     world.spawn("admin", &["fleet", "serve", "fleet", "--listen", &listen]);
     world.spawn("pc-1", &["agent", "run"]);
@@ -117,6 +114,22 @@ fn a_line_is_watched_and_restarted_through_the_server() {
         args.extend(["--server", &server, "--pki", "fleet/pki", "--as", who]);
         world.ok("admin", &args)
     };
+    ask(
+        &world,
+        "operator",
+        &["fleet", "rollout", &bundle, "--to", "pc-1"],
+    );
+    // The PC trusts no signer, so it takes no unsigned bundle from the server.
+    until("the bundle is refused", || {
+        ask(&world, "operator", &["fleet", "status"]).contains("trusts no signer")
+    });
+    let status = ask(&world, "operator", &["fleet", "status"]);
+    assert!(
+        status.contains("certificate of pc-1: 39") && status.contains("certificate of this server"),
+        "{status}"
+    );
+    settings["allowUnsignedFromNetwork"] = true.into();
+    std::fs::write(lines.join("agent.json"), settings.to_string()).expect("settings");
     ask(
         &world,
         "operator",

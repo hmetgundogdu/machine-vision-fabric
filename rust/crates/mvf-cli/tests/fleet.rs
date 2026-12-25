@@ -134,7 +134,7 @@ fn five_pcs_are_rolled_out_one_at_a_time_and_a_bad_version_stops_at_the_first() 
         std::fs::create_dir_all(&lines).expect("dir");
         std::fs::write(
             lines.join("agent.json"),
-            serde_json::json!({"device": pc, "server": server, "serverPki": dir.join("fleet/pki")})
+            serde_json::json!({"device": pc, "server": server, "serverPki": dir.join("fleet/pki"), "allowUnsignedFromNetwork": true})
                 .to_string(),
         )
         .expect("settings");

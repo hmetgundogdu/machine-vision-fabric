@@ -23,6 +23,7 @@ requires:
 ## On the edge PC
 
 ```bash
+mvf agent install --trust-signer signer.pub   # once: what this PC accepts
 mvf agent add knob-line-1.0.0-win-x64.mvf --site site.yaml --trust-signer signer.pub
 mvf agent status
 mvf agent logs knob-line
@@ -36,6 +37,9 @@ mvf agent stop knob-line                 # and: start, rollback, remove
 - A version whose nodes do not become ready is rolled back to the previous one, with its config.
 - The current and previous versions are kept; older ones are removed.
 - An update of an installed line [sends only the files that changed](agent.md#updates).
+
+A bundle sent from another machine or a fleet server must be signed by a signer the PC trusts
+([bundles from the network](agent.md#bundles-from-the-network)).
 
 With the [agent](agent.md) installed, lines start again after a reboot.
 

@@ -24,6 +24,9 @@ pub struct Settings {
     pub server: Option<String>,
     /// Certificates for that server, when they are not the ones in `pki`.
     pub server_pki: Option<PathBuf>,
+    /// Install unsigned bundles that arrive over the network (the remote endpoint, a fleet server)
+    /// when this PC trusts no signer. Whoever can send one can then run any code here.
+    pub allow_unsigned_from_network: bool,
     pub collect: Option<Collect>,
 }
 

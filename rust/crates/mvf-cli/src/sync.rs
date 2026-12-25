@@ -152,6 +152,13 @@ fn install(
     partial: bool,
 ) -> (bool, Result<String, String>) {
     line.downloading();
+    let trusted = match super::agent::network_trust() {
+        Ok(trusted) => trusted,
+        Err(e) => {
+            line.download_failed(&e);
+            return (false, Err(e));
+        }
+    };
     let delta = partial.then(|| ask_delta(remote, line, digest)).flatten();
     let (wanted, name) = match &delta {
         Some((name, its_digest)) => (its_digest.as_str(), Some(name.as_str())),
@@ -162,9 +169,6 @@ fn install(
     })
     .inspect_err(|e| line.download_failed(e));
     let result = fetched.and_then(|file| {
-        let trusted = std::fs::read_to_string(line::root().join("trusted-signers"))
-            .map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
-            .unwrap_or_default();
         let result = line.apply(
             &file,
             desired.site.as_deref(),

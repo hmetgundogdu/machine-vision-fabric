@@ -7,6 +7,8 @@ use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
 };
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use time::{Duration, OffsetDateTime};
 
 use crate::access::{AccessList, ClientEntry};
@@ -68,17 +70,49 @@ pub fn init(dir: &Path, hosts: &[String]) -> std::io::Result<()> {
     let ca_cert = ca.self_signed(&ca_key).map_err(err)?;
     write(&dir.join("ca.key"), &ca_key.serialize_pem(), true)?;
     write(&dir.join("ca.pem"), &ca_cert.pem(), false)?;
-    let issuer = Issuer::new(ca, ca_key);
+    server_certificate(dir, &Issuer::new(ca, ca_key), hosts)?;
+    AccessList::default().save(&dir.join("access.json"))
+}
+
+fn server_certificate(
+    dir: &Path,
+    issuer: &Issuer<'_, KeyPair>,
+    hosts: &[String],
+) -> std::io::Result<()> {
+    let now = OffsetDateTime::now_utc();
     let key = KeyPair::generate().map_err(err)?;
     let mut p = CertificateParams::new(hosts.to_vec()).map_err(err)?;
     p.distinguished_name.push(DnType::CommonName, "mvf agent");
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     p.not_before = now - Duration::minutes(5);
     p.not_after = now + Duration::days(397);
-    let cert = p.signed_by(&key, &issuer).map_err(err)?;
+    let cert = p.signed_by(&key, issuer).map_err(err)?;
     write(&dir.join("server.key"), &key.serialize_pem(), true)?;
-    write(&dir.join("server.pem"), &cert.pem(), false)?;
-    AccessList::default().save(&dir.join("access.json"))
+    write(&dir.join("server.pem"), &cert.pem(), false)
+}
+
+/// Replaces the server's certificate and key with new ones for `hosts`, signed by the same CA, so
+/// that clients and the access list stay as they are.
+pub fn renew(dir: &Path, hosts: &[String]) -> std::io::Result<()> {
+    let file = dir.join("ca.key");
+    let pem =
+        std::fs::read_to_string(&file).map_err(|e| err(format!("{}: {e}", file.display())))?;
+    let ca_key = KeyPair::from_pem(&pem).map_err(err)?;
+    let (from, to) = validity(397);
+    server_certificate(dir, &Issuer::new(ca_params(from, to), ca_key), hosts)
+}
+
+/// When a certificate ends, in seconds since the epoch.
+pub fn expires_der(der: &[u8]) -> std::io::Result<i64> {
+    let (_, certificate) = x509_parser::parse_x509_certificate(der).map_err(err)?;
+    Ok(certificate.validity().not_after.timestamp())
+}
+
+/// When the first certificate of the PEM file `path` ends, in seconds since the epoch.
+pub fn expires(path: &Path) -> std::io::Result<i64> {
+    let der =
+        CertificateDer::from_pem_file(path).map_err(|e| err(format!("{}: {e}", path.display())))?;
+    expires_der(&der)
 }
 
 /// An issued client certificate.
@@ -142,4 +176,32 @@ pub fn issue(
 pub fn validity(days: i64) -> (OffsetDateTime, OffsetDateTime) {
     let now = OffsetDateTime::now_utc();
     (now - Duration::minutes(5), now + Duration::days(days))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_certificate_is_renewed_under_the_same_ca() {
+        let dir = std::env::temp_dir().join(format!("mvf-pki-renew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        init(&dir, &["localhost".into()]).expect("init");
+        let read = |name: &str| std::fs::read(dir.join(name)).expect(name);
+        let (ca, old, key) = (read("ca.pem"), read("server.pem"), read("server.key"));
+        renew(&dir, &["localhost".into()]).expect("renew");
+        assert_eq!(read("ca.pem"), ca);
+        assert_ne!(read("server.pem"), old);
+        assert_ne!(read("server.key"), key);
+        let left = expires(&dir.join("server.pem")).expect("expiry")
+            - OffsetDateTime::now_utc().unix_timestamp();
+        assert!((396 * 86_400..=397 * 86_400).contains(&left), "{left}");
+        crate::tls::server(
+            &dir.join("ca.pem"),
+            &dir.join("server.pem"),
+            &dir.join("server.key"),
+        )
+        .expect("usable");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

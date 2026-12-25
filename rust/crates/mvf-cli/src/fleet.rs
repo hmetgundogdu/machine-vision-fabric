@@ -16,6 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,7 +31,7 @@ use serde_json::{Value, json};
 
 use super::line::now_ms;
 use super::live::{self, Watched};
-use super::remote::Remote;
+use super::remote::{self, Remote, Slot};
 
 const PORT: u16 = 7444;
 const CHUNK: usize = 1024 * 1024;
@@ -40,6 +41,8 @@ const OFFLINE: u64 = 30_000;
 const SETTLE: u64 = 20_000;
 /// How long a reduced bundle is kept for the next PC that has the same.
 const DELTA_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+/// Connections the server serves at a time; more are closed at once.
+const MAX_CONNECTIONS: usize = 512;
 
 /// What one line of one PC should be.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -96,6 +99,8 @@ pub struct Device {
     pub site: String,
     pub os: String,
     pub seen_ms: u64,
+    /// When the certificate it last reported with ends, in seconds since the epoch.
+    pub cert_until: Option<i64>,
     pub desired: BTreeMap<String, Desired>,
     pub reported: BTreeMap<String, Reported>,
 }
@@ -370,22 +375,39 @@ struct Server {
     fleet: Mutex<Fleet>,
     audit: Audit,
     watched: Watched,
+    /// When the server's own certificate ends.
+    cert_until: Option<i64>,
 }
 
 impl Server {
+    /// The certificates whose end this server knows.
+    fn certificates(&self, fleet: &Fleet) -> String {
+        let devices = fleet
+            .devices
+            .iter()
+            .filter_map(|(name, d)| Some((format!("of {name}"), d.cert_until?)));
+        self.cert_until
+            .map(|until| ("of this server".to_string(), until))
+            .into_iter()
+            .chain(devices)
+            .map(|(what, until)| format!("\n{}", remote::certificate_left(&what, until)))
+            .collect()
+    }
+
     fn bundle_path(&self, digest: &str) -> Result<PathBuf, String> {
         let digest = Digest::parse(digest)?;
         Ok(self.dir.join("bundles").join(digest.hex()))
     }
 
     /// A PC's report; the reply is what its lines should be.
-    fn report(&self, device: &str, request: &Value) -> Result<Value, String> {
+    fn report(&self, device: &str, request: &Value, until: Option<i64>) -> Result<Value, String> {
         let mut fleet = self.fleet.lock().map_err(|e| e.to_string())?;
         let known = fleet
             .devices
             .get_mut(device)
             .ok_or_else(|| format!("`{device}` is not enrolled as a PC"))?;
         known.seen_ms = now_ms();
+        known.cert_until = until;
         known.os = request["os"].as_str().unwrap_or_default().into();
         known.reported =
             serde_json::from_value(request["lines"].clone()).map_err(|e| e.to_string())?;
@@ -399,6 +421,21 @@ impl Server {
         save(&self.dir, &fleet)?;
         let watch = self.watched.wanted(device, now_ms());
         Ok(json!({"ok": true, "desired": desired, "watch": watch}))
+    }
+
+    /// A bundle holds the line's code and models: for PCs and operators only.
+    fn may_download(&self, who: &str, role: Role) -> Result<(), String> {
+        if role < Role::Operator
+            && !self
+                .fleet
+                .lock()
+                .map_err(|e| e.to_string())?
+                .devices
+                .contains_key(who)
+        {
+            return Err("downloading a bundle needs the operator role".into());
+        }
+        Ok(())
     }
 
     /// The bundle without the files a PC says it has, made once for each such set.
@@ -451,10 +488,16 @@ impl Server {
         )
     }
 
-    fn handle(&self, who: &str, role: Role, request: &Value) -> Result<Value, String> {
+    fn handle(
+        &self,
+        who: &str,
+        role: Role,
+        until: Option<i64>,
+        request: &Value,
+    ) -> Result<Value, String> {
         let op = request["op"].as_str().unwrap_or_default();
         match op {
-            "report" => return self.report(who, request),
+            "report" => return self.report(who, request, until),
             // Kept under the sender's own name, so a PC can only speak for itself.
             "publish" => {
                 let watched = self.watched.publish(who, request, now_ms());
@@ -482,8 +525,12 @@ impl Server {
                 }
                 return Ok(reply);
             }
-            "delta" => return self.delta(request),
+            "delta" => {
+                self.may_download(who, role)?;
+                return self.delta(request);
+            }
             "fetch" => {
+                self.may_download(who, role)?;
                 let path = match request["delta"].as_str() {
                     Some(key) => self
                         .dir
@@ -510,7 +557,7 @@ impl Server {
         let text = |s: String| Ok(json!({"ok": true, "text": s}));
         if op == "status" {
             let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
-            return text(status_text(&fleet, now_ms()));
+            return text(status_text(&fleet, now_ms()) + &self.certificates(&fleet));
         }
         if role < Role::Operator {
             return Err(format!("`{op}` needs the operator role"));
@@ -532,6 +579,10 @@ impl Server {
                 .truncate(offset == 0)
                 .open(&path)
                 .map_err(|e| e.to_string())?;
+            let have = file.metadata().map_err(|e| e.to_string())?.len();
+            if offset > have {
+                return Err(format!("{have} bytes have arrived, not {offset}"));
+            }
             std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset))
                 .and_then(|_| file.write_all(&bytes))
                 .map_err(|e| e.to_string())?;
@@ -595,10 +646,11 @@ impl Server {
         text(done)
     }
 
-    fn serve(&self, tls: Arc<rustls::ServerConfig>, tcp: TcpStream) -> std::io::Result<()> {
-        tcp.set_read_timeout(Some(Duration::from_secs(300)))?;
+    fn serve(&self, tls: Arc<rustls::ServerConfig>, mut tcp: TcpStream) -> std::io::Result<()> {
         tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
-        let connection = ServerConnection::new(tls).map_err(std::io::Error::other)?;
+        let mut connection = ServerConnection::new(tls).map_err(std::io::Error::other)?;
+        remote::handshake(&mut connection, &mut tcp, remote::HANDSHAKE)?;
+        tcp.set_read_timeout(Some(Duration::from_secs(300)))?;
         let mut stream = BufReader::new(StreamOwned::new(connection, tcp));
         loop {
             let mut line = String::new();
@@ -615,12 +667,13 @@ impl Server {
                         .ok()?
                         .admit(&pki::fingerprint(c))
                         .ok()
+                        .map(|(who, role)| (who, role, pki::expires_der(c).ok()))
                 });
             let reply = match admitted {
                 None => json!({"ok": false, "text": "this certificate is refused"}),
-                Some((who, role)) => serde_json::from_str(&line)
+                Some((who, role, until)) => serde_json::from_str(&line)
                     .map_err(|e| e.to_string())
-                    .and_then(|r| self.handle(&who, role, &r))
+                    .and_then(|r| self.handle(&who, role, until, &r))
                     .unwrap_or_else(|e| json!({"ok": false, "text": e})),
             };
             let out = stream.get_mut();
@@ -643,6 +696,7 @@ fn serve(dir: &Path, listen: &str) -> Result<(), String> {
         fleet: Mutex::new(load(dir)?),
         audit: Audit::open(&dir.join("audit.jsonl")).map_err(|e| e.to_string())?,
         watched: Watched::default(),
+        cert_until: pki::expires(&pki.join("server.pem")).ok(),
     });
     let listener = TcpListener::bind(listen).map_err(|e| format!("{listen}: {e}"))?;
     eprintln!("fleet server on {listen}");
@@ -657,10 +711,15 @@ fn serve(dir: &Path, listen: &str) -> Result<(), String> {
             }
         }
     });
+    let open = Arc::new(AtomicUsize::new(0));
     for tcp in listener.incoming() {
         let Ok(tcp) = tcp else { continue };
+        let Some(slot) = Slot::take(&open, MAX_CONNECTIONS) else {
+            continue;
+        };
         let (server, tls) = (server.clone(), tls.clone());
         std::thread::spawn(move || {
+            let _slot = slot;
             let _ = server.serve(tls, tcp);
         });
     }
@@ -713,7 +772,11 @@ fn run_command(command: FleetCommand) -> Result<String, String> {
         }
         FleetCommand::Enrol { dir, device, site } => {
             let mut fleet = load(&dir)?;
-            fleet.devices.entry(device.clone()).or_default().site = site;
+            let known = fleet.devices.entry(device.clone()).or_default();
+            // Enrolling again renews the certificate and keeps the site.
+            if !site.is_empty() {
+                known.site = site;
+            }
             save(&dir, &fleet)?;
             admit(&dir, &device, Role::Observer)
         }
@@ -842,6 +905,46 @@ mod tests {
         reported.percent = Some(45);
         assert!(status_text(&fleet, 2).contains("pending: unpack 45%"));
         assert!(!status_text(&fleet, 2 + OFFLINE).contains("unpack"));
+    }
+
+    #[test]
+    fn bundles_are_for_pcs_and_operators_and_enrolling_again_keeps_the_site() {
+        let dir = std::env::temp_dir().join(format!("mvf-fleet-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        pki::init(&dir.join("pki"), &["localhost".into()]).expect("pki");
+        let enrol = |site: &str| {
+            run_command(FleetCommand::Enrol {
+                dir: dir.clone(),
+                device: "pc-1".into(),
+                site: site.into(),
+            })
+            .expect("enrol")
+        };
+        enrol("plant");
+        enrol("");
+        assert_eq!(load(&dir).expect("fleet").devices["pc-1"].site, "plant");
+
+        let server = Server {
+            dir: dir.clone(),
+            fleet: Mutex::new(load(&dir).expect("fleet")),
+            audit: Audit::open(&dir.join("audit.jsonl")).expect("audit"),
+            watched: Watched::default(),
+            cert_until: None,
+        };
+        let digest = Digest::of(b"bundle").to_string();
+        let upload = |offset: u64| {
+            let request = json!({"op": "upload", "bundle": digest, "offset": offset, "data": base64(b"bundle")});
+            server.handle("alice", Role::Operator, None, &request)
+        };
+        assert!(upload(1 << 40).is_err(), "no holes");
+        assert!(upload(0).is_ok());
+        let fetch = |who: &str, role| {
+            server.handle(who, role, None, &json!({"op": "fetch", "bundle": digest}))
+        };
+        assert!(fetch("viewer", Role::Observer).is_err());
+        assert!(fetch("pc-1", Role::Observer).is_ok());
+        assert!(fetch("alice", Role::Operator).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

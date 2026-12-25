@@ -8,6 +8,8 @@ description: Create, check and deploy a machine vision line with MVF (`mvf.yaml`
 **Never deploy to, stop or change a line on a real production PC without the user's explicit
 approval for that action.** That covers `mvf agent` with `--host`, and every `mvf fleet` command
 except `status`. Building, checking, running locally with a simulated camera and bundling are safe.
+A bundle sent with `--host` or `fleet rollout` must be signed (`mvf bundle --sign`) by a key the PC
+trusts; never turn that off (`allowUnsignedFromNetwork`) unless the user asks for it.
 
 ## Make a line
 
