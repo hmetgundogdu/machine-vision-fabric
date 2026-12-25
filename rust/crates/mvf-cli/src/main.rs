@@ -491,6 +491,77 @@ fn backends_for(
     registry
 }
 
+/// A running node without ports, with what stopping it needs.
+struct RunningResident {
+    id: String,
+    drain: std::time::Duration,
+    handle: Box<dyn mvf_engine::NodeHandle>,
+}
+
+fn start_residents(
+    args: &PipelineArgs,
+    services: &HostServices,
+    cancel: &CancellationToken,
+) -> Result<Vec<RunningResident>, String> {
+    let Some(project) = args.project.as_ref().filter(|p| !p.residents.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let registry = backends_for(Some(&project.node_env), false);
+    let mut running = Vec::new();
+    for node in &project.residents {
+        let lifecycle = &node.contract.spec.lifecycle;
+        let drain = std::time::Duration::from_millis(lifecycle.drain_timeout_ms);
+        // It moves no payloads, but the SDK maps an arena: a tiny one of its own.
+        let mut own = services.clone();
+        own.arena_cell = Default::default();
+        own.arena_config.slot_size = 4096;
+        own.arena_config.slot_count = 1;
+        let started = registry
+            .instantiate(&mvf_engine::InstantiateRequest {
+                node_id: &node.id,
+                contract: &node.contract,
+                origin: &mvf_graph::ContractOrigin::File(node.source.clone()),
+                config: &node.config,
+                generation: 1,
+                services: &own,
+                storage: &[],
+                target: mvf_contract::Target::Cpu,
+            })
+            .and_then(|(mut handle, _)| {
+                handle.start(&mvf_engine::LifecycleContext {
+                    node_id: &node.id,
+                    generation: 1,
+                    budget: std::time::Duration::from_millis(lifecycle.readiness_timeout_ms),
+                    cancel,
+                })?;
+                Ok(handle)
+            });
+        match started {
+            Ok(handle) => running.push(RunningResident {
+                id: node.id.clone(),
+                drain,
+                handle,
+            }),
+            Err(e) => {
+                stop_residents(running, cancel);
+                return Err(format!("node `{}`: {e}", node.id));
+            }
+        }
+    }
+    Ok(running)
+}
+
+fn stop_residents(running: Vec<RunningResident>, cancel: &CancellationToken) {
+    for mut node in running.into_iter().rev() {
+        node.handle.stop(&mvf_engine::LifecycleContext {
+            node_id: &node.id,
+            generation: 1,
+            budget: node.drain,
+            cancel,
+        });
+    }
+}
+
 fn fail(code: u8, message: impl std::fmt::Display) -> ExitCode {
     eprintln!("error: {message}");
     ExitCode::from(code)
@@ -946,9 +1017,20 @@ fn run(
         Ok(e) => e,
         Err(e) => return fail(2, format!("events: {e}")),
     };
+    let subscribed = args.project.as_ref().is_some_and(|p| {
+        !p.residents.is_empty() || p.events.iter().any(|t| !t.subscribers.is_empty())
+    });
+    if subscribed && options.pipelined {
+        return fail(
+            2,
+            "events are delivered in serial mode only; run without pipelined mode",
+        );
+    }
+    let router = published_events.router();
     let services = services_for(
         args,
         HostServices {
+            events: Some(router),
             logs: Logs::streaming(move |e| {
                 let e = &published_events.admit(e.clone());
                 // Under --tui the logs are on the dashboard; printing would tear the screen.
@@ -1141,6 +1223,12 @@ fn run(
         }
         _ => None,
     };
+    // Nodes without ports run beside the graph: up before it, so they miss nothing it publishes,
+    // and down after it, so they get its last events.
+    let residents = match start_residents(args, &services, &cancel) {
+        Ok(r) => r,
+        Err(e) => return fail(1, e),
+    };
     let report = match &mut managed {
         Some((_, tap)) => {
             let mut tee = mvf_management::Tee::new(&mut driver, tap);
@@ -1164,6 +1252,7 @@ fn run(
         }
         None => engine.run(&options, &mut driver),
     };
+    stop_residents(residents, &cancel);
     // The dashboard keeps showing the final state until the operator leaves it.
     if let Some(Ok(Err(e))) = dashboard.map(|d| d.join()) {
         eprintln!("mvf: {e}");

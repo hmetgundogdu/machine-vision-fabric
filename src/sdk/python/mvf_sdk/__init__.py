@@ -16,14 +16,16 @@ import sys
 import os
 import json
 import mmap
+import queue
 import struct
+import threading
 
 __version__ = "1.1.0"
 
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
     "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",
-    "node", "Image", "Result", "Tensor", "publish"
+    "node", "Image", "Result", "Tensor", "publish", "subscribe"
 ]
 
 # ---- typed-payload descriptor (must match Mvf.Abstractions.PayloadDescriptor) ----
@@ -219,6 +221,7 @@ class _V2:
     def __init__(self):
         self.session = os.environ.get("MVF_SESSION", "")
         self.generation = int(os.environ.get("MVF_GENERATION", "1") or 1)
+        self.lock = threading.Lock()  # a subscriber answers a ping from its reader thread
         self.inp = os.fdopen(os.dup(0), "rb", buffering=0)
         self.out = os.fdopen(os.dup(1), "wb", buffering=0)
         null = os.open(os.devnull, os.O_RDONLY)
@@ -227,7 +230,8 @@ class _V2:
         os.dup2(2, 1)
 
     def _frame(self, kind, rid, body=b"", flags=0):
-        self.out.write(self.HDR.pack(b"MV", 2, kind, flags, 0, rid or 0, self.generation, len(body)) + body)
+        with self.lock:
+            self.out.write(self.HDR.pack(b"MV", 2, kind, flags, 0, rid or 0, self.generation, len(body)) + body)
 
     def send(self, obj):
         t = obj["type"]
@@ -266,8 +270,7 @@ class _V2:
             self.log(obj.get("level", "info"), obj.get("message", ""))
 
     def log(self, level, message):
-        sys.stderr.write(json.dumps({"level": level, "message": message}) + "\n")
-        sys.stderr.flush()
+        _stderr_line(level, message)
 
     def _read(self, n):
         buf = b""
@@ -315,11 +318,75 @@ class _V2:
                 self._frame(13, rid)
             elif kind == 15:
                 yield {"type": "shutdown"}
+            elif kind == 16:
+                yield dict(json.loads(body), type="deliver")
             # kind 14 (cancel): this loop is single-threaded, so a cancel arrives after its request
             # finished; the engine's deadline is what bounds a slow request.
 
 
 _wire = None
+_stderr_lock = threading.Lock()
+_handlers = {}  # topic -> the function `subscribe` registered
+
+
+def _stderr_line(level, message):
+    """One JSON line on the log channel; whole lines also when several threads write."""
+    with _stderr_lock:
+        sys.stderr.write(json.dumps({"level": level, "message": message}) + "\n")
+        sys.stderr.flush()
+
+
+def subscribe(topic):
+    """Register the decorated function for a topic the project lists this node under
+    (``subscribers:``). It is called with the payload.
+
+    Handlers run one at a time, in the order of delivery, on a thread of their own: a slow one holds
+    back the node's later messages, not its frames. State shared with the node function needs the
+    same care as with any other thread. Delivery is at most once; the current value of a ``state``
+    topic arrives when the node starts.
+    """
+    def register(function):
+        if topic in _handlers:
+            raise ValueError("topic `{}` already has a handler".format(topic))
+        _handlers[topic] = function
+        return function
+
+    return register
+
+
+def _handle_events(events):
+    while True:
+        msg = events.get()
+        try:
+            handler = _handlers.get(msg["topic"])
+            if handler is None:
+                _stderr_line("warn", "no handler for topic `{}`".format(msg["topic"]))
+            else:
+                handler(msg["payload"])
+        except BaseException as exc:  # a handler must not end the delivery
+            _stderr_line("error", "handler of `{}` failed: {!r}".format(msg["topic"], exc))
+        finally:
+            _stderr_line("event-done", "")
+
+
+def _requests():
+    """The engine's requests. A node that subscribes is read by a thread of its own, so mail
+    arrives also while a request is being handled."""
+    if not _handlers:
+        yield from channel().messages()
+        return
+    wire, requests, events = channel(), queue.Queue(), queue.Queue()
+
+    def read():
+        try:
+            for msg in wire.messages():
+                (events if msg.get("type") == "deliver" else requests).put(msg)
+        finally:
+            requests.put(None)
+
+    threading.Thread(target=read, name="mvf-read", daemon=True).start()
+    threading.Thread(target=_handle_events, args=(events,), name="mvf-events", daemon=True).start()
+    yield from iter(requests.get, None)
 
 
 def channel():
@@ -339,13 +406,13 @@ def publish(topic, payload):
 
     Call it from anywhere in the node, also from a thread of its own, between frames. It never waits
     for whoever reads. A topic, publisher or payload the project does not allow is refused and shows
-    as a warning in the node's log. Payloads up to 4 KiB; nothing is delivered to other nodes yet.
+    as a warning in the node's log. Payloads up to 4 KiB. The topic's ``subscribers`` receive it at
+    most once (see :func:`subscribe`).
     """
     message = json.dumps({"topic": topic, "payload": payload})
     if len(message) > 4096:
         raise ValueError("an event payload is at most 4 KiB")
-    sys.stderr.write(json.dumps({"level": "event", "message": message}) + "\n")
-    sys.stderr.flush()
+    _stderr_line("event", message)
 
 
 def log(message, level="info"):
@@ -357,8 +424,7 @@ def log(message, level="info"):
     in order and never collides with a result. ``level`` is ``debug``/``info``/``warn``/``error``.
     """
     if _wire is None:
-        sys.stderr.write(json.dumps({"level": level, "message": message}) + "\n")
-        sys.stderr.flush()
+        _stderr_line(level, message)
     else:
         _wire.log(level, message)
 
@@ -441,6 +507,8 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
     arena_view = memoryview(arena)
     global _wire
     features = (["configure"] if on_configure is not None else []) + list(extra_features)
+    if _handlers:
+        features.append("events")
     try:
         hello = {"type": "hello", "protocol": 2, "moduleId": module_id, "capability": capability}
         if features:
@@ -451,7 +519,7 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
             _send({"type": "ready", "moduleId": module_id})
         else:
             _send(hello)
-        for msg in channel().messages():
+        for msg in _requests():
             msg_type = msg.get("type")
             if msg_type == "shutdown":
                 break

@@ -64,6 +64,12 @@ its request; a reply with another generation is refused (`stale generation`).
 | 12 ping / 13 pong | host → child / reply | empty |
 | 14 cancel | host → child | empty; `id` names the request (best effort) |
 | 15 shutdown | host → child | empty |
+| 16 deliver | host → child | JSON `{topic, source, payload}`; only to a child whose `hello` lists the `events` feature |
+
+**Events.** A child publishes with a log line `{"level": "event", "message": "<JSON of {topic,
+payload}>"}`. After each `deliver` it writes `{"level": "event-done", "message": ""}` when its
+handler has finished; the host sends no further `deliver` before that. A subscriber keeps reading
+stdin while it handles a request.
 
 **`execute` body.**
 

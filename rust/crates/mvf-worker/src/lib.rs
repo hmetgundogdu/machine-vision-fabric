@@ -16,6 +16,7 @@
 //! contract's readiness budget → `execute`* → `shutdown` + bounded grace → kill. A handle that is
 //! dropped kills and reaps its child.
 
+mod delivery;
 pub mod limits;
 mod pool;
 pub mod process;
@@ -454,6 +455,8 @@ fn build_worker_node(
         recipe,
         pool: None,
         produced: 0,
+        attached: false,
+        delivery: None,
         storage,
         protocol,
     }))
@@ -595,7 +598,7 @@ impl PortMapping {
     fn from_contract(contract: &mvf_contract::NodeContract) -> Result<Self, NodeError> {
         let ports = &contract.spec.ports;
         let mut mapping = Self {
-            source: ports.inputs.is_empty(),
+            source: ports.inputs.is_empty() && !ports.outputs.is_empty(),
             input: None,
             input_required: true,
             values: Vec::new(),
@@ -706,6 +709,10 @@ struct WorkerNode {
     pool: Option<std::sync::Arc<pool::WarmPool>>,
     /// Frames a source produced (default sequence numbers).
     produced: u64,
+    /// This handle attached the node to the event router, so it also detaches it.
+    attached: bool,
+    /// Delivers subscribed messages to the running process.
+    delivery: Option<delivery::Delivery>,
     /// This generation's mounts; scratch and artifact views go when it stops.
     storage: Option<mvf_storage::Grant>,
     /// Highest protocol offered to the child.
@@ -743,6 +750,72 @@ impl WorkerNode {
             )),
             Ok(_) => Ok(()),
             Err(e) => Err(self.fail(e, "configure")),
+        }
+    }
+
+    /// A node without any port: it is not part of the graph and lives by events alone.
+    fn resident(&self) -> bool {
+        !self.mapping.source
+            && self.mapping.input.is_none()
+            && self.mapping.values.is_empty()
+            && self.mapping.frame_out.is_none()
+            && self.mapping.class_out.is_none()
+            && self.mapping.json_out.is_none()
+            && self.mapping.signals.is_empty()
+    }
+
+    /// Takes this node's place in the event router: its publishes pass from now on, and its
+    /// mailbox starts with the current state topics.
+    fn attach(&mut self) {
+        if let Some(router) = &self.services.events
+            && router.takes_part(&self.node_id)
+        {
+            let generation = u32::try_from(self.generation).unwrap_or(u32::MAX);
+            router.attach(&self.node_id, generation);
+            self.attached = true;
+        }
+    }
+
+    /// Starts handing the running process its mail, when it subscribes to anything.
+    fn deliver(&mut self) {
+        let Some(router) = self.services.events.clone() else {
+            return;
+        };
+        if !self.attached || !router.subscribes(&self.node_id) {
+            return;
+        }
+        if !self.features.iter().any(|f| f == "events") {
+            self.services.log(
+                &self.node_id,
+                self.generation,
+                "warn",
+                "it subscribes but has no event handler (Python `subscribe`); nothing is delivered",
+            );
+            return;
+        }
+        let Some(process) = self.process.as_mut() else {
+            return;
+        };
+        self.delivery = delivery::Delivery::start(
+            router,
+            &self.node_id,
+            process.current_generation(),
+            process,
+            self.services.logs.clone(),
+        );
+    }
+
+    /// The handle that executes is the active one: after a restart, a replacement or a rollback
+    /// it takes the node's place in the router.
+    fn take_over_mail(&mut self) {
+        let generation = u32::try_from(self.generation).unwrap_or(u32::MAX);
+        if let Some(router) = &self.services.events
+            && router.takes_part(&self.node_id)
+            && router.generation(&self.node_id) != Some(generation)
+        {
+            self.delivery = None;
+            self.attach();
+            self.deliver();
         }
     }
 
@@ -1124,6 +1197,16 @@ impl NodeHandle for WorkerNode {
     fn start(&mut self, ctx: &LifecycleContext<'_>) -> Result<(), NodeError> {
         let started = Instant::now();
         let deadline = started + ctx.budget;
+        // Before the process runs, so that what it publishes while warming up passes. A candidate
+        // of a live replacement leaves the active generation in its place.
+        if self
+            .services
+            .events
+            .as_ref()
+            .is_some_and(|r| r.generation(&self.node_id).is_none())
+        {
+            self.attach();
+        }
         // A warm spare (already handshaked) when the pool has one; otherwise a cold spawn.
         let spare = self.warm_pool().and_then(|pool| {
             let spare = pool.acquire();
@@ -1225,7 +1308,8 @@ impl NodeHandle for WorkerNode {
                 "the contract declares value inputs or control outputs but the node process does not advertise the `inputs` feature (use the SDK's `run_node`)",
             ));
         }
-        if !self.config.is_empty() {
+        // A node without ports does its setup when the config arrives, so it always gets one.
+        if !self.config.is_empty() || self.resident() {
             if !self.features.iter().any(|f| f == "configure") {
                 self.process.as_mut().map(WorkerProcess::kill);
                 return Err(NodeError::new(
@@ -1248,10 +1332,12 @@ impl NodeHandle for WorkerNode {
             self.capability,
             started.elapsed().as_millis()
         ));
+        self.deliver();
         Ok(())
     }
 
     fn execute(&mut self, ctx: &ExecContext<'_>, inputs: &Inputs) -> Result<Execution, NodeError> {
+        self.take_over_mail();
         if self.mapping.source {
             return self.produce(ctx);
         }
@@ -1531,13 +1617,20 @@ impl NodeHandle for WorkerNode {
     }
 
     fn stop(&mut self, ctx: &LifecycleContext<'_>) -> StopOutcome {
+        // Mail already accepted is handed over first, within the stop budget.
+        if let Some(delivery) = self.delivery.take() {
+            delivery.finish(ctx.budget);
+        }
         let Some(mut process) = self.process.take() else {
+            self.detach();
             return StopOutcome::AlreadyStopped;
         };
         let pid = process.pid();
         let outcome = process.shutdown(ctx.budget.max(Duration::from_millis(1)));
         let exit = process.exit();
         drop(process);
+        // After the process: its last publishes are already routed.
+        self.detach();
         self.launcher.cleanup();
         if let Some(private) = &self.private_arena {
             let m = private.metrics();
@@ -1553,10 +1646,34 @@ impl NodeHandle for WorkerNode {
     }
 }
 
+impl WorkerNode {
+    /// Leaves the event router, unless a newer generation already took this node's place.
+    fn detach(&mut self) {
+        let generation = u32::try_from(self.generation).unwrap_or(u32::MAX);
+        if std::mem::take(&mut self.attached)
+            && let Some(router) = &self.services.events
+            && router.generation(&self.node_id) == Some(generation)
+        {
+            let lost = router.stats(&self.node_id).depth;
+            router.detach(&self.node_id);
+            if lost > 0 {
+                self.services.log(
+                    &self.node_id,
+                    self.generation,
+                    "warn",
+                    format!("{lost} event(s) were not delivered before it stopped"),
+                );
+            }
+        }
+    }
+}
+
 impl Drop for WorkerNode {
     fn drop(&mut self) {
         // The process (if any) is killed and reaped by its own Drop first.
         self.process.take();
+        self.delivery = None;
+        self.detach();
         self.launcher.cleanup();
         // Scratch and artifact views live as long as the generation (a stop/start re-open keeps
         // them); volume data is never touched.

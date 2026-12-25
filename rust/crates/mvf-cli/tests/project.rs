@@ -116,3 +116,136 @@ fn every_common_mistake_names_the_file_the_line_and_the_way_out() {
     assert!(text.contains("no file `nodes/camera/plc.exe`"), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// Events (#21): no packages, only the standard library.
+
+/// Publishes a state while it loads, then one event per frame; `burst` sends many at once.
+const SENDER: &str = r#"import time
+
+from mvf_sdk import node, publish, Image
+
+publish("line.mode", {"mode": "auto"})
+
+@node
+def camera(burst: int = 1):
+    n = 0
+    while True:
+        for _ in range(burst):
+            n += 1
+            publish("part.seen", {"n": n})
+        time.sleep(0.2)
+        yield Image(bytes(4), width=4, height=1)
+"#;
+
+/// A graph node that also receives.
+const GATE: &str = r#"from mvf_sdk import node, subscribe, Image
+
+def note(text):
+    with open("gate.txt", "a") as f:
+        f.write(text + "\n")
+
+@subscribe("line.mode")
+def mode(payload):
+    note("mode " + payload["mode"])
+
+@subscribe("alarm.reset")
+def reset(payload):
+    note("reset " + str(payload["n"]))
+
+@node
+def gate(image: Image) -> None:
+    pass
+"#;
+
+/// A node without ports.
+const PANEL: &str = r#"from mvf_sdk import node, publish, subscribe
+
+def note(text):
+    with open("panel.txt", "a") as f:
+        f.write(text + "\n")
+
+@subscribe("part.seen")
+def seen(payload):
+    note("seen " + str(payload["n"]))
+    if payload["n"] == 1:
+        publish("alarm.reset", {"n": 1})
+
+@node
+def panel(title: str = "none") -> None:
+    note("setup " + title)
+"#;
+
+const CRASHES: &str = "import os\nfrom mvf_sdk import node, subscribe\n\n@subscribe(\"part.seen\")\ndef seen(payload):\n    os._exit(3)\n\n@node\ndef bad() -> None:\n    pass\n";
+
+const SLOW: &str = "import time\nfrom mvf_sdk import node, subscribe\n\n@subscribe(\"part.seen\")\ndef seen(payload):\n    time.sleep(0.05)\n\n@node\ndef slow() -> None:\n    pass\n";
+
+fn read(dir: &Path, file: &str) -> Vec<String> {
+    std::fs::read_to_string(dir.join(file))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn events_reach_graph_nodes_and_nodes_without_ports() {
+    let dir = temp("events");
+    write(&dir, "nodes/camera/main.py", SENDER);
+    write(&dir, "nodes/gate/main.py", GATE);
+    write(&dir, "nodes/panel/main.py", PANEL);
+    write(&dir, "nodes/bad/main.py", CRASHES);
+    write(
+        &dir,
+        "mvf.yaml",
+        r#"name: line
+version: 1.0.0
+nodes:
+  camera: { path: nodes/camera }
+  gate: { path: nodes/gate }
+  panel: { path: nodes/panel, config: { title: main } }
+  bad: { path: nodes/bad }
+flow:
+  - camera -> gate
+events:
+  line.mode: { kind: state, publishers: [camera], subscribers: [gate] }
+  part.seen: { publishers: [camera], subscribers: [panel, bad] }
+  alarm.reset: { publishers: [panel], subscribers: [gate] }
+"#,
+    );
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "5"]);
+    assert!(ok, "a crashed subscriber does not stop the line: {text}");
+    let expected: Vec<String> = std::iter::once("setup main".to_string())
+        .chain((1..=5).map(|n| format!("seen {n}")))
+        .collect();
+    assert_eq!(read(&dir, "panel.txt"), expected, "{text}");
+    // Published before `gate` started: the state's latest value reaches it anyway.
+    assert_eq!(read(&dir, "gate.txt"), ["mode auto", "reset 1"], "{text}");
+    assert!(text.contains("no more events are delivered"), "{text}");
+
+    // Pipelined mode does not deliver, and says so.
+    let (ok, text) = mvf(&dir, &["run", "--mode", "pipelined", "--max-cycles", "1"]);
+    assert!(!ok && text.contains("serial mode only"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_slow_subscriber_loses_mail_visibly_and_holds_no_frame() {
+    let dir = temp("slow");
+    write(&dir, "nodes/camera/main.py", SENDER);
+    write(&dir, "nodes/slow/main.py", SLOW);
+    let yaml = |subscribers: &str| {
+        format!(
+            "name: line\nversion: 1.0.0\nnodes:\n  camera: {{ path: nodes/camera, config: {{ burst: 100 }} }}\n  slow: {{ path: nodes/slow }}\nflow: []\nevents:\n  line.mode: {{ kind: state, publishers: [camera] }}\n  part.seen: {{ publishers: [camera]{subscribers} }}\n"
+        )
+    };
+    write(&dir, "mvf.yaml", &yaml(""));
+    let (ok, text) = mvf(&dir, &["check"]);
+    assert!(!ok && text.contains("add it to that topic"), "{text}");
+
+    write(&dir, "mvf.yaml", &yaml(", subscribers: [slow]"));
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "3"]);
+    assert!(ok, "{text}");
+    assert!(text.contains("mailbox full: slow"), "{text}");
+    assert!(text.contains("3 cycles"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}

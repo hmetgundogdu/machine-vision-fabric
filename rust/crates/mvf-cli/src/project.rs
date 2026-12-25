@@ -72,6 +72,9 @@ struct EventTopic {
     #[serde(default)]
     kind: EventKind,
     publishers: Vec<String>,
+    /// Nodes that receive it; each needs a handler (Python `subscribe`).
+    #[serde(default)]
+    subscribers: Vec<String>,
     /// JSON Schema every payload is checked against (default: any object).
     #[serde(default)]
     schema: Option<Value>,
@@ -85,7 +88,7 @@ enum EventKind {
     State,
 }
 
-/// The declared topics as the router takes them; every publisher has to be a node.
+/// The declared topics as the router takes them; every publisher and subscriber has to be a node.
 fn topics(
     declared: &BTreeMap<String, EventTopic>,
     nodes: &BTreeMap<String, Map<String, Value>>,
@@ -93,7 +96,8 @@ fn topics(
     declared
         .iter()
         .map(|(name, topic)| {
-            if let Some(unknown) = topic.publishers.iter().find(|p| !nodes.contains_key(*p)) {
+            let mut ends = topic.publishers.iter().chain(&topic.subscribers);
+            if let Some(unknown) = ends.find(|p| !nodes.contains_key(*p)) {
                 return Err(format!(
                     "topic `{name}`: the project has no node `{unknown}`"
                 ));
@@ -109,7 +113,7 @@ fn topics(
                     .clone()
                     .unwrap_or_else(|| json!({"type": "object"})),
                 publishers: topic.publishers.iter().cloned().collect(),
-                subscribers: Default::default(),
+                subscribers: topic.subscribers.iter().cloned().collect(),
                 overflow: Overflow::default(),
             })
         })
@@ -162,6 +166,8 @@ pub struct Compiled {
     pub egress: Option<Egress>,
     /// The `events` section: the topics nodes may publish to.
     pub events: Vec<Topic>,
+    /// Nodes without ports that take part in events: not in the graph, run beside it.
+    pub residents: Vec<Resident>,
     /// The project's version.
     pub version: String,
     /// The `requires` section.
@@ -170,6 +176,17 @@ pub struct Compiled {
     pub entries: BTreeMap<String, String>,
     /// How long the line may take to become ready.
     pub ready_seconds: u64,
+}
+
+/// A node without ports: it has no place in the graph and lives by events alone.
+#[derive(Debug, Clone)]
+pub struct Resident {
+    pub id: String,
+    /// The virtual file the backend resolves the entry against.
+    pub source: String,
+    /// A worker contract with no ports.
+    pub contract: NodeContract,
+    pub config: Map<String, Value>,
 }
 
 /// Whether `path` names a project (a directory, or an `mvf.yaml`) rather than a pipeline file.
@@ -259,6 +276,11 @@ struct Declaration {
     outputs: Vec<Port>,
     /// Absent: the program declares no config, so it is passed through unchecked.
     config: Option<BTreeMap<String, Field>>,
+    #[serde(default)]
+    source: bool,
+    /// Topics the program has a handler for.
+    #[serde(default)]
+    subscribes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,6 +386,7 @@ struct Builder<'a> {
     contracts: BTreeMap<String, (String, NodeContract)>,
     node_env: BTreeMap<String, NodeEnv>,
     entries: BTreeMap<String, String>,
+    residents: Vec<Resident>,
     /// The interpreter and SDK, looked for once.
     python: Option<Result<(OsString, PathBuf), String>>,
 }
@@ -481,9 +504,30 @@ impl Builder<'_> {
             };
             declaration(command).and_then(|d| {
                 self.check_config(id, &d, config);
+                if python {
+                    self.check_handlers(id, &d);
+                }
                 let runtime = if python { "python-node" } else { "executable" };
-                let contract = contract_of(id, &self.file.version, &d, runtime, &entry);
-                parse_contract(&contract.to_string()).map_err(|e| e.to_string())
+                let mut contract = contract_of(id, &self.file.version, &d, runtime, &entry);
+                let resident = python
+                    && !d.source
+                    && d.inputs.is_empty()
+                    && d.outputs.is_empty()
+                    && self.takes_part(id);
+                // A contract must have a port; a resident's is parsed with one and then removed.
+                if resident {
+                    contract["spec"]["ports"] = json!({
+                        "inputs": [{ "name": "none", "channel": "data", "type": "json" }]
+                    });
+                }
+                parse_contract(&contract.to_string())
+                    .map(|mut c| {
+                        if resident {
+                            c.spec.ports.inputs.clear();
+                        }
+                        c
+                    })
+                    .map_err(|e| e.to_string())
             })
         };
         match contract {
@@ -499,6 +543,46 @@ impl Builder<'_> {
                 self.report
                     .at(&at, "project.declaration", format!("node `{id}`: {e}"));
                 None
+            }
+        }
+    }
+
+    fn takes_part(&self, id: &str) -> bool {
+        let id = id.to_string();
+        self.file
+            .events
+            .values()
+            .any(|t| t.publishers.contains(&id) || t.subscribers.contains(&id))
+    }
+
+    /// Every subscription needs a handler and every handler a subscription: otherwise mail is
+    /// silently missing.
+    fn check_handlers(&mut self, id: &str, d: &Declaration) {
+        let listed: Vec<&String> = self
+            .file
+            .events
+            .iter()
+            .filter(|(_, t)| t.subscribers.iter().any(|s| s == id))
+            .map(|(name, _)| name)
+            .collect();
+        for topic in &listed {
+            if !d.subscribes.contains(topic) {
+                self.report.at(
+                    &["events", topic, "subscribers"],
+                    "events.no-handler",
+                    format!(
+                        "node `{id}` subscribes to `{topic}` but has no `@subscribe(\"{topic}\")`"
+                    ),
+                );
+            }
+        }
+        for topic in &d.subscribes {
+            if !listed.contains(&topic) {
+                self.report.at(
+                    &["nodes", id],
+                    "events.not-subscribed",
+                    format!("node `{id}` handles `{topic}`; add it to that topic's `subscribers`"),
+                );
             }
         }
     }
@@ -578,7 +662,33 @@ impl Builder<'_> {
                 },
             };
             spec.insert("id".into(), json!(id));
-            specs.push(Value::Object(spec));
+            let resident = contract
+                .as_ref()
+                .filter(|c| c.spec.ports.inputs.is_empty() && c.spec.ports.outputs.is_empty());
+            if resident.is_some()
+                && let Some(key) = spec
+                    .keys()
+                    .find(|k| !["id", "module", "config"].contains(&k.as_str()))
+            {
+                self.report.at(
+                    &["nodes", id, key],
+                    "events.resident",
+                    format!("node `{id}` has no ports, so it is not in the graph: `{key}` does not apply to it"),
+                );
+            }
+            match (resident, self.contracts.get(id)) {
+                (Some(contract), Some((source, _))) => self.residents.push(Resident {
+                    id: id.clone(),
+                    source: source.clone(),
+                    contract: contract.clone(),
+                    config: spec
+                        .get("config")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default(),
+                }),
+                _ => specs.push(Value::Object(spec)),
+            }
             nodes.insert(id.clone(), Node { contract, loops });
         }
         (specs, nodes)
@@ -796,9 +906,25 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
         contracts: BTreeMap::new(),
         node_env: BTreeMap::new(),
         entries: BTreeMap::new(),
+        residents: Vec::new(),
         python: None,
     };
     let (specs, nodes) = builder.nodes();
+    // A subscriber is a Python program: nothing else can receive yet.
+    for (topic, declared) in &parsed.events {
+        for id in &declared.subscribers {
+            let python = builder.entries.get(id).is_some_and(|e| e.ends_with(".py"));
+            if parsed.nodes.contains_key(id) && !python {
+                builder.report.at(
+                    &["events", topic, "subscribers"],
+                    "events.subscriber",
+                    format!(
+                        "node `{id}` cannot subscribe: only Python program nodes receive events"
+                    ),
+                );
+            }
+        }
+    }
     // Ports of a node that did not resolve would only produce follow-up errors.
     builder.report.done()?;
 
@@ -895,6 +1021,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
         .map(|(_, c)| c.spec.lifecycle.readiness_timeout_ms)
         .sum();
     let (node_env, entries) = (builder.node_env, builder.entries);
+    let residents = builder.residents;
     let declared = topics(&parsed.events, &parsed.nodes)
         .and_then(|t| Events::new(t.clone()).map(|_| t))
         .map_err(|e| whole(file, "project.events", e))?;
@@ -904,6 +1031,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
         node_env,
         egress: parsed.egress,
         events: declared,
+        residents,
         version: parsed.version,
         requires: parsed.requires,
         entries,

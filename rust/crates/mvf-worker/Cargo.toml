@@ -14,6 +14,7 @@ mvf-display = { path = "../mvf-display" }
 mvf-storage = { path = "../mvf-storage" }
 mvf-ipc = { path = "../mvf-ipc" }
 mvf-engine = { path = "../mvf-engine" }
+mvf-events = { path = "../mvf-events" }
 mvf-graph = { path = "../mvf-graph" }
 mvf-memory = { path = "../mvf-memory" }
 serde = { version = "1.0.229", features = ["derive"] }

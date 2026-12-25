@@ -72,23 +72,54 @@ nodes:
 
 ## Events
 
-A node can publish what is not part of a cycle's data, from a thread of its own if it likes:
+Nodes can tell each other what is not part of a cycle's data:
 
 ```yaml
 events:
-  part.rejected: { publishers: [plc], schema: { type: object, required: [score] } }
-  door.state:    { kind: state, publishers: [monitor] }
+  part.rejected: { publishers: [plc], subscribers: [panel], schema: { type: object, required: [score] } }
+  door.state:    { kind: state, publishers: [monitor], subscribers: [plc, panel] }
+  alarm.reset:   { publishers: [panel], subscribers: [plc] }
 ```
 
 ```python
-from mvf_sdk import publish
+from mvf_sdk import node, publish, subscribe
 
-publish("door.state", {"open": True})
+@subscribe("door.state")
+def door(payload):
+    ...
+
+@node
+def panel(title: str = "line") -> None:
+    publish("alarm.reset", {"by": title})
 ```
 
-A topic, publisher or payload the project does not allow is refused with a warning. Accepted events
-show in the line's log as `event` lines; other nodes cannot receive them yet. A node still needs at
-least one input or output port.
+- `publish` works from anywhere in a node, also from a thread of its own. It never waits.
+- A topic, publisher or payload the project does not allow is refused with a warning. Accepted
+  events show in the line's log as `event` lines.
+- A subscriber needs a `@subscribe` handler for the topic, and a handler needs a `subscribers`
+  entry; `mvf check` reports either one that is missing.
+- **A node without ports** (no inputs, no outputs, not a source) takes part in events only. It is
+  not in `flow`. Its function runs once, when the node starts, with its config; it has to return,
+  so start a thread for polling.
+
+What delivery promises:
+
+- **At most once, in order** per publisher and topic. Nothing is replayed.
+- A node that is not running misses events. A `state` topic (one publisher) keeps its latest value
+  and gives it to a subscriber when it starts.
+- Each subscriber has a mailbox of 64 messages or 256 KiB. When it is full the new message is
+  refused for that subscriber, and the publisher's log warns `mailbox full`.
+- Handlers run one at a time, on a thread of their own, beside the node function. A slow handler
+  delays that node's later messages, not frames. It shares the process with the node function, so
+  CPU-heavy Python work in a handler still competes with it, and shared state needs the usual care.
+- When the run ends, mail already accepted is delivered within the node's drain time; the rest is
+  lost and counted in the log.
+
+Limits today: only Python program nodes can subscribe (C# and C++ nodes cannot publish or receive);
+serial mode only; a node without ports that dies is reported but not restarted, and does not show
+in the node list; there are no commands to one node, no acknowledgement to the publisher and
+nothing limits two nodes that keep answering each other. Keep safety decisions, such as what the
+PLC does, on the graph.
 
 ## Flow
 
