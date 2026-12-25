@@ -63,7 +63,9 @@ pub enum ArenaError {
     #[error("arena full: all {0} slots are in use")]
     Full(usize),
     /// Payload does not fit a slot.
-    #[error("payload of {len} bytes exceeds the slot capacity of {capacity}")]
+    #[error(
+        "payload of {len} bytes exceeds the slot capacity of {capacity}; set run.arenaSlotSize in mvf.yaml"
+    )]
     TooLarge {
         /// Payload length.
         len: usize,

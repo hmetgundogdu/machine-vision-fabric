@@ -87,6 +87,11 @@ egress:                                   # outputs a run may publish to local r
   nodes: [camera, inspect]
 ```
 
+A node hands an image to the next one through a slot of shared memory, 4 MiB unless the project says
+otherwise: enough for 1280x1024 RGB, not for 1920x1080. `run: { arenaSlotSize: 8388608 }` makes the
+slots 8 MiB; give the largest payload plus 192 bytes, or more. There are at least 16 slots, and they
+take their full size in the temporary directory (`/dev/shm` on Linux) while the line runs.
+
 `mvf run` also takes a pipeline file (`kind: Pipeline`), the typed form this file compiles to.
 
 ## Python environments

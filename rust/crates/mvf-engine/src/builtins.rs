@@ -375,7 +375,7 @@ impl NodeHandle for SyntheticSource {
                 return Err(NodeError::new(
                     NodeErrorKind::Resource,
                     format!(
-                        "frame of {len} bytes exceeds the arena slot capacity {}",
+                        "frame of {len} bytes exceeds the arena slot capacity {}; set run.arenaSlotSize in mvf.yaml",
                         out.len()
                     ),
                 ));

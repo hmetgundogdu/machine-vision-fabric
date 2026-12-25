@@ -103,7 +103,7 @@ internal sealed unsafe class Arena : IDisposable
 
         if (length > capacity)
         {
-            throw new InvalidOperationException("output payload exceeds the reserved slot capacity");
+            throw new InvalidOperationException("output payload exceeds the reserved slot capacity; set run.arenaSlotSize in mvf.yaml");
         }
 
         Check(offset, HeaderSize + length);

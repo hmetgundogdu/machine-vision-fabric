@@ -125,7 +125,8 @@ def _write_descriptor(buffer, offset, media_type, element_type, shape, payload, 
     if length != len(payload):
         raise ValueError("output payload is {} bytes but the descriptor implies {}".format(len(payload), length))
     if length > capacity:
-        raise ValueError("output payload {} exceeds the reserved slot capacity {}".format(length, capacity))
+        raise ValueError(
+            "output payload {} exceeds the reserved slot capacity {}; set run.arenaSlotSize in mvf.yaml".format(length, capacity))
 
     strides = [0] * rank
     running = element_size

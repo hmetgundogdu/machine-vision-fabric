@@ -166,7 +166,7 @@ void write_descriptor(uint8_t* base, int64_t offset, const Output& out, int64_t 
     if (length != static_cast<int64_t>(out.data.size()))
         throw std::runtime_error("output payload size disagrees with its descriptor");
     if (length > capacity)
-        throw std::runtime_error("output payload exceeds the reserved slot capacity");
+        throw std::runtime_error("output payload exceeds the reserved slot capacity; set run.arenaSlotSize in mvf.yaml");
 
     std::vector<int64_t> strides(rank);
     int64_t running = esz;

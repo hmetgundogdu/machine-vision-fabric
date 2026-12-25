@@ -430,6 +430,50 @@ fn a_managed_run_is_listed_watched_and_reports_its_final_status() {
     assert!(!out.status.success(), "no runtime left to report on");
 }
 
+/// A frame larger than the default slot: the failure names the setting, and the setting is enough.
+#[test]
+fn a_project_sets_the_slot_size_its_images_need() {
+    let dir = std::env::temp_dir().join(format!("mvf-cli-slot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let run = |settings: &str| {
+        std::fs::write(
+            dir.join("mvf.yaml"),
+            format!(
+                "name: large\nversion: 1.0.0\nnodes:\n  cam: {{ builtin: synthetic-source, config: {{ frames: 3, width: 1920, height: 1080, channels: 3, arena: true }} }}\n  sink: {{ builtin: record }}\nflow:\n  - cam -> sink\n{settings}"
+            ),
+        )
+        .expect("yaml");
+        mvf()
+            .args(["run"])
+            .arg(&dir)
+            .env_remove("MVF_PYTHON")
+            .output()
+            .expect("mvf")
+    };
+    let text = |o: &std::process::Output| {
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+    };
+
+    let refused = run("");
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("arenaSlotSize"),
+        "{}",
+        text(&refused)
+    );
+
+    let ran = run("run: { arenaSlotSize: 8388608 }\n");
+    assert!(ran.status.success(), "{}", text(&ran));
+
+    let nonsense = run("run: { arenaSlotSize: 10 }\n");
+    assert!(
+        text(&nonsense).contains("arenaSlotSize"),
+        "{}",
+        text(&nonsense)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `mvf manage command stop` stops a managed run at the next boundary, and the command is
 /// audited (#33 part 2).
 #[test]

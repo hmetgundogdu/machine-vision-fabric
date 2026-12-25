@@ -295,7 +295,14 @@ pub struct RunSpec {
     /// Periodic checkpoints.
     #[serde(default)]
     pub checkpoint: CheckpointSpec,
+    /// Bytes of one shared-memory slot, its 192-byte header included: the largest payload a node
+    /// may hand on is this much less the header. `None` = 4 MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena_slot_size: Option<usize>,
 }
+
+/// The sizes `run.arenaSlotSize` may have.
+const ARENA_SLOT_SIZES: std::ops::RangeInclusive<usize> = 4096..=256 * 1024 * 1024;
 
 /// Where a node's contract came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -430,6 +437,9 @@ pub struct Graph {
     pub max_cycles: Option<u64>,
     /// Periodic checkpoints.
     pub checkpoint: CheckpointSpec,
+    /// Bytes of one shared-memory slot, when the pipeline sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arena_slot_size: Option<usize>,
     /// The iteration authority, when the graph declares a `loop`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_spec: Option<LoopSpec>,
@@ -602,6 +612,18 @@ pub fn build_from_document(
             "graph.run.zero-cycles",
             "spec.run.maxCycles".into(),
             "maxCycles must be positive when given".into(),
+        );
+    }
+
+    if spec
+        .run
+        .arena_slot_size
+        .is_some_and(|s| !ARENA_SLOT_SIZES.contains(&s))
+    {
+        issue(
+            "graph.run.arena-slot-size",
+            "spec.run.arenaSlotSize".into(),
+            "arenaSlotSize is in bytes, from 4096 to 268435456 (256 MiB)".into(),
         );
     }
 
@@ -1120,6 +1142,7 @@ pub fn build_from_document(
         order,
         max_cycles: spec.run.max_cycles,
         checkpoint: spec.run.checkpoint.clone(),
+        arena_slot_size: spec.run.arena_slot_size,
         loop_spec,
         loop_edges,
         volumes: spec.volumes.clone(),

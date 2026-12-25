@@ -90,7 +90,7 @@
     },
     "run": {
       "type": "object",
-      "description": "Run settings: maxCycles, checkpoint, ..."
+      "description": "Run settings: maxCycles, arenaSlotSize, checkpoint, ..."
     },
     "events": {
       "type": "object",

@@ -573,6 +573,12 @@ fn load_engine_for(
     }
     .map_err(|e| fail(2, e))?;
     let mut services = services.clone();
+    // `--arena-slot-size` is for trying; the pipeline's own setting is what an agent runs with.
+    if let Some(size) = graph.arena_slot_size
+        && args.arena_slot_size.is_none()
+    {
+        services.arena_config.slot_size = size;
+    }
     if let Some(queue) = pipelined_queue
         && args.arena_slots.is_none()
     {
