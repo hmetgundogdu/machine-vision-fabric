@@ -84,6 +84,7 @@ fn bundle(world: &World, name: &str, version: &str, extra: &str) -> String {
         format!("name: {name}\nversion: {version}\nnodes:\n  cam: {{ builtin: synthetic-source, config: {{ frames: 1000000, intervalMs: 50 }} }}\n  sink: {{ builtin: record }}\n{extra}flow:\n  - cam -> sink\n{wired}"),
     )
     .expect("yaml");
+    std::fs::write(source.join("model.bin"), vec![7u8; 200_000]).expect("model");
     let file = world
         .dir
         .join(format!("{name}-{version}.mvf"))
@@ -240,6 +241,26 @@ fn five_pcs_are_rolled_out_one_at_a_time_and_a_bad_version_stops_at_the_first() 
         world
             .ok("pc-3", &["agent", "config", "get", "second"])
             .contains("\"intervalMs\": 60")
+    });
+
+    // An update is downloaded without what the PC has.
+    let newer = bundle(&world, "second", "1.1.0", "");
+    let mut args = vec!["fleet", "rollout", &newer, "--to", "pc-4"];
+    args.extend(at);
+    world.ok("admin", &args);
+    until("the newer version on pc-4", || {
+        running(&world, "second", "1.1.0") == 1
+    });
+    let deltas = std::fs::read_dir(dir.join("fleet/bundles/deltas"))
+        .expect("reduced bundles")
+        .count();
+    assert!(deltas > 0);
+
+    // Going back to a kept version downloads nothing: the server does not even have it any more.
+    std::fs::remove_dir_all(dir.join("fleet/bundles")).expect("bundles");
+    ask(&world, &["fleet", "rollback", "pc-4", "second"]);
+    until("pc-4 is back without a download", || {
+        running(&world, "second", "1.0.0") == 5
     });
 
     // Without the server every line carries on.

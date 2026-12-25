@@ -15,6 +15,7 @@ mod line;
 mod live;
 mod manage;
 mod new;
+mod progress;
 mod project;
 mod pyenv;
 mod remote;

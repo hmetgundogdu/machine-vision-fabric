@@ -120,6 +120,7 @@ fn bundle(pc: &Pc, name: &str, version: &str, extra: &str) -> String {
         format!("name: {name}\nversion: {version}\nnodes:\n  cam: {{ builtin: synthetic-source, config: {{ frames: 1000000, intervalMs: 20 }} }}\n  sink: {{ builtin: record }}\n{extra}flow:\n  - cam -> sink\n{wired}"),
     )
     .expect("yaml");
+    std::fs::write(source.join("model.bin"), vec![7u8; 200_000]).expect("model");
     let file = pc
         .dir
         .join(format!("{name}-{version}.mvf"))
@@ -176,6 +177,17 @@ fn another_machine_configures_updates_and_is_refused_by_role() {
     operator(&["add", &bundle(&pc, "first", "1.0.0", "")]);
     operator(&["add", &bundle(&pc, "second", "1.0.0", "")]);
     let second = pc.ok(&["agent", "status", "second", "--json"]);
+
+    // An update of an installed line travels without what the PC has, and says how far it is.
+    let text = operator(&["add", &bundle(&pc, "second", "1.1.0", "")]);
+    for said in ["the PC has 1 of the files", "sending: 100%", "start: "] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    let text = operator(&["rollback", "second"]);
+    assert!(
+        text.contains("start: ") && text.contains("1.0.0 running"),
+        "{text}"
+    );
 
     // Change a config value, then revert it.
     operator(&["config", "set", "first", "cam.intervalMs", "10"]);

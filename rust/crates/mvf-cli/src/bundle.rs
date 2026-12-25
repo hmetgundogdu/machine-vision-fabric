@@ -3,8 +3,11 @@
 //! A bundle is a gzip tar. Its first entry, `bundle.json`, lists every other file with its
 //! SHA-256; the rest is the project itself, the pinned Python and each node's installed packages in
 //! the layout `mvf run` already uses. Site config is not part of it.
+//!
+//! An update can travel without the files the PC already has: the same manifest, so the same
+//! signature, and only the other files. The PC takes the rest from its installed versions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,6 +24,11 @@ use super::project;
 /// The manifest's name inside the archive.
 pub const MANIFEST: &str = "bundle.json";
 const FORMAT: u32 = 1;
+/// Said of a file a bundle left out that is not, or no longer as it was, on this PC. The sender
+/// then sends the whole bundle.
+pub const GONE: &str = "missing and not in the installed versions";
+/// Most digests a PC names: what fits in one request or reply. A file not named is sent again.
+pub const MOST_DIGESTS: usize = 100_000;
 
 /// What a bundle says about itself.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -260,7 +268,7 @@ fn safe(name: &str) -> bool {
 /// Reads the bundle once, checking every file against the manifest. With `into`, also writes the
 /// files there; on any error what was written is the caller's to discard.
 pub fn read(bundle: &Path, into: Option<&Path>) -> Result<Manifest, String> {
-    read_counting(bundle, into, &mut |_, _, _, _| {})
+    read_counting(bundle, into, &BTreeMap::new(), &mut |_, _, _, _| {})
 }
 
 /// Counts the bytes read from the file under it.
@@ -274,12 +282,116 @@ impl<R: Read> Read for Counted<R> {
     }
 }
 
+type Gz = tar::Archive<GzDecoder<std::fs::File>>;
+
+fn parse_manifest(name: &str, bytes: &[u8]) -> Result<Manifest, String> {
+    if name != MANIFEST {
+        return Err("not a bundle: the manifest is not first".into());
+    }
+    let parsed: Manifest = serde_json::from_slice(bytes).map_err(|e| format!("manifest: {e}"))?;
+    if parsed.format != FORMAT {
+        return Err(format!("bundle format {} is not known", parsed.format));
+    }
+    if !mvf_contract::validate::is_valid_id(&parsed.id)
+        || !safe(&parsed.version)
+        || parsed.version.contains('/')
+    {
+        return Err("the manifest has an unusable id or version".into());
+    }
+    Ok(parsed)
+}
+
+fn name_of<R: Read>(entry: &tar::Entry<'_, R>) -> std::io::Result<String> {
+    Ok(entry.path()?.to_string_lossy().replace('\\', "/"))
+}
+
+/// The manifest alone, without reading further. Nothing is checked against it.
+pub fn manifest_of(bundle: &Path) -> Result<Manifest, String> {
+    let bad = |why: String| format!("{}: {why}", bundle.display());
+    let file = std::fs::File::open(bundle).map_err(|e| bad(e.to_string()))?;
+    let mut tar: Gz = tar::Archive::new(GzDecoder::new(file));
+    let mut entries = tar.entries().map_err(|e| bad(format!("damaged: {e}")))?;
+    let mut entry = entries
+        .next()
+        .ok_or_else(|| bad("empty".into()))?
+        .map_err(|e| bad(format!("damaged: {e}")))?;
+    let name = name_of(&entry).map_err(|e| bad(e.to_string()))?;
+    let mut bytes = Vec::new();
+    entry
+        .read_to_end(&mut bytes)
+        .map_err(|e| bad(format!("damaged: {e}")))?;
+    parse_manifest(&name, &bytes).map_err(bad)
+}
+
+/// Writes `bundle` to `out` without the files whose digest is in `have`; how many those are.
+pub fn reduce(bundle: &Path, have: &HashSet<String>, out: &Path) -> Result<usize, String> {
+    let bad = |why: String| format!("{}: {why}", bundle.display());
+    let damaged = |e: std::io::Error| bad(format!("damaged: {e}"));
+    let failed = |e: std::io::Error| format!("{}: {e}", out.display());
+    let file = std::fs::File::open(bundle).map_err(|e| bad(e.to_string()))?;
+    let mut tar: Gz = tar::Archive::new(GzDecoder::new(file));
+    let writer = std::fs::File::create(out).map_err(failed)?;
+    let mut reduced = tar::Builder::new(GzEncoder::new(writer, Compression::default()));
+    let mut manifest: Option<Manifest> = None;
+    let mut omitted = 0;
+    for entry in tar.entries().map_err(damaged)? {
+        let mut entry = entry.map_err(damaged)?;
+        let name = name_of(&entry).map_err(damaged)?;
+        if let Some(manifest) = &manifest
+            && manifest
+                .files
+                .get(&name)
+                .is_some_and(|d| have.contains(d.trim_start_matches("sha256:")))
+        {
+            omitted += 1;
+            continue;
+        }
+        let mut header = entry.header().clone();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).map_err(damaged)?;
+        if manifest.is_none() {
+            manifest = Some(parse_manifest(&name, &bytes).map_err(bad)?);
+        }
+        reduced
+            .append_data(&mut header, &name, bytes.as_slice())
+            .map_err(failed)?;
+    }
+    reduced
+        .into_inner()
+        .and_then(GzEncoder::finish)
+        .and_then(|mut f| f.flush())
+        .map_err(failed)?;
+    Ok(omitted)
+}
+
+/// Writes a file the bundle left out, from `from`, if it still is what the manifest says.
+fn take(from: &Path, digest: &str, to: Option<&Path>) -> std::io::Result<bool> {
+    if !from.is_file() {
+        return Ok(false);
+    }
+    let Some(to) = to else { return Ok(true) };
+    let bytes = std::fs::read(from)?;
+    if Digest::of(&bytes).to_string() != digest {
+        return Ok(false);
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(to, &bytes)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())?;
+    Ok(true)
+}
+
 /// [`read`], telling after each file how many of them are done, and how many of the bundle's own
 /// bytes have been read of how many. The bytes are what a time left can be told from: one file may
 /// be far larger than another.
+///
+/// A file the bundle leaves out is taken from `base`, by digest.
 pub fn read_counting(
     bundle: &Path,
     into: Option<&Path>,
+    base: &BTreeMap<String, PathBuf>,
     done: &mut dyn FnMut(usize, usize, u64, u64),
 ) -> Result<Manifest, String> {
     let bad = |why: String| format!("{}: {why}", bundle.display());
@@ -291,11 +403,7 @@ pub fn read_counting(
     let mut seen = std::collections::BTreeSet::new();
     for entry in tar.entries().map_err(|e| bad(format!("damaged: {e}")))? {
         let mut entry = entry.map_err(|e| bad(format!("damaged: {e}")))?;
-        let name = entry
-            .path()
-            .map_err(|e| bad(e.to_string()))?
-            .to_string_lossy()
-            .replace('\\', "/");
+        let name = name_of(&entry).map_err(|e| bad(e.to_string()))?;
         let mode = entry.header().mode().unwrap_or(0o644);
         let regular = entry.header().entry_type().is_file();
         let mut bytes = Vec::new();
@@ -303,21 +411,7 @@ pub fn read_counting(
             .read_to_end(&mut bytes)
             .map_err(|e| bad(format!("damaged at {name}: {e}")))?;
         let Some(manifest) = &manifest else {
-            if name != MANIFEST {
-                return Err(bad("not a bundle: the manifest is not first".into()));
-            }
-            let parsed: Manifest =
-                serde_json::from_slice(&bytes).map_err(|e| bad(format!("manifest: {e}")))?;
-            if parsed.format != FORMAT {
-                return Err(bad(format!("bundle format {} is not known", parsed.format)));
-            }
-            if !mvf_contract::validate::is_valid_id(&parsed.id)
-                || !safe(&parsed.version)
-                || parsed.version.contains('/')
-            {
-                return Err(bad("the manifest has an unusable id or version".into()));
-            }
-            manifest = Some(parsed);
+            manifest = Some(parse_manifest(&name, &bytes).map_err(bad)?);
             continue;
         };
         if !regular || !safe(&name) {
@@ -357,8 +451,24 @@ pub fn read_counting(
     std::io::copy(&mut tar.into_inner(), &mut std::io::sink())
         .map_err(|e| bad(format!("damaged: {e}")))?;
     let manifest = manifest.ok_or_else(|| bad("empty".into()))?;
-    if let Some(missing) = manifest.files.keys().find(|f| !seen.contains(*f)) {
-        return Err(bad(format!("`{missing}` is missing")));
+    let mut count = seen.len();
+    for (name, digest) in &manifest.files {
+        if seen.contains(name) {
+            continue;
+        }
+        let Some(from) = base.get(digest) else {
+            return Err(bad(format!("`{name}` is {GONE}")));
+        };
+        if !safe(name) {
+            return Err(bad(format!("refused entry `{name}`")));
+        }
+        let to = into.map(|d| d.join(name));
+        if !take(from, digest, to.as_deref()).map_err(|e| bad(format!("{name}: {e}")))? {
+            return Err(bad(format!("`{name}` is {GONE}")));
+        }
+        count += 1;
+        // Copied, not read from the bundle: only the files say how far this is.
+        done(count, manifest.files.len(), 0, 0);
     }
     Ok(manifest)
 }

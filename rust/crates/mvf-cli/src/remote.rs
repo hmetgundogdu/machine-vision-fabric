@@ -28,7 +28,15 @@ const REMEMBERED: usize = 256;
 fn read_only(op: &str) -> bool {
     matches!(
         op,
-        "status" | "logs" | "metrics" | "resources" | "config-get" | "uploaded" | "watch"
+        "status"
+            | "logs"
+            | "metrics"
+            | "resources"
+            | "config-get"
+            | "uploaded"
+            | "watch"
+            | "have"
+            | "progress"
     )
 }
 
@@ -230,7 +238,15 @@ impl Remote {
         let mut stream = self.stream.lock().map_err(|e| e.to_string())?;
         let long = matches!(
             request["op"].as_str(),
-            Some("add" | "rollback" | "activate" | "config-set" | "config-revert" | "start")
+            Some(
+                "add"
+                    | "rollback"
+                    | "activate"
+                    | "config-set"
+                    | "config-revert"
+                    | "start"
+                    | "delta"
+            )
         );
         stream
             .get_ref()

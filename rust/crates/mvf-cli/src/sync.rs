@@ -11,9 +11,11 @@ use mvf_storage::Digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::bundle;
 use super::fleet::{Desired, Reported, address};
 use super::line::{self, Line, LineLimits};
 use super::live;
+use super::progress;
 use super::remote::Remote;
 use super::settings::Settings;
 
@@ -29,10 +31,12 @@ fn applied_file() -> PathBuf {
     line::root().join("fleet-applied.json")
 }
 
-fn reports(applied: &BTreeMap<String, Applied>) -> BTreeMap<String, Reported> {
+/// What every line is; `busy` is the one being applied, which a first install does not list yet.
+fn reports(applied: &BTreeMap<String, Applied>, busy: Option<&str>) -> BTreeMap<String, Reported> {
     line::names()
         .into_iter()
         .chain(applied.keys().cloned())
+        .chain(busy.map(str::to_string))
         .map(|name| {
             let mut report = Line::installed(&name).map_or_else(
                 |_| Reported {
@@ -53,15 +57,24 @@ fn reports(applied: &BTreeMap<String, Applied>) -> BTreeMap<String, Reported> {
                 report.revision = a.revision;
                 report.error.clone_from(&a.error);
             }
+            if let Ok(line) = Line::open(&name) {
+                let view = line.progress();
+                if view["running"] == true {
+                    report.step = view["step"].as_str().map(str::to_string);
+                    report.percent = progress::percent(&view);
+                }
+            }
             (name, report)
         })
         .collect()
 }
 
-/// Downloads a bundle and its signature, continuing a partial one.
+/// Downloads a bundle and its signature, continuing a partial one. With `delta`, `digest` is of the
+/// reduced bundle the server made under that name.
 fn fetch(
     remote: &Remote,
     digest: &str,
+    delta: Option<&str>,
     arrived: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
     let parsed = Digest::parse(digest)?;
@@ -75,7 +88,8 @@ fn fetch(
         .map_err(|e| e.to_string())?;
     loop {
         let offset = file.metadata().map_err(|e| e.to_string())?.len();
-        let reply = remote.call(&json!({"op": "fetch", "bundle": digest, "offset": offset}))?;
+        let reply = remote
+            .call(&json!({"op": "fetch", "bundle": digest, "delta": delta, "offset": offset}))?;
         if reply["ok"] != true {
             return Err(reply["text"].as_str().unwrap_or("refused").into());
         }
@@ -101,17 +115,53 @@ fn fetch(
     Ok(path)
 }
 
-/// Makes one line what the server asks for.
-fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> Result<(), String> {
-    let mut line = Line::open(name)?;
-    let _lock = line.lock()?;
-    line.reload()?;
-    if let Some(digest) = &desired.bundle
-        && applied.bundle.as_ref() != Some(digest)
-    {
-        line.downloading();
-        let file = fetch(remote, digest, &mut |got, all| line.downloaded(got, all))
-            .inspect_err(|e| line.download_failed(e))?;
+/// The reduced bundle the server can make from what this line has: its name and digest. `None` to
+/// download it all, as from an earlier server.
+fn ask_delta(remote: &Remote, line: &Line, digest: &str) -> Option<(String, String)> {
+    let have = line.have_text();
+    if have.is_empty() {
+        return None;
+    }
+    let have: Vec<&str> = have.lines().collect();
+    let reply = remote
+        .call(&json!({"op": "delta", "bundle": digest, "have": have}))
+        .ok()?;
+    if let Some(signature) = reply["signature"].as_str() {
+        let file = line::root().join(".incoming");
+        let name = Digest::parse(reply["digest"].as_str()?).ok()?;
+        std::fs::create_dir_all(&file).ok()?;
+        std::fs::write(
+            super::bundle::signature_of(&file.join(name.hex())),
+            signature,
+        )
+        .ok()?;
+    }
+    Some((
+        reply["delta"].as_str()?.into(),
+        reply["digest"].as_str()?.into(),
+    ))
+}
+
+/// Downloads `digest`, without what the line has where `partial` allows, and installs it. Says also
+/// whether files were left out.
+fn install(
+    remote: &Remote,
+    line: &mut Line,
+    digest: &str,
+    desired: &Desired,
+    partial: bool,
+) -> (bool, Result<String, String>) {
+    line.downloading();
+    let delta = partial.then(|| ask_delta(remote, line, digest)).flatten();
+    let (wanted, name) = match &delta {
+        Some((name, its_digest)) => (its_digest.as_str(), Some(name.as_str())),
+        None => (digest, None),
+    };
+    let fetched = fetch(remote, wanted, name, &mut |got, all| {
+        line.downloaded(got, all)
+    })
+    .inspect_err(|e| line.download_failed(e));
+    let result = fetched.and_then(|file| {
         let trusted = std::fs::read_to_string(line::root().join("trusted-signers"))
             .map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
             .unwrap_or_default();
@@ -125,7 +175,31 @@ fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> R
         );
         let _ = std::fs::remove_file(super::bundle::signature_of(&file));
         let _ = std::fs::remove_file(&file);
-        result?;
+        result
+    });
+    (delta.is_some(), result)
+}
+
+/// Makes one line what the server asks for.
+fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> Result<(), String> {
+    let mut line = Line::open(name)?;
+    let _lock = line.lock()?;
+    line.reload()?;
+    if let Some(digest) = &desired.bundle
+        && applied.bundle.as_ref() != Some(digest)
+    {
+        // A version still kept here, as after a rollback, needs no download.
+        match line.reinstate(digest, desired.site.as_deref(), desired.running) {
+            Some(result) => drop(result?),
+            None => {
+                let (reduced, mut result) = install(remote, &mut line, digest, desired, true);
+                if reduced && result.as_ref().is_err_and(|e| e.contains(bundle::GONE)) {
+                    result = install(remote, &mut line, digest, desired, false).1;
+                }
+                result?;
+                line.came_from(digest)?;
+            }
+        }
     } else if let Some(site) = &desired.site
         && line.state.current.as_ref().and_then(|c| c.site.as_ref()) != Some(site)
     {
@@ -191,6 +265,7 @@ pub fn run(settings: &Settings, server: &str) {
     let mut watched: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     // One at a time: the next starts in the round after this one ends.
     let mut applying: Option<Applying> = None;
+    let mut busy: Option<String> = None;
     loop {
         let round = (|| -> Result<(), String> {
             if applying.as_ref().is_some_and(|a| a.is_finished()) {
@@ -203,12 +278,13 @@ pub fn run(settings: &Settings, server: &str) {
                     Some(Err(_)) => eprintln!("fleet: an update ended unexpectedly"),
                     _ => {}
                 }
+                busy = None;
             }
             let remote = Remote::connect(&address(server), &pki, &settings.device)?;
             let reply: Value = remote.call(&json!({
                 "op": "report",
                 "os": format!("{}-{}", super::bundle::platform().0, super::bundle::platform().1),
-                "lines": reports(&applied),
+                "lines": reports(&applied, busy.as_deref()),
             }))?;
             if reply["ok"] != true {
                 return Err(reply["text"].as_str().unwrap_or("refused").into());
@@ -237,6 +313,7 @@ pub fn run(settings: &Settings, server: &str) {
                 if desired.revision <= before.revision {
                     continue;
                 }
+                busy = Some(name.clone());
                 applying = Some(start_apply(settings, server, &pki, name, desired, before));
             }
             Ok(())

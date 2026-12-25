@@ -5,10 +5,11 @@
 //! developer's PC) the command does the work itself. The agent is not in the frame path: each line
 //! is its own `mvf run`, and stays running when the agent stops.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::line::{self, Line, LineLimits};
 use super::settings::{self, Settings};
-use super::{collect, remote, service, sync};
+use super::{bundle, collect, progress, remote, service, sync};
 
 /// The name of the agent's local endpoint.
 const ENDPOINT: &str = "mvf-agent";
@@ -213,6 +214,14 @@ pub enum Request {
     Uploaded {
         id: String,
     },
+    /// The digests of the files in a line's installed versions, which an update may leave out.
+    Have {
+        name: String,
+    },
+    /// The report of the line's running or last operation.
+    Progress {
+        name: String,
+    },
     Add {
         upload: String,
         name: Option<String>,
@@ -311,6 +320,8 @@ pub fn execute(request: Request) -> Result<String, String> {
         Request::Uploaded { id } => Ok(std::fs::metadata(incoming(&id)?)
             .map_or(0, |m| m.len())
             .to_string()),
+        Request::Have { name } => Ok(Line::open(&name)?.have_text()),
+        Request::Progress { name } => Ok(Line::open(&name)?.progress().to_string()),
         Request::Add {
             upload,
             name,
@@ -333,12 +344,14 @@ pub fn execute(request: Request) -> Result<String, String> {
             }
             let name = match name {
                 Some(name) => name,
-                None => super::bundle::read(&file, None)?.id,
+                None => bundle::manifest_of(&file)?.id,
             };
             let mut line = Line::open(&name)?;
             let _lock = line.lock()?;
             let result = line.apply(&file, site.as_deref(), &trust, start, limits, at_ms);
-            if result.is_ok() {
+            // A reduced bundle that no longer fits this PC is of no use again.
+            let stale = result.as_ref().is_err_and(|e| e.contains(bundle::GONE));
+            if result.is_ok() || stale {
                 let _ = std::fs::remove_file(super::bundle::signature_of(&file));
                 let _ = std::fs::remove_file(&file);
             }
@@ -601,6 +614,15 @@ impl Door {
     fn send(&self, request: &Request) -> Result<String, String> {
         let mut value = serde_json::to_value(request).map_err(|e| e.to_string())?;
         let reply = match &self.remote {
+            // Reading again is harmless, and these replies are large or many.
+            Some(remote)
+                if matches!(
+                    request,
+                    Request::Have { .. } | Request::Progress { .. } | Request::Status { .. }
+                ) =>
+            {
+                remote.call(&value)?
+            }
             Some(remote) => {
                 // Sent again after a lost reply, the same command is not run twice.
                 static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -667,15 +689,6 @@ fn pki(command: PkiCommand) -> Result<String, String> {
 }
 
 /// Sends a bundle in parts through `send`, continuing where an earlier attempt stopped.
-/// Says on stderr how much of a bundle has been sent, when `MVF_PROGRESS` is set: `upload SENT ALL`
-/// in bytes. For a program that shows a progress bar.
-pub fn progress(sent: u64, all: u64) {
-    if std::env::var_os("MVF_PROGRESS").is_some() {
-        eprintln!("upload {sent} {all}");
-    }
-}
-
-/// Sends a bundle in parts through `send`, continuing where an earlier attempt stopped.
 pub fn upload(
     bundle: &Path,
     send: &dyn Fn(&Request) -> Result<String, String>,
@@ -687,7 +700,7 @@ pub fn upload(
         .unwrap_or(0);
     // A complete upload, left by an install that failed, is not sent again.
     let mut offset = if have <= bytes.len() as u64 { have } else { 0 };
-    progress(offset, bytes.len() as u64);
+    let mut shown = progress::Upload::new(offset, bytes.len() as u64);
     while offset < bytes.len() as u64 {
         let end = (offset as usize + CHUNK).min(bytes.len());
         send(&Request::Upload {
@@ -696,7 +709,7 @@ pub fn upload(
             data: base64(&bytes[offset as usize..end]),
         })?;
         offset = end as u64;
-        progress(offset, bytes.len() as u64);
+        shown.sent(offset);
     }
     Ok(id)
 }
@@ -712,14 +725,52 @@ fn parse_time(text: &str) -> Result<u64, String> {
     })
 }
 
-/// The request that installs what `args` names, once it has been sent.
-pub fn add_request(
+/// `bundle` without what the line on that PC already has, if that is anything. A PC that cannot say,
+/// as one with an earlier `mvf`, gets the whole bundle.
+fn reduced(
+    file: &Path,
+    name: &str,
+    send: &dyn Fn(&Request) -> Result<String, String>,
+) -> Option<PathBuf> {
+    let have = send(&Request::Have { name: name.into() }).ok()?;
+    let have: HashSet<String> = have.lines().map(str::to_string).collect();
+    if have.is_empty() {
+        return None;
+    }
+    eprintln!("comparing with what the PC has");
+    let out = std::env::temp_dir().join(format!(
+        "mvf-update-{}-{}.mvf",
+        std::process::id(),
+        line::now_ms()
+    ));
+    // A bundle that cannot be read is sent as it is, for the PC to say what is wrong with it.
+    match bundle::reduce(file, &have, &out) {
+        Ok(omitted) if omitted > 0 => {
+            let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len()) as f64 / 1e6;
+            eprintln!(
+                "the PC has {omitted} of the files: sending {:.1} MB instead of {:.1} MB",
+                size(&out),
+                size(file)
+            );
+            Some(out)
+        }
+        _ => {
+            let _ = std::fs::remove_file(&out);
+            None
+        }
+    }
+}
+
+/// The request that installs what `args` names, once it has been sent; and whether what was sent
+/// left files out, which `partial` allows.
+fn add_request(
     args: &AddArgs,
     send: &dyn Fn(&Request) -> Result<String, String>,
-) -> Result<Request, String> {
+    partial: bool,
+) -> Result<(Request, bool), String> {
     let read =
         |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
-    let signature = super::bundle::signature_of(&args.bundle);
+    let signature = bundle::signature_of(&args.bundle);
     let mut trust = Vec::new();
     for t in &args.trust_signer {
         trust.push(if t.starts_with("ed25519:") {
@@ -728,8 +779,17 @@ pub fn add_request(
             read(Path::new(t))?.trim().to_string()
         });
     }
-    Ok(Request::Add {
-        upload: upload(&args.bundle, send)?,
+    let smaller = if partial {
+        line_of(args).and_then(|name| reduced(&args.bundle, &name, send))
+    } else {
+        None
+    };
+    let sent = upload(smaller.as_deref().unwrap_or(&args.bundle), send);
+    if let Some(file) = &smaller {
+        let _ = std::fs::remove_file(file);
+    }
+    let request = Request::Add {
+        upload: sent?,
         name: args.name.clone(),
         signature: signature.is_file().then(|| read(&signature)).transpose()?,
         site: args.site.as_deref().map(read).transpose()?,
@@ -743,6 +803,76 @@ pub fn add_request(
             deadline_ms: args.deadline_ms,
             disk_quota_mib: args.disk_quota_mib,
         },
+    };
+    Ok((request, smaller.is_some()))
+}
+
+/// The line `args` installs.
+fn line_of(args: &AddArgs) -> Option<String> {
+    args.name
+        .clone()
+        .or_else(|| bundle::manifest_of(&args.bundle).ok().map(|m| m.id))
+}
+
+/// The line's report as the PC has it now. `earlier` remembers an agent that only has it in
+/// `status`, so that it is not asked, and does not note down, the other every time.
+fn report_of(door: &Door, name: &str, earlier: &AtomicBool) -> Option<Value> {
+    if !earlier.load(Ordering::Relaxed) {
+        let request = Request::Progress { name: name.into() };
+        match door.send(&request) {
+            Ok(text) => {
+                let view: Value = serde_json::from_str(&text).ok()?;
+                return view.is_object().then_some(view);
+            }
+            Err(e) => earlier.store(e.starts_with("unknown request"), Ordering::Relaxed),
+        }
+    }
+    let request = Request::Status {
+        name: Some(name.into()),
+        json: true,
+    };
+    let mut all: Value = serde_json::from_str(&door.send(&request).ok()?).ok()?;
+    let view = all[0]["progress"].take();
+    view.is_object().then_some(view)
+}
+
+/// Sends `request` and, until it is answered, says which step the PC is in.
+fn followed(
+    door: &Door,
+    target: &Target,
+    name: Option<&str>,
+    request: &Request,
+) -> Result<String, String> {
+    let Some(name) = name else {
+        return door.send(request);
+    };
+    // The report of the operation before stays until this one begins.
+    let earlier = AtomicBool::new(false);
+    let before = report_of(door, name, &earlier).map(|v| v["startedMs"].clone());
+    let answered = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let watching = scope.spawn(|| {
+            // Its own connection: the other one waits for the answer.
+            let Ok(door) = Door::open(target) else { return };
+            let mut steps = progress::Steps::default();
+            loop {
+                let last = answered.load(Ordering::Acquire);
+                if let Some(view) = report_of(&door, name, &earlier)
+                    && before.as_ref() != Some(&view["startedMs"])
+                {
+                    steps.show(&view);
+                }
+                if last {
+                    break;
+                }
+                std::thread::park_timeout(Duration::from_millis(500));
+            }
+            steps.end();
+        });
+        let result = door.send(request);
+        answered.store(true, Ordering::Release);
+        watching.thread().unpark();
+        result
     })
 }
 
@@ -897,8 +1027,18 @@ fn run_command(command: AgentCommand, target: &Target) -> Result<String, String>
         }
         AgentCommand::Add(args) => {
             let door = Door::open(target)?;
-            let request = add_request(&args, &|r| door.send(r))?;
-            return door.send(&request);
+            let name = line_of(&args);
+            let add = |partial| {
+                let (request, reduced) = add_request(&args, &|r| door.send(r), partial)?;
+                Ok::<_, String>((followed(&door, target, name.as_deref(), &request), reduced))
+            };
+            return match add(true)? {
+                (Err(e), true) if e.contains(bundle::GONE) => {
+                    eprintln!("the PC no longer has all of it: sending the whole bundle");
+                    add(false)?.0
+                }
+                (result, _) => result,
+            };
         }
         AgentCommand::Start { name } => Request::Start { name },
         AgentCommand::Stop { name, all } => {
@@ -909,7 +1049,11 @@ fn run_command(command: AgentCommand, target: &Target) -> Result<String, String>
         }
         AgentCommand::Status { name, json } => Request::Status { name, json },
         AgentCommand::Logs { name, tail } => Request::Logs { name, tail },
-        AgentCommand::Rollback { name } => Request::Rollback { name },
+        AgentCommand::Rollback { name } => {
+            let door = Door::open(target)?;
+            let request = Request::Rollback { name: name.clone() };
+            return followed(&door, target, Some(&name), &request);
+        }
         AgentCommand::Remove { name } => Request::Remove { name },
         AgentCommand::Activate { name } => Request::Activate { name },
         AgentCommand::Metrics => Request::Metrics,
