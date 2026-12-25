@@ -20,7 +20,7 @@ import queue
 import struct
 import threading
 
-__version__ = "1.1.0"
+__version__ = "2.0.0"
 
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
