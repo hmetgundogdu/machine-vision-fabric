@@ -35,6 +35,7 @@ mvf agent stop knob-line                 # and: start, rollback, remove
   the line stopped and started again.
 - A version whose nodes do not become ready is rolled back to the previous one, with its config.
 - The current and previous versions are kept; older ones are removed.
+- An update of an installed line [sends only the files that changed](agent.md#updates).
 
 With the [agent](agent.md) installed, lines start again after a reboot.
 

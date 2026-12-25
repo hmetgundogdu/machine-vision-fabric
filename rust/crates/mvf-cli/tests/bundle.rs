@@ -63,7 +63,72 @@ fn project(root: &Path, version: &str, extra: &str) -> PathBuf {
         ),
     )
     .expect("yaml");
+    // The same in every version, so an update can leave it out.
+    std::fs::write(dir.join("model.bin"), vec![7u8; 200_000]).expect("model");
     dir
+}
+
+/// The installed copies of `model.bin`, one for each kept version.
+fn models(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(root.join("lines/line/versions"))
+        .expect("versions")
+        .flatten()
+        .map(|e| e.path().join("model.bin"))
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+#[test]
+fn an_update_sends_only_what_changed_and_says_how_far_it_is() {
+    let root = std::env::temp_dir().join(format!("mvf-delta-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("dir");
+    let _stop = StopOnDrop(&root);
+    ok(&root, &["keygen", "keys"]);
+    let key = root.join("keys/signer.pk8");
+    let sign = ["--sign", key.to_str().expect("path")];
+    let files: Vec<PathBuf> = ["1.0.0", "2.0.0", "3.0.0"]
+        .iter()
+        .map(|v| bundle(&root, v, "", &sign))
+        .collect();
+    let add = |file: &Path| {
+        let file = file.to_str().expect("path");
+        ok(
+            &root,
+            &["agent", "add", file, "--trust-signer", "keys/signer.pub"],
+        )
+    };
+
+    let text = add(&files[0]);
+    assert!(!text.contains("the PC has"), "{text}");
+    for said in ["sending: 100%", "check: ", "unpack: ", "start: "] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+
+    // The signature over the whole manifest holds for the smaller bundle.
+    let text = add(&files[1]);
+    assert!(text.contains("the PC has 1 of the files"), "{text}");
+    assert!(text.contains("2.0.0 running"), "{text}");
+    for model in models(&root) {
+        assert_eq!(std::fs::read(model).expect("model"), vec![7u8; 200_000]);
+    }
+
+    // A file changed on the PC is not taken: the whole bundle is sent instead.
+    for model in models(&root) {
+        std::fs::write(model, b"changed").expect("change");
+    }
+    let text = add(&files[2]);
+    assert!(text.contains("sending the whole bundle"), "{text}");
+    assert!(text.contains("3.0.0 running"), "{text}");
+
+    let text = ok(&root, &["agent", "rollback", "line"]);
+    assert!(
+        text.contains("rollback 2.0.0") || text.contains("stop: "),
+        "{text}"
+    );
+    assert!(text.contains("2.0.0 running"), "{text}");
+    ok(&root, &["agent", "stop", "line"]);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn bundle(root: &Path, version: &str, extra: &str, sign: &[&str]) -> PathBuf {

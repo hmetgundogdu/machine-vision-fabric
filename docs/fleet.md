@@ -32,8 +32,14 @@ the new version; if a PC fails to apply it, or the line falls over, the rollout 
 offline PC catches up when it returns. `mvf fleet revoke` refuses a PC or a person from then on.
 Every command is in `audit.jsonl`.
 
+A PC downloads only what changed: it tells the server which files it has, and the server makes the
+bundle without them (kept for a day for the next PC with the same). Going back with
+`rollback` to a version the PC still keeps downloads nothing. A PC or server with an earlier `mvf`
+moves the whole bundle. `rollout` still sends the whole bundle to the server.
+
 A PC applies one change at a time and keeps reporting while it does, however long the download and
-start take: `status` shows it online and the change `pending`. `mvf agent status` on the PC says
+start take: `status` shows it online and the change `pending`, with the step it is in and its percent
+(`pending: download 45%`). `mvf agent status` on the PC says
 [how far it is](agent.md#following-an-update).
 
 A PC owns its settings. `fleet config` sends a site file once: after the PC has applied or refused it,

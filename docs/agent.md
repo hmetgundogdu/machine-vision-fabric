@@ -20,6 +20,10 @@ wrote, `remove` drops it, and a later `add` under the same name replaces it.
 
 ## Following an update
 
+`add` and `rollback` say on stderr how far they are, for this PC and with `--host`: the upload with
+its percent, speed and time left, then each step of the PC with how long it took. On a terminal the
+running step is one line that changes; elsewhere a new line is written every tenth.
+
 An install, rollback or activation keeps a report of its steps. `status` names one that is running or
 failed. `status --json` carries the whole report under `progress`, which stays until the next one:
 
@@ -130,6 +134,14 @@ the history (it is still stored in the site file on the PC).
 
 `mvf agent add` sends the bundle in parts and resumes an interrupted send. With `--at +3600` it is
 installed now and activated later, or with `mvf agent activate <line>`.
+
+Only what changed travels. The PC says which files (by SHA-256) the versions it keeps of that line
+have; `add` sends the same manifest, so the signature still holds, with only the other files, and the
+PC copies the rest from those versions, checking each against the manifest. If one is no longer as it
+was, the whole bundle is sent. So is it to a PC with an earlier `mvf`, and for a new line.
+
+For a program that shows its own progress bar, `MVF_PROGRESS=1` adds lines `upload SENT ALL` on
+stderr, in bytes of what is sent, which for an update is less than the bundle.
 
 ## Collecting results
 

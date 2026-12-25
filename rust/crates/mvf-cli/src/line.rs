@@ -4,9 +4,11 @@
 //! ```text
 //! <root>/<line>/state.json
 //! <root>/<line>/versions/<version>-<digest>/     the unpacked bundle
+//! <root>/<line>/versions/<version>-<digest>.files.json   its files and their digests
 //! <root>/<line>/bindings.json  audit.jsonl  line.log
 //! ```
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -58,6 +60,10 @@ pub struct State {
     /// Why the last install failed, while nothing is installed.
     #[serde(default)]
     pub failure: Option<String>,
+    /// Installed version of each bundle the fleet server sent, by the bundle's digest: going back
+    /// to a kept one needs no download.
+    #[serde(default)]
+    pub bundles: BTreeMap<String, String>,
 }
 
 /// What a line may use; kept with the line, not with a version.
@@ -82,7 +88,26 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The size of a directory's files.
+/// The digest of every file of a directory, by its path in it.
+fn digests(dir: &Path) -> BTreeMap<String, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else if let Ok(bytes) = std::fs::read(&path)
+                && let Ok(name) = path.strip_prefix(root)
+            {
+                let name = name.to_string_lossy().replace('\\', "/");
+                out.insert(name, Digest::of(&bytes).to_string());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
 /// Renames a folder that was just written. On Windows a virus scanner may still hold one of its
 /// files for a while, which refuses the rename.
 fn rename_patiently(from: &Path, to: &Path) -> Result<(), String> {
@@ -416,12 +441,103 @@ impl Line {
         file: &Path,
         into: Option<&Path>,
     ) -> Result<bundle::Manifest, String> {
+        let base = self.have();
         let report = &mut self.report;
-        bundle::read_counting(file, into, &mut |done, all, read, bytes| {
+        bundle::read_counting(file, into, &base, &mut |done, all, read, bytes| {
             if let Some(report) = report {
                 report.advance(done, all, read, bytes);
             }
         })
+    }
+
+    /// The current, previous and waiting versions.
+    fn kept(&self) -> Vec<&Installed> {
+        let pending = self.state.pending.as_ref().map(|p| &p.0);
+        [
+            self.state.current.as_ref(),
+            self.state.previous.as_ref(),
+            pending,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    fn files_list(&self, key: &str) -> PathBuf {
+        self.dir.join("versions").join(format!("{key}.files.json"))
+    }
+
+    /// Where a file with each digest is, in the versions kept on this PC: an update need not bring
+    /// those again. A version installed by an earlier `mvf` has no list, so it is read once.
+    pub fn have(&self) -> BTreeMap<String, PathBuf> {
+        let mut have = BTreeMap::new();
+        for installed in self.kept() {
+            let home = self.version_dir(&installed.key);
+            if !home.is_dir() {
+                continue;
+            }
+            let list = self.files_list(&installed.key);
+            let files: BTreeMap<String, String> = std::fs::read(&list)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_else(|| {
+                    let files = digests(&home);
+                    if let Ok(text) = serde_json::to_vec(&files) {
+                        // Only saves reading them again.
+                        let _ = std::fs::write(&list, text);
+                    }
+                    files
+                });
+            for (name, digest) in files {
+                have.entry(digest).or_insert_with(|| home.join(name));
+            }
+        }
+        have
+    }
+
+    /// The digests of [`Line::have`], as a sender asks for them: hex, one a line.
+    pub fn have_text(&self) -> String {
+        self.have()
+            .keys()
+            .take(bundle::MOST_DIGESTS)
+            .map(|d| d.trim_start_matches("sha256:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Goes to the kept version that came from the fleet bundle `digest`, without its files being
+    /// sent again. `None` when it is not on this PC.
+    pub fn reinstate(
+        &mut self,
+        digest: &str,
+        site: Option<&str>,
+        start: bool,
+    ) -> Option<Result<String, String>> {
+        let key = self.state.bundles.get(digest)?;
+        let mut next = self.kept().into_iter().find(|i| &i.key == key)?.clone();
+        if !self.version_dir(key).is_dir() {
+            return None;
+        }
+        // As after unpacking it: the line keeps its site config unless another came with this.
+        next.site = site
+            .map(str::to_string)
+            .or_else(|| self.state.current.as_ref().and_then(|c| c.site.clone()));
+        self.state.failures = 0;
+        if self.state.current.as_ref() == Some(&next) {
+            return Some(Ok(format!("{}: already there", self.name)));
+        }
+        Some(self.reported("rollback", |line| line.activate(next, start)))
+    }
+
+    /// Notes which version the fleet bundle `digest` became.
+    pub fn came_from(&mut self, digest: &str) -> Result<(), String> {
+        let Some(key) = self.state.current.as_ref().map(|c| c.key.clone()) else {
+            return Ok(());
+        };
+        let kept: Vec<String> = self.kept().iter().map(|i| i.key.clone()).collect();
+        self.state.bundles.retain(|_, k| kept.contains(k));
+        self.state.bundles.insert(digest.into(), key);
+        self.save()
     }
 
     /// Unpacks `file` beside the installed versions. Nothing that runs is touched; a failure or an
@@ -453,6 +569,9 @@ impl Line {
             self.read_reported(file, Some(&partial))?;
             self.step("finalize");
             rename_patiently(&partial, &home)?;
+            let list = self.files_list(&key);
+            let text = serde_json::to_vec(&manifest.files).map_err(|e| e.to_string())?;
+            std::fs::write(&list, text).map_err(io(&list))?;
         }
         Ok(Installed {
             key,
@@ -640,7 +759,10 @@ impl Line {
         let versions = self.dir.join("versions");
         for entry in std::fs::read_dir(versions).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let key = name.strip_suffix(".site.yaml").unwrap_or(&name);
+            let key = name
+                .strip_suffix(".site.yaml")
+                .or_else(|| name.strip_suffix(".files.json"))
+                .unwrap_or(&name);
             if !keep.contains(&key) {
                 if entry.path().is_dir() {
                     let _ = std::fs::remove_dir_all(entry.path());
@@ -830,6 +952,11 @@ impl Line {
             health(snapshot, &mut status);
         }
         status
+    }
+
+    /// The report of the running or last operation ([`report::view`]), or null.
+    pub fn progress(&self) -> Value {
+        report::view(&self.dir).unwrap_or_default()
     }
 
     /// What the running engine uses.

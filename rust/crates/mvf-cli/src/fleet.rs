@@ -38,6 +38,8 @@ const CHUNK: usize = 1024 * 1024;
 const OFFLINE: u64 = 30_000;
 /// How long a line must stay running on the new version before a rollout goes on.
 const SETTLE: u64 = 20_000;
+/// How long a reduced bundle is kept for the next PC that has the same.
+const DELTA_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What one line of one PC should be.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -82,6 +84,10 @@ pub struct Reported {
     /// The last revision it applied, and why that failed, if it did.
     pub revision: u64,
     pub error: Option<String>,
+    /// The step of what runs now, if anything does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    pub percent: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -304,7 +310,16 @@ fn status_text(fleet: &Fleet, now: u64) -> String {
             let reported = device.reported.get(line).cloned().unwrap_or_default();
             let desired = match device.desired.get(line) {
                 None => "-".to_string(),
-                Some(d) if reported.revision < d.revision => "pending".into(),
+                Some(d) if reported.revision < d.revision => match &reported.step {
+                    // What an offline PC said last is not what it does now.
+                    Some(step) if contact == "online" => {
+                        let percent = reported
+                            .percent
+                            .map_or_else(String::new, |p| format!(" {p}%"));
+                        format!("pending: {step}{percent}")
+                    }
+                    _ => "pending".into(),
+                },
                 Some(_) if reported.error.is_some() => {
                     format!(
                         "failed: {}",
@@ -386,6 +401,56 @@ impl Server {
         Ok(json!({"ok": true, "desired": desired, "watch": watch}))
     }
 
+    /// The bundle without the files a PC says it has, made once for each such set.
+    fn delta(&self, request: &Value) -> Result<Value, String> {
+        let of = request["bundle"].as_str().unwrap_or_default();
+        let path = self.bundle_path(of)?;
+        let mut have: Vec<String> =
+            serde_json::from_value(request["have"].clone()).map_err(|e| e.to_string())?;
+        have.sort();
+        let key = Digest::of(format!("{of}\n{}", have.join("\n")).as_bytes());
+        let dir = self.dir.join("bundles/deltas");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // They are cheap to make again.
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > DELTA_KEPT));
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let file = dir.join(key.hex());
+        if !file.is_file() {
+            static PARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let part = dir.join(format!(
+                "{}.{}.part",
+                key.hex(),
+                PARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let have = have.into_iter().collect();
+            let omitted = super::bundle::reduce(&path, &have, &part)
+                .inspect_err(|_| drop(std::fs::remove_file(&part)))?;
+            if omitted == 0 {
+                let _ = std::fs::remove_file(&part);
+                return Ok(json!({"ok": true}));
+            }
+            if let Err(e) = std::fs::rename(&part, &file) {
+                let _ = std::fs::remove_file(&part);
+                if !file.is_file() {
+                    return Err(e.to_string());
+                }
+            }
+        }
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        let signature = std::fs::read_to_string(super::bundle::signature_of(&path)).ok();
+        Ok(
+            json!({"ok": true, "delta": key.to_string(), "digest": Digest::of(&bytes).to_string(),
+                  "size": bytes.len(), "signature": signature}),
+        )
+    }
+
     fn handle(&self, who: &str, role: Role, request: &Value) -> Result<Value, String> {
         let op = request["op"].as_str().unwrap_or_default();
         match op {
@@ -417,8 +482,15 @@ impl Server {
                 }
                 return Ok(reply);
             }
+            "delta" => return self.delta(request),
             "fetch" => {
-                let path = self.bundle_path(request["bundle"].as_str().unwrap_or_default())?;
+                let path = match request["delta"].as_str() {
+                    Some(key) => self
+                        .dir
+                        .join("bundles/deltas")
+                        .join(Digest::parse(key)?.hex()),
+                    None => self.bundle_path(request["bundle"].as_str().unwrap_or_default())?,
+                };
                 let offset = request["offset"].as_u64().unwrap_or(0);
                 let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
                 std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset))
@@ -693,13 +765,13 @@ fn run_command(command: FleetCommand) -> Result<String, String> {
             let signature = std::fs::read_to_string(super::bundle::signature_of(&bundle)).ok();
             let remote = Remote::connect(&address(&at.server), &at.pki, &at.identity)?;
             let all = bytes.len() as u64;
-            super::agent::progress(0, all);
+            let mut shown = super::progress::Upload::new(0, all);
             for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
                 say(
                     &remote,
                     &json!({"op": "upload", "bundle": digest, "offset": i * CHUNK, "data": base64(chunk), "signature": signature}),
                 )?;
-                super::agent::progress((i * CHUNK + chunk.len()) as u64, all);
+                shown.sent((i * CHUNK + chunk.len()) as u64);
             }
             say(
                 &remote,
@@ -755,6 +827,21 @@ mod tests {
                 ..Reported::default()
             },
         );
+    }
+
+    #[test]
+    fn status_says_which_step_a_pc_is_in() {
+        let mut fleet = fleet_of(1);
+        advance(&mut fleet, 0);
+        report(&mut fleet, "pc-1", "running", None);
+        let device = fleet.devices.get_mut("pc-1").expect("device");
+        device.seen_ms = 1;
+        let reported = device.reported.get_mut("line").expect("line");
+        reported.revision = 0;
+        reported.step = Some("unpack".into());
+        reported.percent = Some(45);
+        assert!(status_text(&fleet, 2).contains("pending: unpack 45%"));
+        assert!(!status_text(&fleet, 2 + OFFLINE).contains("unpack"));
     }
 
     #[test]
