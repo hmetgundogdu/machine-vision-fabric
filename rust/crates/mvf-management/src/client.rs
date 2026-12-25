@@ -44,7 +44,18 @@ impl Client {
             runtime: Value::Null,
             hello: Value::Null,
         };
-        let reply = client.request(&json!({"op": "hello", "api": [API], "client": name}))?;
+        // A runtime that turns a client away answers and closes, maybe before `hello` is written:
+        // the answer says why, so it is read even when the write fails.
+        let mut line = json!({"op": "hello", "api": [API], "client": name}).to_string();
+        line.push('\n');
+        let sent = client
+            .writer
+            .write_all(line.as_bytes())
+            .and_then(|()| client.writer.flush());
+        let reply = match (client.read(), sent) {
+            (Ok(reply), _) => reply,
+            (Err(_), Err(e)) | (Err(e), Ok(())) => return Err(e),
+        };
         if reply["op"] != "hello" {
             return Err(refused(&reply));
         }
