@@ -192,6 +192,29 @@ unsafe impl Sync for Arena {}
 
 static ARENA_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// A new backing file. A process that was killed leaves its file, and the system hands its process
+/// id out again: a name that is taken is passed over, not an error.
+fn create_file(dir: &Path) -> Result<(File, PathBuf), ArenaError> {
+    let mut left = 1000;
+    loop {
+        let path = dir.join(format!(
+            "mvf-arena-{}-{}.bin",
+            std::process::id(),
+            ARENA_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((file, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && left > 0 => left -= 1,
+            Err(e) => return Err(ArenaError::Io(format!("{}: {e}", path.display()))),
+        }
+    }
+}
+
 impl Arena {
     /// Creates the backing file and maps it.
     pub fn create(config: &ArenaConfig) -> Result<Arc<Self>, ArenaError> {
@@ -208,18 +231,8 @@ impl Arena {
             .checked_mul(config.slot_count)
             .ok_or_else(|| ArenaError::Io("arena size overflows".into()))?;
         let dir = config.dir.clone().unwrap_or_else(default_dir);
-        let path = dir.join(format!(
-            "mvf-arena-{}-{}.bin",
-            std::process::id(),
-            ARENA_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let (file, path) = create_file(&dir)?;
         let io = |e: std::io::Error| ArenaError::Io(format!("{}: {e}", path.display()));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(io)?;
         file.set_len(total as u64).map_err(io)?;
         let map = MmapRaw::map_raw(&file).map_err(io)?;
         Ok(Arc::new(Self {
@@ -601,5 +614,27 @@ impl Clone for Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         self.arena.release(self.slot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_left_under_this_process_id_is_passed_over() {
+        let dir = std::env::temp_dir().join(format!("mvf-arena-left-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        for n in 0..50 {
+            let left = dir.join(format!("mvf-arena-{}-{n}.bin", std::process::id()));
+            std::fs::write(left, b"left behind").expect("left");
+        }
+        let config = ArenaConfig {
+            slot_size: 4096,
+            slot_count: 2,
+            dir: Some(dir.clone()),
+        };
+        drop(Arena::create(&config).expect("an arena beside what was left"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
