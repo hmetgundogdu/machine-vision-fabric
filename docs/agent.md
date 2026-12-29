@@ -18,6 +18,18 @@ try them on a developer PC.
 A line whose first install failed stays listed as `failed`, with the reason. `logs` shows what it
 wrote, `remove` drops it, and a later `add` under the same name replaces it.
 
+## Limits and who may read
+
+- A bundle from the network is at most 8 GiB, a file in it 4 GiB, and it unpacks to at most 16 GiB.
+  An upload nobody comes back for is removed after two days.
+- One address holds at most 64 connections to the remote endpoint or the fleet server.
+- `logs` needs the previewer role: a node may log what it sees. A PC's certificate cannot read the
+  fleet's `status`.
+- `mvf keygen` and `mvf agent pki init` restrict who reads `signer.pk8` and `ca.key`. The other keys
+  are read by the service: protect their folders yourself.
+- Changing a setting over the network needs the operator role and no signature. Do not let a node
+  treat a setting as a program or a script to run.
+
 ## Following an update
 
 `add` and `rollback` say on stderr how far they are, for this PC and with `--host`: the upload with

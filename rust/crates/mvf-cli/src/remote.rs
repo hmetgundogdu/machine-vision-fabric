@@ -2,7 +2,7 @@
 //! on the local endpoint; the certificate says who asks and with which role.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -35,6 +35,40 @@ const WARN_DAYS: i64 = 30;
 
 /// One of a server's connections; dropping it frees the place.
 pub struct Slot(Arc<AtomicUsize>);
+
+/// Connections one address may hold at once: a PC needs a few, a person fewer.
+pub const PER_SOURCE: usize = 64;
+
+/// How many connections each address holds.
+#[derive(Clone, Default)]
+pub struct Sources(Arc<Mutex<std::collections::HashMap<IpAddr, usize>>>);
+
+/// One of an address's connections, given back when dropped.
+pub struct Source(Sources, IpAddr);
+
+impl Sources {
+    pub fn take(&self, from: IpAddr) -> Option<Source> {
+        let mut held = self.0.lock().ok()?;
+        let n = held.entry(from).or_insert(0);
+        (*n < PER_SOURCE).then(|| {
+            *n += 1;
+            Source(self.clone(), from)
+        })
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        if let Ok(mut held) = self.0.0.lock()
+            && let Some(n) = held.get_mut(&self.1)
+        {
+            *n -= 1;
+            if *n == 0 {
+                held.remove(&self.1);
+            }
+        }
+    }
+}
 
 impl Slot {
     /// A place among `open`, unless `max` are taken.
@@ -154,6 +188,12 @@ impl Server {
             self.audit
                 .record(json!({"event": "refused", "who": who, "op": op}));
             return json!({"ok": false, "text": format!("`{op}` needs the operator role")});
+        }
+        // A node may log what it sees: like a watched line's data, not for observers.
+        if op == "logs" && role < Role::Previewer {
+            self.audit
+                .record(json!({"event": "refused", "who": who, "op": op}));
+            return json!({"ok": false, "text": "`logs` needs the previewer role"});
         }
         // Idempotent: the same id from the same caller gets the same reply.
         let id = request
@@ -287,14 +327,19 @@ pub fn serve(address: &str, pki: &Path) -> Result<(), String> {
         listener.local_addr().map_err(|e| e.to_string())?
     );
     let open = Arc::new(AtomicUsize::new(0));
+    let sources = Sources::default();
     for tcp in listener.incoming() {
         let Ok(tcp) = tcp else { continue };
+        let Ok(from) = tcp.peer_addr() else { continue };
+        let Some(source) = sources.take(from.ip()) else {
+            continue;
+        };
         let Some(slot) = Slot::take(&open, MAX_CONNECTIONS) else {
             continue;
         };
         let (server, tls) = (server.clone(), tls.clone());
         std::thread::spawn(move || {
-            let _slot = slot;
+            let _slot = (slot, source);
             let _ = server.serve(tls, tcp);
         });
     }
@@ -386,6 +431,18 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_address_holds_only_its_share_of_connections() {
+        let sources = Sources::default();
+        let one: IpAddr = "192.0.2.1".parse().expect("ip");
+        let held: Vec<_> = (0..PER_SOURCE).filter_map(|_| sources.take(one)).collect();
+        assert_eq!(held.len(), PER_SOURCE);
+        assert!(sources.take(one).is_none());
+        assert!(sources.take("192.0.2.2".parse().expect("ip")).is_some());
+        drop(held);
+        assert!(sources.take(one).is_some());
+    }
 
     #[test]
     fn connections_are_counted_and_freed() {

@@ -31,6 +31,12 @@ pub const GONE: &str = "missing and not in the installed versions";
 pub const MOST_DIGESTS: usize = 100_000;
 /// A larger manifest is not read: it comes before anything can be checked.
 const MAX_MANIFEST: u64 = 64 << 20;
+/// The largest bundle taken over the network.
+pub const MAX_BUNDLE: u64 = 8 << 30;
+/// The largest single file of a bundle: each is held in memory while it is checked.
+const MAX_FILE: u64 = 4 << 30;
+/// The most a bundle may unpack to, so that a small one cannot fill the disk.
+const MAX_UNPACKED: u64 = 16 << 30;
 
 /// What a bundle says about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,6 +412,7 @@ pub fn read_counting(
     let mut tar = tar::Archive::new(GzDecoder::new(Counted(file, bytes_read.clone())));
     let mut manifest: Option<Manifest> = None;
     let mut seen = std::collections::BTreeSet::new();
+    let mut unpacked = 0u64;
     for entry in tar.entries().map_err(|e| bad(format!("damaged: {e}")))? {
         let mut entry = entry.map_err(|e| bad(format!("damaged: {e}")))?;
         let name = name_of(&entry).map_err(|e| bad(e.to_string()))?;
@@ -426,6 +433,10 @@ pub fn read_counting(
                 return Err(bad(format!("`{name}` is not in the manifest")));
             }
             _ => {}
+        }
+        unpacked = unpacked.saturating_add(entry.size());
+        if entry.size() > MAX_FILE || unpacked > MAX_UNPACKED {
+            return Err(bad(format!("`{name}` makes the bundle too large")));
         }
         let mut bytes = Vec::new();
         entry

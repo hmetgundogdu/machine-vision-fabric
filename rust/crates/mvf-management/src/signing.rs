@@ -40,8 +40,37 @@ pub fn keygen(dir: &Path) -> std::io::Result<String> {
     }
     use std::io::Write;
     options.open(&private)?.write_all(pkcs8.as_ref())?;
+    keep_private(&private);
     std::fs::write(dir.join("signer.pub"), format!("{id}\n"))?;
     Ok(id)
+}
+
+/// On Windows, takes away what a private key's folder would let others read: its owner, the system
+/// and administrators keep it. Elsewhere the file's mode does this. Only for keys that no service
+/// reads.
+pub fn keep_private(file: &Path) {
+    if !cfg!(windows) {
+        return;
+    }
+    let done = std::process::Command::new("icacls")
+        .arg(file)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-3-4:F",
+            "*S-1-5-18:F",
+            "*S-1-5-32-544:F",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !done {
+        eprintln!(
+            "warning: {}: could not restrict who reads it; check its permissions",
+            file.display()
+        );
+    }
 }
 
 /// `{key, sig}` of `subject` and `files` with the PKCS#8 key at `key`.

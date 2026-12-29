@@ -284,6 +284,31 @@ pub enum Request {
     },
 }
 
+/// Removes uploads nobody came back for.
+pub fn drop_stale_uploads(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let stale = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+            t.elapsed()
+                .is_ok_and(|age| age.as_secs() > 2 * 24 * 60 * 60)
+        });
+        // A fleet server keeps the bundles themselves in the same place: only parts go.
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `length` bytes at `offset` stay inside what a bundle may be.
+pub fn upload_fits(offset: u64, length: usize) -> Result<(), String> {
+    match offset.checked_add(length as u64) {
+        Some(end) if end <= bundle::MAX_BUNDLE => Ok(()),
+        _ => Err(format!(
+            "a bundle is at most {} GiB",
+            bundle::MAX_BUNDLE >> 30
+        )),
+    }
+}
+
 fn incoming(id: &str) -> Result<PathBuf, String> {
     let digest = Digest::parse(&format!("sha256:{id}"))?;
     let dir = line::root().join(".incoming");
@@ -342,6 +367,12 @@ pub fn execute(request: Request) -> Result<String, String> {
         Request::Upload { id, offset, data } => {
             let path = incoming(&id)?;
             let bytes = unbase64(&data).ok_or("data is not base64")?;
+            upload_fits(offset, bytes.len())?;
+            if offset == 0
+                && let Some(dir) = path.parent()
+            {
+                drop_stale_uploads(dir);
+            }
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)

@@ -13,6 +13,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Known advisories in what `mvf` is built from.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-audit --locked
+        working-directory: /tmp
+      - run: cargo audit
+        working-directory: rust
+
   docs:
     name: Docs links
     runs-on: ubuntu-latest

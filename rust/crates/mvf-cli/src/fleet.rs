@@ -290,6 +290,11 @@ pub fn advance(fleet: &mut Fleet, now: u64) {
     fleet.rollout = Some(rollout);
 }
 
+/// What another PC said, without anything a terminal would act on.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(300).collect()
+}
+
 fn status_text(fleet: &Fleet, now: u64) -> String {
     let mut out = format!(
         "{:<16} {:<10} {:<8} {:<16} {:<10} {:<10} {:<7} {}",
@@ -313,11 +318,13 @@ fn status_text(fleet: &Fleet, now: u64) -> String {
         }
         for line in lines {
             let reported = device.reported.get(line).cloned().unwrap_or_default();
+            let shown = printable(line);
             let desired = match device.desired.get(line) {
                 None => "-".to_string(),
                 Some(d) if reported.revision < d.revision => match &reported.step {
                     // What an offline PC said last is not what it does now.
                     Some(step) if contact == "online" => {
+                        let step = printable(step);
                         let percent = reported
                             .percent
                             .map_or_else(String::new, |p| format!(" {p}%"));
@@ -326,15 +333,10 @@ fn status_text(fleet: &Fleet, now: u64) -> String {
                     _ => "pending".into(),
                 },
                 Some(_) if reported.error.is_some() => {
+                    let error = reported.error.as_deref().unwrap_or_default();
                     format!(
                         "failed: {}",
-                        reported
-                            .error
-                            .as_deref()
-                            .unwrap_or_default()
-                            .lines()
-                            .next()
-                            .unwrap_or_default()
+                        printable(error.lines().next().unwrap_or_default())
                     )
                 }
                 Some(d) if d.running != (reported.state == "running") => {
@@ -346,10 +348,10 @@ fn status_text(fleet: &Fleet, now: u64) -> String {
                 Some(_) => "as asked".into(),
             };
             out.push_str(&format!(
-                "\n{name:<16} {:<10} {contact:<8} {line:<16} {:<10} {:<10} {:<7} {desired}",
+                "\n{name:<16} {:<10} {contact:<8} {shown:<16} {:<10} {:<10} {:<7} {desired}",
                 device.site,
-                reported.state,
-                reported.version.as_deref().unwrap_or("-"),
+                printable(&reported.state),
+                printable(reported.version.as_deref().unwrap_or("-")),
                 reported.config_version,
             ));
         }
@@ -556,6 +558,15 @@ impl Server {
         }
         let text = |s: String| Ok(json!({"ok": true, "text": s}));
         if op == "status" {
+            if self
+                .fleet
+                .lock()
+                .map_err(|e| e.to_string())?
+                .devices
+                .contains_key(who)
+            {
+                return Err("a PC's certificate cannot read the fleet".into());
+            }
             let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
             return text(status_text(&fleet, now_ms()) + &self.certificates(&fleet));
         }
@@ -573,6 +584,7 @@ impl Server {
             std::fs::create_dir_all(self.dir.join("bundles")).map_err(|e| e.to_string())?;
             let bytes = unbase64(&field("data")).ok_or("data is not base64")?;
             let offset = request["offset"].as_u64().unwrap_or(0);
+            super::agent::upload_fits(offset, bytes.len())?;
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -670,10 +682,19 @@ impl Server {
                         .map(|(who, role)| (who, role, pki::expires_der(c).ok()))
                 });
             let reply = match admitted {
-                None => json!({"ok": false, "text": "this certificate is refused"}),
-                Some((who, role, until)) => serde_json::from_str(&line)
+                None => {
+                    self.audit
+                        .record(json!({"event": "refused", "why": "certificate"}));
+                    json!({"ok": false, "text": "this certificate is refused"})
+                }
+                Some((who, role, until)) => serde_json::from_str::<Value>(&line)
                     .map_err(|e| e.to_string())
-                    .and_then(|r| self.handle(&who, role, until, &r))
+                    .and_then(|r| {
+                        self.handle(&who, role, until, &r).inspect_err(|e| {
+                            self.audit.record(json!({"event": "refused", "who": who,
+                                "op": r["op"].as_str().map(printable), "error": printable(e)}));
+                        })
+                    })
                     .unwrap_or_else(|e| json!({"ok": false, "text": e})),
             };
             let out = stream.get_mut();
@@ -712,14 +733,19 @@ fn serve(dir: &Path, listen: &str) -> Result<(), String> {
         }
     });
     let open = Arc::new(AtomicUsize::new(0));
+    let sources = remote::Sources::default();
     for tcp in listener.incoming() {
         let Ok(tcp) = tcp else { continue };
+        let Ok(from) = tcp.peer_addr() else { continue };
+        let Some(source) = sources.take(from.ip()) else {
+            continue;
+        };
         let Some(slot) = Slot::take(&open, MAX_CONNECTIONS) else {
             continue;
         };
         let (server, tls) = (server.clone(), tls.clone());
         std::thread::spawn(move || {
-            let _slot = slot;
+            let _slot = (slot, source);
             let _ = server.serve(tls, tcp);
         });
     }
@@ -859,6 +885,14 @@ pub fn run(command: FleetCommand) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_pc_says_cannot_drive_the_terminal() {
+        assert_eq!(printable("ok\u{1b}[2J\r\nrunning"), "ok[2Jrunning");
+        assert!(crate::agent::upload_fits(0, 1024).is_ok());
+        assert!(crate::agent::upload_fits(crate::bundle::MAX_BUNDLE, 1).is_err());
+        assert!(crate::agent::upload_fits(u64::MAX, 1).is_err());
+    }
 
     fn fleet_of(n: usize) -> Fleet {
         let mut fleet = Fleet::default();

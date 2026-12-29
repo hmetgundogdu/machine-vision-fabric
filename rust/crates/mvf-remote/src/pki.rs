@@ -69,6 +69,7 @@ pub fn init(dir: &Path, hosts: &[String]) -> std::io::Result<()> {
     let ca = ca_params(now - Duration::minutes(5), now + Duration::days(3650));
     let ca_cert = ca.self_signed(&ca_key).map_err(err)?;
     write(&dir.join("ca.key"), &ca_key.serialize_pem(), true)?;
+    mvf_management::signing::keep_private(&dir.join("ca.key"));
     write(&dir.join("ca.pem"), &ca_cert.pem(), false)?;
     server_certificate(dir, &Issuer::new(ca, ca_key), hosts)?;
     AccessList::default().save(&dir.join("access.json"))
