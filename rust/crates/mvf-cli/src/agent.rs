@@ -566,16 +566,19 @@ pub fn execute(request: Request) -> Result<String, String> {
     }
 }
 
-/// The lock of every line, or the name of one that is being changed.
+/// The lock of every line, or the name of one that is being changed. A first install has no
+/// state yet, so it is the lock file that says there is a line.
 fn hold_lines() -> Result<Vec<std::fs::File>, String> {
-    line::names()
+    std::fs::read_dir(line::root())
         .into_iter()
-        .map(|name| {
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().join("lock").is_file())
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
             let file = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
                 .write(true)
-                .open(line::root().join(&name).join("lock"))
+                .open(entry.path().join("lock"))
                 .map_err(|e| format!("{name}: {e}"))?;
             file.try_lock()
                 .map_err(|_| format!("{name} is being changed: try again when it is done"))?;

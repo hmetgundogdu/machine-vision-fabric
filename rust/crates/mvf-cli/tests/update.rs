@@ -208,6 +208,13 @@ fn an_agent_is_updated_rolled_back_and_reverted_while_its_line_runs() {
     assert!(why.contains("only a later version"), "{why}");
 
     let first = release(&world, "first", "1.0.0", "trusted");
+    // Not while a line is being changed, a first install that has no state yet included.
+    std::fs::create_dir_all(lines.join("fresh")).expect("dir");
+    let held = std::fs::File::create(lines.join("fresh/lock")).expect("lock");
+    held.lock().expect("held");
+    let why = world.refused(&["agent", "update", &first]);
+    assert!(why.contains("fresh is being changed"), "{why}");
+    drop(held);
     world.ok(&["agent", "update", &first]);
     until("the new agent has proved itself", || {
         let v = world.version();
