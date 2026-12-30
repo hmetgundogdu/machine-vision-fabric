@@ -172,6 +172,41 @@ certificate for a fleet server renews by itself ([certificates](fleet.md#certifi
 certificate stays valid until it expires; `mvf agent pki revoke pki <its fingerprint>` ends it at
 once (revoking by name ends the new one too).
 
+## Updating the agent
+
+A PC that opted in takes a new `mvf` over the agent's own channel, so a new agent feature does not
+need a visit. It is off unless `agent.json` says so, and the agent must be restarted once:
+
+```json
+{ "selfUpdate": true }
+```
+
+```bash
+mvf agent update-sign mvf.exe --key keys/signer.pk8   # where releases are made: writes mvf.exe.sig
+mvf agent --host pc-3 update mvf.exe                  # or on the PC, without --host
+mvf agent --host pc-3 version                         # what runs; "trying", "rejected"
+mvf agent --host pc-3 update --revert                 # back to the installed mvf
+```
+
+- **Only a signer the PC trusts** (`--trust-signer`, the keys it takes bundles from) may have signed
+  it, also where `allowUnsignedFromNetwork` is set. The signature covers the file, the version and
+  the platform, so an old or foreign release cannot be passed off. Only a later version is taken.
+- **The installed program is never replaced.** With `selfUpdate`, `mvf agent run` (the service, the
+  logon start) only watches over the agent: it starts the update as a child of its own. A new agent
+  has to answer within 60 seconds and go on for 30; it is started at most twice, counted before each
+  start, and then dropped for the agent that ran before. One that proved itself and later keeps
+  ending is dropped too. A power cut at any point leaves a PC that starts the same way.
+- **Lines are not stopped.** They are processes of their own; a line that is started afterwards uses
+  the new `mvf`. An update is refused while a line is being installed or changed.
+- The signature is MVF's own, not an Authenticode signature. Endpoint protection that does not let
+  an unknown program run stops the update before anything changes, or the new agent is dropped.
+- The `mvf` command of the PC and the watching part stay at the installed version until `mvf.exe`
+  is replaced by hand; from then on an update that is not later than it is not used.
+- One PC at a time: update one, look at `version`, then the next. The fleet server does not
+  distribute agents.
+- Tested with the agent run in a user session on Windows. **Not tested** under the Windows service
+  manager or systemd. macOS is not covered.
+
 ## Config
 
 ```bash

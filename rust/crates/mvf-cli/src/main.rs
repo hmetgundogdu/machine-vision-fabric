@@ -29,6 +29,7 @@ mod sync;
 #[cfg(windows)]
 mod tray;
 mod tui;
+mod update;
 mod volume;
 
 use std::path::{Path, PathBuf};

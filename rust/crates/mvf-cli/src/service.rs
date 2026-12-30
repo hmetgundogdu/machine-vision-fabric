@@ -111,7 +111,7 @@ pub fn uninstall() -> Result<String, String> {
 
 #[cfg(unix)]
 pub fn run() -> Result<(), String> {
-    agent::serve()
+    agent::start()
 }
 
 #[cfg(windows)]
@@ -234,7 +234,7 @@ fn service_main(_: Vec<std::ffi::OsString>) {
         });
     };
     std::thread::spawn(|| {
-        if let Err(e) = agent::serve() {
+        if let Err(e) = agent::start() {
             eprintln!("{e}");
             std::process::exit(1);
         }
@@ -419,7 +419,7 @@ pub fn uninstall_user() -> Result<String, String> {
 
 #[cfg(unix)]
 pub fn run_hidden() -> Result<(), String> {
-    agent::serve()
+    agent::start()
 }
 
 #[cfg(test)]

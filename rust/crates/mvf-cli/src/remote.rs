@@ -142,6 +142,7 @@ fn read_only(op: &str) -> bool {
             | "watch"
             | "have"
             | "progress"
+            | "version"
     )
 }
 

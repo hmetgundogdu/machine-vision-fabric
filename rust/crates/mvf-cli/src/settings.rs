@@ -27,6 +27,8 @@ pub struct Settings {
     /// Install unsigned bundles that arrive over the network (the remote endpoint, a fleet server)
     /// when this PC trusts no signer. Whoever can send one can then run any code here.
     pub allow_unsigned_from_network: bool,
+    /// Take a new `mvf` over the agent's own channel when a signer this PC trusts has signed it.
+    pub self_update: bool,
     pub collect: Option<Collect>,
 }
 
@@ -81,6 +83,15 @@ fn default_field() -> String {
 
 pub fn path() -> PathBuf {
     line::root().join("agent.json")
+}
+
+/// Whether this PC opted in to agent updates. Read by itself: the installed program watches over
+/// newer agents, and a setting only they know must not stop it from doing so.
+pub fn takes_updates() -> bool {
+    std::fs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .is_some_and(|v| v["selfUpdate"] == true)
 }
 
 pub fn load() -> Result<Settings, String> {

@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::line::{self, Line, LineLimits};
 use super::settings::{self, Settings};
-use super::{bundle, collect, progress, remote, service, sync};
+use super::{bundle, collect, progress, remote, service, sync, update};
 
 /// The name of the agent's local endpoint.
 const ENDPOINT: &str = "mvf-agent";
@@ -198,6 +198,30 @@ pub enum AgentCommand {
     Metrics,
     /// CPU, memory and GPU of each node of a running line, and the PC's load, as JSON.
     Resources { name: String },
+    /// Give the agent a new `mvf`, signed (`<binary>.sig` beside it), on a PC that opted in.
+    /// Lines keep running; an agent that does not come up is replaced by the one before.
+    Update {
+        #[arg(required_unless_present = "revert")]
+        binary: Option<PathBuf>,
+        /// Back to the installed `mvf`.
+        #[arg(long, conflicts_with = "binary")]
+        revert: bool,
+    },
+    /// Sign an `mvf` release for `agent update`: writes `<binary>.sig`.
+    UpdateSign {
+        binary: PathBuf,
+        /// The private key (`signer.pk8`).
+        #[arg(long)]
+        key: PathBuf,
+        /// The release it is (default: this one).
+        #[arg(long)]
+        version: Option<String>,
+        /// What it is built for, as `win-x64` or `linux-arm64` (default: this kind of PC).
+        #[arg(long)]
+        platform: Option<String>,
+    },
+    /// The version of the running agent, and of an update being tried or given up, as JSON.
+    Version,
     /// Copy the live stream of a line to stdout (`protocol/egress-v2.md`).
     Watch { name: String },
     /// Certificates for remote access.
@@ -262,6 +286,12 @@ pub enum Request {
     Resources {
         name: String,
     },
+    Update {
+        upload: String,
+        signature: String,
+    },
+    UpdateRevert,
+    Version,
     Start {
         name: String,
     },
@@ -455,6 +485,26 @@ pub fn execute(request: Request) -> Result<String, String> {
             line.activate_pending()
         }
         Request::Metrics => Ok(metrics()),
+        Request::Version => Ok(update::version().to_string()),
+        Request::Update { upload, signature } => {
+            let file = incoming(&upload)?;
+            // No line is in the middle of being changed, and none starts to be until this agent
+            // has gone: the locks are never given back.
+            let held = hold_lines()?;
+            let taken = update::stage(&file, &signature, &trusted_here());
+            let _ = std::fs::remove_file(&file);
+            let text = taken?;
+            std::mem::forget(held);
+            update::restart();
+            Ok(text)
+        }
+        Request::UpdateRevert => {
+            let held = hold_lines()?;
+            let text = update::revert()?;
+            std::mem::forget(held);
+            update::restart();
+            Ok(text)
+        }
         Request::Resources { name } => Ok(Line::installed(&name)?.resources()?.to_string()),
         Request::Start { name } => {
             let mut line = Line::installed(&name)?;
@@ -514,6 +564,24 @@ pub fn execute(request: Request) -> Result<String, String> {
             line.remove()
         }
     }
+}
+
+/// The lock of every line, or the name of one that is being changed.
+fn hold_lines() -> Result<Vec<std::fs::File>, String> {
+    line::names()
+        .into_iter()
+        .map(|name| {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(line::root().join(&name).join("lock"))
+                .map_err(|e| format!("{name}: {e}"))?;
+            file.try_lock()
+                .map_err(|_| format!("{name} is being changed: try again when it is done"))?;
+            Ok(file)
+        })
+        .collect()
 }
 
 /// Every line's health in Prometheus text format.
@@ -1021,6 +1089,16 @@ fn supervise(busy: &Arc<Mutex<BTreeMap<String, ()>>>) {
     }
 }
 
+/// What the service, the logon start and `agent run` run: the agent itself or, on a PC that
+/// takes updates, the process that watches over it.
+pub fn start() -> Result<(), String> {
+    if settings::takes_updates() && !update::supervised() {
+        return update::supervise(&endpoint(), trusted_here);
+    }
+    update::break_for_test();
+    serve()
+}
+
 /// The agent: restores the lines, keeps them running and answers commands. Never returns unless
 /// the endpoint cannot be served.
 pub fn serve() -> Result<(), String> {
@@ -1106,7 +1184,7 @@ fn run_command(command: AgentCommand, target: &Target) -> Result<String, String>
             let done = match (managed, hidden) {
                 (true, _) => service::run(),
                 (false, true) => service::run_hidden(),
-                (false, false) => serve(),
+                (false, false) => start(),
             };
             return done.map(|()| String::new());
         }
@@ -1150,6 +1228,28 @@ fn run_command(command: AgentCommand, target: &Target) -> Result<String, String>
         AgentCommand::Remove { name } => Request::Remove { name },
         AgentCommand::Activate { name } => Request::Activate { name },
         AgentCommand::Metrics => Request::Metrics,
+        AgentCommand::Version => Request::Version,
+        AgentCommand::UpdateSign {
+            binary,
+            key,
+            version,
+            platform,
+        } => return update::sign(&binary, &key, version, platform),
+        AgentCommand::Update { binary, revert } => {
+            let Some(binary) = binary.filter(|_| !revert) else {
+                return Door::open(target)?.send(&Request::UpdateRevert);
+            };
+            let file = bundle::signature_of(&binary);
+            let signature = std::fs::read_to_string(&file).map_err(|e| {
+                format!(
+                    "{}: {e} (sign with `mvf agent update-sign`)",
+                    file.display()
+                )
+            })?;
+            let door = Door::open(target)?;
+            let upload = upload(&binary, &|r| door.send(r))?;
+            return door.send(&Request::Update { upload, signature });
+        }
         AgentCommand::Resources { name } => Request::Resources { name },
         AgentCommand::Config { command } => match command {
             ConfigCommand::Get { name } => Request::ConfigGet { name },
