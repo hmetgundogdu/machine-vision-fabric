@@ -271,7 +271,7 @@ impl Commands {
                 "via": session.via,
                 "id": id,
                 "command": command,
-                "args": msg["args"],
+                "args": without_secrets(&msg["args"]),
                 "status": reply["status"],
                 "duplicate": reply["duplicate"],
                 "code": reply["code"],
@@ -496,4 +496,12 @@ impl Commands {
         };
         verdict.map(|v| (v, d.clone()))
     }
+}
+/// The arguments as the audit log keeps them: a value marked secret is not written down.
+fn without_secrets(args: &Value) -> Value {
+    let mut args = args.clone();
+    if args["secret"] == true {
+        args["value"] = json!("(secret)");
+    }
+    args
 }

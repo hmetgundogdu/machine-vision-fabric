@@ -1101,6 +1101,7 @@ impl Line {
         &mut self,
         site: Option<String>,
         live: Option<(&str, &str, &Value)>,
+        secret: bool,
     ) -> Result<&'static str, String> {
         let old = self
             .state
@@ -1118,7 +1119,7 @@ impl Line {
                     c.command(
                         &format!("config-{}", now_ms()),
                         "configure",
-                        json!({"node": node, "field": field, "value": value}),
+                        json!({"node": node, "field": field, "value": value, "secret": secret}),
                         Some(30_000),
                     )
                 })
@@ -1164,6 +1165,14 @@ impl Line {
         let mut site = self.site_document()?;
         let before = self.state.current.as_ref().and_then(|c| c.site.clone());
         let old = site["nodes"][node]["config"][field].clone();
+        // A field that was ever secret stays one: its earlier values are in this change too.
+        let name = format!("{node}.{field}");
+        let secret = secret
+            || self
+                .state
+                .history
+                .iter()
+                .any(|c| c.secret && c.field == name);
         if !site.is_object() {
             site = json!({});
         }
@@ -1172,7 +1181,13 @@ impl Line {
             .applies_live(node, field)
             .then_some((node, field, &value));
         // JSON is YAML, and the loader reads it as such.
-        let how = self.change_site(Some(site.to_string()), live)?;
+        let how = self
+            .change_site(Some(site.to_string()), live, secret)
+            .map_err(|why| match secret {
+                // What refuses a value may quote it.
+                true => "the value was not accepted; why is not shown for a secret".to_string(),
+                false => why,
+            })?;
         self.state.history.push(Change {
             at_ms: now_ms(),
             who: who.into(),
@@ -1193,7 +1208,7 @@ impl Line {
     /// Replaces the whole site config, as one change.
     pub fn replace_site(&mut self, site: &str, who: &str) -> Result<(), String> {
         let before = self.state.current.as_ref().and_then(|c| c.site.clone());
-        self.change_site(Some(site.to_string()), None)?;
+        self.change_site(Some(site.to_string()), None, false)?;
         self.state.history.push(Change {
             at_ms: now_ms(),
             who: who.into(),
@@ -1215,7 +1230,7 @@ impl Line {
             .cloned()
             .ok_or_else(|| format!("`{}` has no config change to revert", self.name))?;
         let before = self.state.current.as_ref().and_then(|c| c.site.clone());
-        let how = self.change_site(last.before.clone(), None)?;
+        let how = self.change_site(last.before.clone(), None, last.secret)?;
         self.state.history.push(Change {
             at_ms: now_ms(),
             who: who.into(),

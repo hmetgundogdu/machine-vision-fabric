@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mvf_management::preview::unbase64;
 use mvf_storage::Digest;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::bundle;
-use super::fleet::{Desired, Reported, address};
+use super::fleet::{Desired, Reported, Setting, SettingResult, address};
 use super::line::{self, Line, LineLimits};
 use super::live;
 use super::progress;
@@ -25,6 +25,9 @@ struct Applied {
     revision: u64,
     bundle: Option<String>,
     error: Option<String>,
+    /// The last single setting answered.
+    #[serde(default)]
+    setting: Option<SettingResult>,
 }
 
 fn applied_file() -> PathBuf {
@@ -56,6 +59,7 @@ fn reports(applied: &BTreeMap<String, Applied>, busy: Option<&str>) -> BTreeMap<
             if let Some(a) = applied.get(&name) {
                 report.revision = a.revision;
                 report.error.clone_from(&a.error);
+                report.setting.clone_from(&a.setting);
             }
             if let Ok(line) = Line::open(&name) {
                 let view = line.progress();
@@ -223,6 +227,56 @@ fn apply(remote: &Remote, name: &str, desired: &Desired, applied: &Applied) -> R
     Ok(())
 }
 
+/// Changes one setting, if the line is still at the version it was made against. `None`: the line
+/// is busy, try again later.
+fn set(name: &str, setting: &Setting) -> Option<SettingResult> {
+    let result = |error: Option<String>, config_version| SettingResult {
+        id: setting.id,
+        ok: error.is_none(),
+        error,
+        config_version,
+    };
+    let mut line = match Line::installed(name) {
+        Ok(line) => line,
+        Err(e) => return Some(result(Some(e), 0)),
+    };
+    let _lock = line.lock().ok()?;
+    if let Err(e) = line.reload() {
+        return Some(result(Some(e), 0));
+    }
+    let who = format!("fleet:{}", setting.who);
+    let field = format!("{}.{}", setting.node, setting.field);
+    let version = line.state.history.len();
+    // Already done, but the agent ended before it could note that.
+    let done = version == setting.based_on + 1
+        && line
+            .state
+            .history
+            .last()
+            .is_some_and(|c| c.who == who && c.field == field && c.new == setting.value);
+    if done {
+        return Some(result(None, version));
+    }
+    if version != setting.based_on {
+        let why = format!(
+            "conflict: the config is at version {version}, not {}",
+            setting.based_on
+        );
+        return Some(result(Some(why), version));
+    }
+    let error = line
+        .set_config(
+            &setting.node,
+            &setting.field,
+            setting.value.clone(),
+            setting.secret,
+            &who,
+        )
+        .err()
+        .map(|e| e.chars().take(500).collect());
+    Some(result(error, line.state.history.len()))
+}
+
 /// An apply that runs beside the reports, so that a long one does not make this PC look offline.
 /// It gives nothing back when it did not get as far as trying.
 type Applying = std::thread::JoinHandle<Option<(String, Applied)>>;
@@ -250,9 +304,36 @@ fn start_apply(
             revision: desired.revision,
             bundle: desired.bundle.filter(|_| error.is_none()).or(before.bundle),
             error,
+            setting: before.setting,
         };
         Some((name, applied))
     })
+}
+
+/// Replaces this PC's certificate for the fleet server, over the connection the present one
+/// opened. The present one stays unless the new one has connected.
+fn renew_certificate(
+    remote: &Remote,
+    server: &str,
+    pki: &Path,
+    device: &str,
+) -> Result<(), String> {
+    let (key, csr) = mvf_remote::renew::request().map_err(|e| e.to_string())?;
+    let reply = remote.call(&json!({"op": "renew", "csr": csr}))?;
+    let certificate = reply["certificate"]
+        .as_str()
+        .ok_or_else(|| reply["text"].as_str().unwrap_or("refused").to_string())?;
+    let connects = |name: &str| {
+        let reply = Remote::connect(&address(server), pki, name)
+            .and_then(|r| r.call(&json!({"op": "whoami"})))
+            .map_err(std::io::Error::other)?;
+        match reply["text"].as_str() {
+            Some(who) if who == device => Ok(()),
+            _ => Err(std::io::Error::other("the server does not know it")),
+        }
+    };
+    mvf_remote::renew::install(&pki.join("clients"), device, &key, certificate, connects)
+        .map_err(|e| e.to_string())
 }
 
 /// Reports and applies for as long as the agent runs.
@@ -265,6 +346,8 @@ pub fn run(settings: &Settings, server: &str) {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    mvf_remote::renew::recover(&pki.join("clients"), &settings.device);
+    let mut renewal_tried: Option<Instant> = None;
     // One sender per watched line; it ends by itself when nobody asks any more.
     let mut watched: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     // One at a time: the next starts in the round after this one ends.
@@ -289,9 +372,24 @@ pub fn run(settings: &Settings, server: &str) {
                 "op": "report",
                 "os": format!("{}-{}", super::bundle::platform().0, super::bundle::platform().1),
                 "lines": reports(&applied, busy.as_deref()),
+                "features": ["set"],
             }))?;
             if reply["ok"] != true {
                 return Err(reply["text"].as_str().unwrap_or("refused").into());
+            }
+            let certificate = pki.join("clients").join(format!("{}.pem", settings.device));
+            if reply["features"]
+                .as_array()
+                .is_some_and(|f| f.iter().any(|f| f == "renew"))
+                && renewal_tried.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60))
+                && mvf_remote::pki::expires(&certificate).is_ok_and(mvf_remote::renew::due)
+            {
+                renewal_tried = Some(Instant::now());
+                // Not part of the round: what the server asks for goes on either way.
+                match renew_certificate(&remote, server, &pki, &settings.device) {
+                    Ok(()) => eprintln!("fleet: this PC's certificate was renewed"),
+                    Err(e) => eprintln!("fleet: the certificate was not renewed: {e}"),
+                }
             }
             watched.retain(|_, sender| !sender.is_finished());
             for name in reply["watch"].as_array().into_iter().flatten() {
@@ -315,6 +413,19 @@ pub fn run(settings: &Settings, server: &str) {
                 let before = applied.get(&name).cloned().unwrap_or_default();
                 // Each revision once: a version that failed is not tried again.
                 if desired.revision <= before.revision {
+                    // Each setting once too.
+                    let answered = before.setting.as_ref().map(|r| r.id);
+                    if let Some(setting) = desired.setting.filter(|s| answered != Some(s.id)) {
+                        busy = Some(name.clone());
+                        applying = Some(std::thread::spawn(move || {
+                            let setting = set(&name, &setting)?;
+                            let applied = Applied {
+                                setting: Some(setting),
+                                ..before
+                            };
+                            Some((name, applied))
+                        }));
+                    }
                     continue;
                 }
                 busy = Some(name.clone());

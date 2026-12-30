@@ -7,6 +7,7 @@
 //! stderr, so stdout stays machine-readable.
 
 mod agent;
+mod api;
 mod bundle;
 mod collect;
 mod events;

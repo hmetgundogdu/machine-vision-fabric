@@ -24,7 +24,8 @@ mvf fleet status                                   # inventory, health, desired 
 mvf fleet rollout knob-line-1.1.0-win-x64.mvf --to pc-1,pc-2,pc-3
 mvf fleet stop pc-3 knob-line                      # and: start, restart, rollback
 mvf fleet watch pc-3 knob-line                     # its graph and cycles, as lines of JSON
-mvf fleet config pc-3 knob-line site.yaml
+mvf fleet config pc-3 knob-line site.yaml          # the whole site file, once
+mvf fleet set pc-3 knob-line inspect.threshold 0.85 --based-on 4
 ```
 
 A rollout changes one PC first. The next one only follows after the line has run for 20 seconds on
@@ -46,16 +47,73 @@ start take: `status` shows it online and the change `pending`, with the step it 
 (`pending: download 45%`). `mvf agent status` on the PC says
 [how far it is](agent.md#following-an-update).
 
+A command about a line the server has not commanded before leaves it running or stopped as the PC
+reports it.
+
 A PC owns its settings. `fleet config` sends a site file once: after the PC has applied or refused it,
 the server forgets it, so a later `agent config set` on the PC stays through `stop`, `start`,
 `rollout` and `rollback`. A file sent to an offline PC still replaces what is there when it returns.
 
+## Changing one setting
+
+`fleet set` (or the API) asks a PC to change one `node.field`, made against the config version
+`fleet status` shows under `CONFIG`:
+
+- The PC applies it once: live for a bound field, otherwise with a restart, and back to the old
+  value if the line does not become ready. Its history names the sender, as `fleet:<certificate>`.
+- If the config has moved on since that version, because someone changed it on the PC, the request
+  is refused as a conflict. Nothing on the PC is overwritten.
+- One request per line waits at a time. An offline PC gets it when it returns, unless it expired
+  first (a day, or `expiresInSeconds`).
+- It starts and stops nothing.
+- A PC with an earlier `mvf` is not sent any: the server refuses the request and says so.
+- `--secret` (`"secret": true`): the value is never returned or written to a log. A field that was
+  ever secret on a PC stays secret. The server keeps the value in `fleet.json` until the PC has
+  answered, then forgets it, so protect that directory like the certificates.
+
+## HTTPS API
+
+For applications, the server can offer what `mvf fleet` does as JSON over HTTPS:
+
+```bash
+mvf fleet serve fleet --api 0.0.0.0:7445           # off unless asked for
+curl --cacert ca.pem --cert clients/alice.pem --key clients/alice.key \
+     https://fleet.plant:7445/v1/devices
+```
+
+`GET /v1/openapi.json` describes it ([the document](../rust/crates/mvf-cli/src/fleet-openapi.json)).
+The server only mediates: there are no accounts, passwords, tokens or web pages. A caller has a
+certificate from `fleet user`, with the same two levels as the command line: an `observer` reads, an
+`operator` also commands. Revocation applies to the next request. A PC's certificate can neither
+read nor command.
+
+A command answers `202`: it is asked of the PC, and `GET` on the line shows when it is done.
+`POST` needs `Content-Type: application/json`, so that a web page cannot send one with a browser's
+certificate. Setting values are not part of what the server returns: the PC has them
+(`mvf agent config get`).
+
 ## Certificates
 
+Certificates last 397 days and are renewed 30 days before they end:
+
+- **A PC's** certificate for the fleet server: its agent makes a new key, the server signs it over
+  the connection the present certificate opened, and the new pair replaces the old one only after it
+  has connected. A renewal that fails is tried again an hour later; until then the PC goes on with
+  the one it has. The agent needs to be able to write its `serverPki/clients` folder.
+- **The server's own** certificate, for the same names, when `fleet/pki` holds `ca.key`. It is used
+  without a restart.
+- **An agent's remote endpoint** certificate (`agent.json` `pki`): the same, only where the CA key is.
+  Where it is kept off the PC, as recommended, run `mvf agent pki renew` on the CA machine and copy
+  `server.pem` and `server.key` over; the agent picks them up without a restart.
+- **People's and applications'** certificates are not renewed by themselves: `fleet user` again.
+
+Renewal does not loosen revocation: only a certificate that is admitted at that moment is renewed,
+the new one has the same name and role, and `fleet revoke` of a name or of a certificate revokes
+what was renewed from it too. A PC that has not been heard from until its certificate ended has to
+be enrolled again.
+
 `fleet status` shows the days left of the server's certificate and of each PC's, and warns from 30
-days on. On the server, renew with `mvf agent pki renew fleet/pki --name fleet.plant` and restart
-it. Run `mvf fleet enrol` or `mvf fleet user` again for a new PC or person certificate and copy it
-over; a PC's `site` is kept unless you give another.
+days on. A server or a PC with an earlier `mvf` renews nothing.
 
 ## Watching a line
 

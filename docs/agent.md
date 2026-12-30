@@ -166,7 +166,9 @@ mvf agent pki renew pki --name pc-3            # new server.pem and server.key, 
 mvf agent pki issue pki alice --role operator  # a new client certificate
 ```
 
-Copy the new `server.pem` and `server.key` to the PC and restart the agent. The old client
+Copy the new `server.pem` and `server.key` to the PC; the agent picks them up without a restart.
+Where `ca.key` is beside them it renews its own certificate 30 days before the end, and a PC's
+certificate for a fleet server renews by itself ([certificates](fleet.md#certificates)). The old client
 certificate stays valid until it expires; `mvf agent pki revoke pki <its fingerprint>` ends it at
 once (revoking by name ends the new one too).
 

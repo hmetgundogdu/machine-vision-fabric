@@ -29,6 +29,7 @@ use rustls::{ServerConnection, StreamOwned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::api;
 use super::line::now_ms;
 use super::live::{self, Watched};
 use super::remote::{self, Remote, Slot};
@@ -41,6 +42,8 @@ const OFFLINE: u64 = 30_000;
 const SETTLE: u64 = 20_000;
 /// How long a reduced bundle is kept for the next PC that has the same.
 const DELTA_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a single setting waits for its PC unless the request says otherwise.
+const SETTING_TTL: u64 = 24 * 60 * 60;
 /// Connections the server serves at a time; more are closed at once.
 const MAX_CONNECTIONS: usize = 512;
 
@@ -60,6 +63,40 @@ pub struct Desired {
     pub site_revision: u64,
     /// The revision that last asked for a restart.
     pub restart_revision: u64,
+    /// One setting to change, until the PC has answered. It has its own number and leaves
+    /// `revision` alone, so it starts and stops nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setting: Option<Setting>,
+    /// A setting that was given up before the PC was heard from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expired: Option<SettingResult>,
+}
+
+/// A request to change one field of a line, once.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Setting {
+    pub id: u64,
+    /// The certificate that asked; the PC's history names it.
+    pub who: String,
+    pub node: String,
+    pub field: String,
+    pub value: Value,
+    /// The config version the change was made against; another one is a conflict.
+    pub based_on: usize,
+    pub secret: bool,
+    pub expires_ms: u64,
+}
+
+/// What a PC made of a [`Setting`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingResult {
+    pub id: u64,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub config_version: usize,
 }
 
 impl Desired {
@@ -91,6 +128,9 @@ pub struct Reported {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
     pub percent: Option<u64>,
+    /// The last single setting it answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setting: Option<SettingResult>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -101,6 +141,8 @@ pub struct Device {
     pub seen_ms: u64,
     /// When the certificate it last reported with ends, in seconds since the epoch.
     pub cert_until: Option<i64>,
+    /// What its agent can do beyond the first version (`set`).
+    pub features: Vec<String>,
     pub desired: BTreeMap<String, Desired>,
     pub reported: BTreeMap<String, Reported>,
 }
@@ -154,6 +196,9 @@ pub enum FleetCommand {
         dir: PathBuf,
         #[arg(long, default_value = "0.0.0.0:7444")]
         listen: String,
+        /// Also serve the HTTPS API here (for example `0.0.0.0:7445`); off without it.
+        #[arg(long)]
+        api: Option<String>,
     },
     /// Every PC and line: desired against actual.
     Status(Where),
@@ -193,6 +238,22 @@ pub enum FleetCommand {
         device: String,
         line: String,
         site: PathBuf,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Change one setting of a line: `node.field value`, applied once by the PC.
+    Set {
+        device: String,
+        line: String,
+        field: String,
+        /// JSON; a bare word is a string.
+        value: String,
+        /// The config version `status` shows; the PC refuses the change if it has moved on.
+        #[arg(long)]
+        based_on: usize,
+        /// Write-only: never shown or logged.
+        #[arg(long)]
+        secret: bool,
         #[command(flatten)]
         at: Where,
     },
@@ -243,6 +304,40 @@ fn save(dir: &Path, fleet: &Fleet) -> Result<(), String> {
     std::fs::write(&partial, bytes)
         .and_then(|()| std::fs::rename(&partial, &file))
         .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The entry of a line, made from what the PC says when the server has none, so that an order
+/// about one thing does not also stop a line that was started on the PC.
+fn entry<'a>(device: &'a mut Device, line: &str) -> &'a mut Desired {
+    let running = device
+        .reported
+        .get(line)
+        .is_some_and(|r| matches!(r.state.as_str(), "running" | "starting" | "down"));
+    device
+        .desired
+        .entry(line.to_string())
+        .or_insert_with(|| Desired {
+            running,
+            ..Desired::default()
+        })
+}
+
+/// Gives up settings nobody came for in time.
+fn expire(fleet: &mut Fleet, now: u64) {
+    let lines = fleet
+        .devices
+        .values_mut()
+        .flat_map(|d| d.desired.values_mut());
+    for line in lines {
+        if let Some(setting) = line.setting.take_if(|s| s.expires_ms <= now) {
+            line.expired = Some(SettingResult {
+                id: setting.id,
+                ok: false,
+                error: Some("expired before the PC answered".into()),
+                config_version: setting.based_on,
+            });
+        }
+    }
 }
 
 /// Moves a rollout on, or stops it, from what the PCs report.
@@ -321,6 +416,15 @@ fn status_text(fleet: &Fleet, now: u64) -> String {
             let shown = printable(line);
             let desired = match device.desired.get(line) {
                 None => "-".to_string(),
+                Some(d) if d.setting.is_some() => "setting pending".into(),
+                // Only a setting was ever sent: nothing else is asked of the line.
+                Some(d) if d.revision == 0 => match &reported.setting {
+                    Some(r) if !r.ok => format!(
+                        "setting refused: {}",
+                        printable(r.error.as_deref().unwrap_or_default())
+                    ),
+                    _ => "-".to_string(),
+                },
                 Some(d) if reported.revision < d.revision => match &reported.step {
                     // What an offline PC said last is not what it does now.
                     Some(step) if contact == "online" => {
@@ -372,23 +476,54 @@ fn status_text(fleet: &Fleet, now: u64) -> String {
     out
 }
 
-struct Server {
+/// Why a request was refused, with the HTTP status that says the same.
+#[derive(Debug)]
+pub struct Refusal {
+    pub status: u16,
+    pub text: String,
+}
+
+impl Refusal {
+    pub fn new(status: u16, text: impl Into<String>) -> Self {
+        Self {
+            status,
+            text: text.into(),
+        }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Self::new(400, text)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(text: &str) -> Self {
+        Self::new(400, text)
+    }
+}
+
+pub struct Server {
     dir: PathBuf,
     fleet: Mutex<Fleet>,
     audit: Audit,
     watched: Watched,
-    /// When the server's own certificate ends.
-    cert_until: Option<i64>,
 }
 
 impl Server {
+    /// When the server's own certificate ends.
+    fn cert_until(&self) -> Option<i64> {
+        pki::expires(&self.dir.join("pki/server.pem")).ok()
+    }
+
     /// The certificates whose end this server knows.
     fn certificates(&self, fleet: &Fleet) -> String {
         let devices = fleet
             .devices
             .iter()
             .filter_map(|(name, d)| Some((format!("of {name}"), d.cert_until?)));
-        self.cert_until
+        self.cert_until()
             .map(|until| ("of this server".to_string(), until))
             .into_iter()
             .chain(devices)
@@ -413,16 +548,35 @@ impl Server {
         known.os = request["os"].as_str().unwrap_or_default().into();
         known.reported =
             serde_json::from_value(request["lines"].clone()).map_err(|e| e.to_string())?;
+        known.features = serde_json::from_value(request["features"].clone()).unwrap_or_default();
         for (line, desired) in &mut known.desired {
             if let Some(reported) = known.reported.get(line) {
                 desired.answered(reported);
+                let answered = reported.setting.as_ref().map(|r| r.id);
+                if desired.setting.as_ref().map(|s| s.id) == answered {
+                    desired.setting = None;
+                }
             }
         }
-        let desired = known.desired.clone();
+        expire(&mut fleet, now_ms());
+        let known = fleet
+            .devices
+            .get_mut(device)
+            .ok_or_else(|| format!("`{device}` is not enrolled as a PC"))?;
+        let mut desired = known.desired.clone();
+        // An agent that does not take single settings is not sent any.
+        if !known.features.iter().any(|f| f == "set") {
+            desired.values_mut().for_each(|d| d.setting = None);
+        }
         advance(&mut fleet, now_ms());
         save(&self.dir, &fleet)?;
         let watch = self.watched.wanted(device, now_ms());
-        Ok(json!({"ok": true, "desired": desired, "watch": watch}))
+        let mut reply = json!({"ok": true, "desired": desired, "watch": watch});
+        // Renewing needs the CA key, which some keep elsewhere.
+        if self.dir.join("pki/ca.key").is_file() {
+            reply["features"] = json!(["renew"]);
+        }
+        Ok(reply)
     }
 
     /// A bundle holds the line's code and models: for PCs and operators only.
@@ -490,16 +644,192 @@ impl Server {
         )
     }
 
-    fn handle(
+    /// Who the certificate is, if the access list (read for every request) admits it.
+    pub fn admit(&self, connection: &ServerConnection) -> Option<(String, Role, Option<i64>)> {
+        let certificate = connection.peer_certificates()?.first()?;
+        let list = AccessList::load(&self.dir.join("pki/access.json")).ok()?;
+        let (who, role) = list.admit(&pki::fingerprint(certificate)).ok()?;
+        Some((who, role, pki::expires_der(certificate).ok()))
+    }
+
+    /// [`Server::handle`], with a refusal noted in the audit log.
+    pub fn answer(
         &self,
         who: &str,
         role: Role,
         until: Option<i64>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Refusal> {
+        self.handle(who, role, until, request).inspect_err(|e| {
+            self.audit.record(json!({"event": "refused", "who": who,
+                "op": request["op"].as_str().map(printable), "error": printable(&e.text)}));
+        })
+    }
+
+    /// A PC asks for a new certificate over the connection its present one opened.
+    fn renew(&self, who: &str, connection: &ServerConnection, request: &Value) -> Value {
+        let renewed = || -> Result<String, String> {
+            let certificate = connection
+                .peer_certificates()
+                .and_then(|c| c.first())
+                .ok_or("no client certificate")?;
+            let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
+            if !fleet.devices.contains_key(who) {
+                return Err("only a PC's certificate is renewed by the server".into());
+            }
+            drop(fleet);
+            let until = pki::expires_der(certificate).map_err(|e| e.to_string())?;
+            if !mvf_remote::renew::due(until) {
+                return Err("the certificate is not due for renewal".into());
+            }
+            let csr = request["csr"].as_str().ok_or("no request to sign")?;
+            mvf_remote::renew::sign(&self.dir.join("pki"), &pki::fingerprint(certificate), csr)
+                .map(|(certificate, _)| certificate)
+                .map_err(|e| e.to_string())
+        };
+        match renewed() {
+            Ok(certificate) => {
+                self.audit.record(json!({"event": "renewed", "who": who}));
+                json!({"ok": true, "certificate": certificate})
+            }
+            Err(why) => {
+                self.audit
+                    .record(json!({"event": "refused", "who": who, "op": "renew", "error": why}));
+                json!({"ok": false, "text": why})
+            }
+        }
+    }
+
+    pub fn refused_certificate(&self) {
+        self.audit
+            .record(json!({"event": "refused", "why": "certificate"}));
+    }
+
+    /// Everything a person may see of the fleet. No site file and no value is in it.
+    fn inventory(&self, fleet: &Fleet, now: u64) -> Value {
+        let devices: Vec<Value> = fleet
+            .devices
+            .iter()
+            .map(|(name, device)| {
+                let names: std::collections::BTreeSet<&String> = device
+                    .desired
+                    .keys()
+                    .chain(device.reported.keys())
+                    .collect();
+                let lines: Vec<Value> = names
+                    .into_iter()
+                    .map(|line| {
+                        let reported = device.reported.get(line);
+                        let desired = device.desired.get(line);
+                        let pending = desired.and_then(|d| d.setting.as_ref());
+                        let answered = reported.and_then(|r| r.setting.as_ref());
+                        let expired = desired.and_then(|d| d.expired.as_ref());
+                        let last = [answered, expired]
+                            .into_iter()
+                            .flatten()
+                            .max_by_key(|r| r.id);
+                        json!({
+                            "name": line,
+                            "reported": reported.map(|r| json!({
+                                "state": r.state, "version": r.version,
+                                "configVersion": r.config_version, "error": r.error,
+                                "step": r.step, "percent": r.percent,
+                            })),
+                            "asked": desired.filter(|d| d.revision > 0).map(|d| json!({
+                                "running": d.running,
+                                "pending": reported.is_none_or(|r| r.revision < d.revision),
+                            })),
+                            "setting": pending.map(|s| json!({
+                                "id": s.id, "field": format!("{}.{}", s.node, s.field),
+                                "basedOn": s.based_on, "who": s.who, "expiresMs": s.expires_ms,
+                            })),
+                            "lastSetting": last,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "name": name,
+                    "site": device.site,
+                    "os": device.os,
+                    "online": device.seen_ms != 0 && now.saturating_sub(device.seen_ms) <= OFFLINE,
+                    "seenMs": device.seen_ms,
+                    "certificateUntil": device.cert_until,
+                    "features": device.features,
+                    "lines": lines,
+                })
+            })
+            .collect();
+        json!({"devices": devices, "rollout": fleet.rollout, "certificateUntil": self.cert_until()})
+    }
+
+    /// Takes one setting for a line, to be sent once.
+    fn set(&self, fleet: &mut Fleet, who: &str, request: &Value, now: u64) -> Result<u64, Refusal> {
+        let field = |k: &str| request[k].as_str().unwrap_or_default();
+        let (name, line) = (field("device"), field("line"));
+        let (node, key) = field("field")
+            .split_once('.')
+            .filter(|(n, f)| !n.is_empty() && !f.is_empty())
+            .ok_or("write the field as node.field")?;
+        let based_on = request["basedOn"]
+            .as_u64()
+            .ok_or("`basedOn` is the config version the change is made against")?
+            as usize;
+        let value = request.get("value").ok_or("`value` is missing")?.clone();
+        let ttl = request["expiresInSeconds"]
+            .as_u64()
+            .unwrap_or(SETTING_TTL)
+            .clamp(1, 30 * 24 * 60 * 60);
+        let device = fleet
+            .devices
+            .get_mut(name)
+            .ok_or_else(|| Refusal::new(404, format!("`{name}` is not enrolled")))?;
+        let reported = device
+            .reported
+            .get(line)
+            .filter(|r| r.version.is_some())
+            .ok_or_else(|| Refusal::new(404, format!("{name} has no line `{line}`")))?;
+        if !device.features.iter().any(|f| f == "set") {
+            let why = format!("the agent of {name} cannot take single settings; update it");
+            return Err(Refusal::new(422, why));
+        }
+        if reported.config_version != based_on {
+            let why = format!(
+                "conflict: the config of {name}/{line} is at version {}, not {based_on}",
+                reported.config_version
+            );
+            return Err(Refusal::new(409, why));
+        }
+        let last = reported.setting.as_ref().map_or(0, |r| r.id);
+        let target = entry(device, line);
+        if target.setting.is_some() {
+            let why = format!("a setting of {name}/{line} is still waiting for the PC");
+            return Err(Refusal::new(409, why));
+        }
+        // Larger than every earlier one, also after the server lost its files.
+        let id = now.max(last + 1);
+        target.setting = Some(Setting {
+            id,
+            who: who.into(),
+            node: node.into(),
+            field: key.into(),
+            value,
+            based_on,
+            secret: request["secret"] == true,
+            expires_ms: now.saturating_add(ttl * 1000),
+        });
+        Ok(id)
+    }
+
+    pub fn handle(
+        &self,
+        who: &str,
+        role: Role,
+        until: Option<i64>,
+        request: &Value,
+    ) -> Result<Value, Refusal> {
         let op = request["op"].as_str().unwrap_or_default();
         match op {
-            "report" => return self.report(who, request, until),
+            "report" => return Ok(self.report(who, request, until)?),
             // Kept under the sender's own name, so a PC can only speak for itself.
             "publish" => {
                 let watched = self.watched.publish(who, request, now_ms());
@@ -508,12 +838,12 @@ impl Server {
             "watch" => {
                 let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
                 if fleet.devices.contains_key(who) {
-                    return Err("a PC's certificate cannot watch".into());
+                    return Err(Refusal::new(403, "a PC's certificate cannot watch"));
                 }
                 let device = request["device"].as_str().unwrap_or_default();
                 let line = request["line"].as_str().unwrap_or_default();
                 if !fleet.devices.contains_key(device) {
-                    return Err(format!("`{device}` is not enrolled"));
+                    return Err(Refusal::new(404, format!("`{device}` is not enrolled")));
                 }
                 drop(fleet);
                 // Like a line's own stream: an observer sees it run, not what it produces.
@@ -529,7 +859,7 @@ impl Server {
             }
             "delta" => {
                 self.may_download(who, role)?;
-                return self.delta(request);
+                return Ok(self.delta(request)?);
             }
             "fetch" => {
                 self.may_download(who, role)?;
@@ -557,26 +887,26 @@ impl Server {
             _ => {}
         }
         let text = |s: String| Ok(json!({"ok": true, "text": s}));
-        if op == "status" {
-            if self
-                .fleet
-                .lock()
-                .map_err(|e| e.to_string())?
-                .devices
-                .contains_key(who)
-            {
-                return Err("a PC's certificate cannot read the fleet".into());
-            }
+        if op == "status" || op == "inventory" {
             let fleet = self.fleet.lock().map_err(|e| e.to_string())?;
-            return text(status_text(&fleet, now_ms()) + &self.certificates(&fleet));
+            if fleet.devices.contains_key(who) {
+                return Err(Refusal::new(
+                    403,
+                    "a PC's certificate cannot read the fleet",
+                ));
+            }
+            return match op {
+                "status" => text(status_text(&fleet, now_ms()) + &self.certificates(&fleet)),
+                _ => Ok(self.inventory(&fleet, now_ms())),
+            };
         }
         if role < Role::Operator {
-            return Err(format!("`{op}` needs the operator role"));
+            return Err(Refusal::new(403, format!("`{op}` needs the operator role")));
         }
         // A person, never a PC, changes what PCs should be.
         let mut fleet = self.fleet.lock().map_err(|e| e.to_string())?;
         if fleet.devices.contains_key(who) {
-            return Err("a PC's certificate cannot give orders".into());
+            return Err(Refusal::new(403, "a PC's certificate cannot give orders"));
         }
         let field = |k: &str| request[k].as_str().unwrap_or_default().to_string();
         if op == "upload" {
@@ -588,12 +918,14 @@ impl Server {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
-                .truncate(offset == 0)
+                // A signature may come by itself, after the bundle.
+                .truncate(offset == 0 && request["keep"] != true)
                 .open(&path)
                 .map_err(|e| e.to_string())?;
             let have = file.metadata().map_err(|e| e.to_string())?.len();
             if offset > have {
-                return Err(format!("{have} bytes have arrived, not {offset}"));
+                let why = format!("{have} bytes have arrived, not {offset}");
+                return Err(Refusal::new(409, why));
             }
             std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset))
                 .and_then(|_| file.write_all(&bytes))
@@ -604,13 +936,24 @@ impl Server {
             }
             return text("received".into());
         }
-        let done = if op == "rollout" {
+        let mut reply = json!({"ok": true});
+        let done = if op == "set" {
+            expire(&mut fleet, now_ms());
+            let id = self.set(&mut fleet, who, request, now_ms())?;
+            reply["id"] = json!(id);
+            format!(
+                "{}/{}: {} asked",
+                field("device"),
+                field("line"),
+                field("field")
+            )
+        } else if op == "rollout" {
             let path = self.bundle_path(&field("bundle"))?;
             let manifest = super::bundle::read(&path, None)?;
             let devices: Vec<String> =
                 serde_json::from_value(request["devices"].clone()).map_err(|e| e.to_string())?;
             if let Some(unknown) = devices.iter().find(|d| !fleet.devices.contains_key(*d)) {
-                return Err(format!("`{unknown}` is not enrolled"));
+                return Err(Refusal::new(404, format!("`{unknown}` is not enrolled")));
             }
             fleet.rollout = Some(Rollout {
                 line: manifest.id.clone(),
@@ -625,13 +968,11 @@ impl Server {
             format!("rolling out {} {}", manifest.id, manifest.version)
         } else {
             let (device, line) = (field("device"), field("line"));
-            let target = fleet
+            let known = fleet
                 .devices
                 .get_mut(&device)
-                .ok_or_else(|| format!("`{device}` is not enrolled"))?
-                .desired
-                .entry(line.clone())
-                .or_default();
+                .ok_or_else(|| Refusal::new(404, format!("`{device}` is not enrolled")))?;
+            let target = entry(known, &line);
             match op {
                 "start" => target.running = true,
                 "stop" => target.running = false,
@@ -647,15 +988,33 @@ impl Server {
                     let previous = target.previous.take().ok_or("no earlier version")?;
                     target.previous = target.bundle.replace(previous);
                 }
-                other => return Err(format!("unknown request `{other}`")),
+                other => return Err(format!("unknown request `{other}`").into()),
             }
             target.revision += 1;
             format!("{device}/{line}: {op} asked")
         };
         save(&self.dir, &fleet)?;
-        self.audit
-            .record(json!({"event": "command", "who": who, "op": op, "device": field("device"), "line": field("line")}));
-        text(done)
+        let mut record = json!({"event": "command", "who": who, "op": op, "device": field("device"), "line": field("line")});
+        // Which field, never the value.
+        if op == "set" {
+            record["field"] = json!(printable(&field("field")));
+        }
+        self.audit.record(record);
+        reply["text"] = json!(done);
+        Ok(reply)
+    }
+
+    /// Renews the server's own certificate when it is due.
+    fn renew_own(&self) {
+        match mvf_remote::renew::server(&self.dir.join("pki")) {
+            Ok(false) => {}
+            Ok(true) => {
+                self.audit
+                    .record(json!({"event": "renewed", "who": "server"}));
+                eprintln!("fleet: the server certificate was renewed");
+            }
+            Err(e) => eprintln!("fleet: {e}"),
+        }
     }
 
     fn serve(&self, tls: Arc<rustls::ServerConfig>, mut tcp: TcpStream) -> std::io::Result<()> {
@@ -669,33 +1028,20 @@ impl Server {
             if (&mut stream).take(8 << 20).read_line(&mut line)? == 0 {
                 return Ok(());
             }
-            let admitted = stream
-                .get_ref()
-                .conn
-                .peer_certificates()
-                .and_then(|c| c.first())
-                .and_then(|c| {
-                    AccessList::load(&self.dir.join("pki/access.json"))
-                        .ok()?
-                        .admit(&pki::fingerprint(c))
-                        .ok()
-                        .map(|(who, role)| (who, role, pki::expires_der(c).ok()))
-                });
-            let reply = match admitted {
+            let reply = match self.admit(&stream.get_ref().conn) {
                 None => {
-                    self.audit
-                        .record(json!({"event": "refused", "why": "certificate"}));
+                    self.refused_certificate();
                     json!({"ok": false, "text": "this certificate is refused"})
                 }
                 Some((who, role, until)) => serde_json::from_str::<Value>(&line)
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| {
-                        self.handle(&who, role, until, &r).inspect_err(|e| {
-                            self.audit.record(json!({"event": "refused", "who": who,
-                                "op": r["op"].as_str().map(printable), "error": printable(e)}));
-                        })
+                    .map_err(|e| Refusal::from(e.to_string()))
+                    .and_then(|r| match r["op"].as_str() {
+                        // These are about the connection itself.
+                        Some("renew") => Ok(self.renew(&who, &stream.get_ref().conn, &r)),
+                        Some("whoami") => Ok(json!({"ok": true, "text": who})),
+                        _ => self.answer(&who, role, until, &r),
                     })
-                    .unwrap_or_else(|e| json!({"ok": false, "text": e})),
+                    .unwrap_or_else(|e| json!({"ok": false, "text": e.text})),
             };
             let out = stream.get_mut();
             out.write_all(format!("{reply}\n").as_bytes())?;
@@ -704,52 +1050,82 @@ impl Server {
     }
 }
 
-fn serve(dir: &Path, listen: &str) -> Result<(), String> {
+fn serve(dir: &Path, listen: &str, api: Option<&str>) -> Result<(), String> {
     let pki = dir.join("pki");
-    let tls = mvf_remote::tls::server(
-        &pki.join("ca.pem"),
-        &pki.join("server.pem"),
-        &pki.join("server.key"),
-    )
-    .map_err(|e| format!("{}: {e}", pki.display()))?;
+    let tls = Arc::new(
+        mvf_remote::renew::Reloading::new(&pki).map_err(|e| format!("{}: {e}", pki.display()))?,
+    );
     let server = Arc::new(Server {
         dir: dir.to_path_buf(),
         fleet: Mutex::new(load(dir)?),
         audit: Audit::open(&dir.join("audit.jsonl")).map_err(|e| e.to_string())?,
         watched: Watched::default(),
-        cert_until: pki::expires(&pki.join("server.pem")).ok(),
     });
     let listener = TcpListener::bind(listen).map_err(|e| format!("{listen}: {e}"))?;
     eprintln!("fleet server on {listen}");
+    let open = Arc::new(AtomicUsize::new(0));
+    let sources = remote::Sources::default();
+    if let Some(address) = api {
+        let listener = TcpListener::bind(address).map_err(|e| format!("{address}: {e}"))?;
+        eprintln!("fleet API on https://{address}/v1/openapi.json");
+        let (server, tls) = (server.clone(), tls.clone());
+        let (open, sources) = (open.clone(), sources.clone());
+        std::thread::spawn(move || {
+            accept(&listener, &open, &sources, |tcp| {
+                let (server, tls) = (server.clone(), tls.get());
+                Box::new(move || api::serve(&server, tls, tcp))
+            });
+        });
+    }
     // Rollouts move on by the clock too.
     let ticking = server.clone();
     std::thread::spawn(move || {
+        let mut rounds: u64 = 0;
         loop {
+            // Once an hour, and at the start.
+            if rounds.is_multiple_of(1800) {
+                ticking.renew_own();
+            }
+            rounds += 1;
             std::thread::sleep(Duration::from_secs(2));
             if let Ok(mut fleet) = ticking.fleet.lock() {
+                expire(&mut fleet, now_ms());
                 advance(&mut fleet, now_ms());
                 let _ = save(&ticking.dir, &fleet);
             }
         }
     });
-    let open = Arc::new(AtomicUsize::new(0));
-    let sources = remote::Sources::default();
+    accept(&listener, &open, &sources, |tcp| {
+        let (server, tls) = (server.clone(), tls.get());
+        Box::new(move || server.serve(tls, tcp))
+    });
+    Ok(())
+}
+
+type Connection = Box<dyn FnOnce() -> std::io::Result<()> + Send>;
+
+/// Serves each connection on its own thread, within the limits both listeners share.
+fn accept(
+    listener: &TcpListener,
+    open: &Arc<AtomicUsize>,
+    sources: &remote::Sources,
+    serve: impl Fn(TcpStream) -> Connection,
+) {
     for tcp in listener.incoming() {
         let Ok(tcp) = tcp else { continue };
         let Ok(from) = tcp.peer_addr() else { continue };
         let Some(source) = sources.take(from.ip()) else {
             continue;
         };
-        let Some(slot) = Slot::take(&open, MAX_CONNECTIONS) else {
+        let Some(slot) = Slot::take(open, MAX_CONNECTIONS) else {
             continue;
         };
-        let (server, tls) = (server.clone(), tls.clone());
+        let connection = serve(tcp);
         std::thread::spawn(move || {
             let _slot = (slot, source);
-            let _ = server.serve(tls, tcp);
+            let _ = connection();
         });
     }
-    Ok(())
 }
 
 /// The server changes only while it is not running: enrolment edits its files directly.
@@ -811,12 +1187,29 @@ fn run_command(command: FleetCommand) -> Result<String, String> {
         }
         FleetCommand::Revoke { dir, name } => {
             let file = dir.join("pki/access.json");
-            let mut list = AccessList::load(&file).map_err(|e| e.to_string())?;
-            let n = list.revoke(&name);
-            list.save(&file).map_err(|e| e.to_string())?;
+            let n = AccessList::update(&file, |list| Ok(list.revoke(&name)))
+                .map_err(|e| e.to_string())?;
             Ok(format!("{n} certificate(s) revoked"))
         }
-        FleetCommand::Serve { dir, listen } => serve(&dir, &listen).map(|()| String::new()),
+        FleetCommand::Serve { dir, listen, api } => {
+            serve(&dir, &listen, api.as_deref()).map(|()| String::new())
+        }
+        FleetCommand::Set {
+            device,
+            line,
+            field,
+            value,
+            based_on,
+            secret,
+            at,
+        } => {
+            let value: Value = serde_json::from_str(&value).unwrap_or(Value::String(value));
+            ask(
+                &at,
+                &json!({"op": "set", "device": device, "line": line, "field": field,
+                        "value": value, "basedOn": based_on, "secret": secret}),
+            )
+        }
         FleetCommand::Status(at) => ask(&at, &json!({"op": "status"})),
         FleetCommand::Start { device, line, at } => line_op(&at, "start", device, line),
         FleetCommand::Stop { device, line, at } => line_op(&at, "stop", device, line),
@@ -963,7 +1356,6 @@ mod tests {
             fleet: Mutex::new(load(&dir).expect("fleet")),
             audit: Audit::open(&dir.join("audit.jsonl")).expect("audit"),
             watched: Watched::default(),
-            cert_until: None,
         };
         let digest = Digest::of(b"bundle").to_string();
         let upload = |offset: u64| {
@@ -1024,6 +1416,52 @@ mod tests {
         assert!(answer(1, Some("1.0.0")).is_some(), "not there yet");
         assert!(answer(2, Some("1.0.0")).is_none(), "answered");
         assert!(answer(2, None).is_some(), "waits for the first install");
+    }
+
+    #[test]
+    fn a_setting_is_taken_only_from_an_agent_that_knows_them_and_stops_nothing() {
+        let dir = std::env::temp_dir().join(format!("mvf-fleet-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let server = Server {
+            dir: dir.clone(),
+            fleet: Mutex::default(),
+            audit: Audit::open(&dir.join("audit.jsonl")).expect("audit"),
+            watched: Watched::default(),
+        };
+        let mut fleet = Fleet::default();
+        let mut device = Device::default();
+        device.reported.insert(
+            "line".into(),
+            Reported {
+                state: "running".into(),
+                version: Some("1.0.0".into()),
+                config_version: 2,
+                ..Reported::default()
+            },
+        );
+        fleet.devices.insert("pc-1".into(), device);
+        let request = json!({"device": "pc-1", "line": "line", "field": "cam.gain",
+                             "value": 3, "basedOn": 2});
+        let set = |fleet: &mut Fleet, request: &Value| {
+            server
+                .set(fleet, "alice", request, 1000)
+                .map_err(|e| e.status)
+        };
+        assert_eq!(set(&mut fleet, &request), Err(422), "an earlier agent");
+        fleet.devices.get_mut("pc-1").expect("pc").features = vec!["set".into()];
+        let mut stale = request.clone();
+        stale["basedOn"] = json!(1);
+        assert_eq!(set(&mut fleet, &stale), Err(409));
+        assert_eq!(set(&mut fleet, &request), Ok(1000));
+        assert_eq!(set(&mut fleet, &request), Err(409), "one at a time");
+
+        let line = &fleet.devices["pc-1"].desired["line"];
+        assert_eq!((line.revision, line.running), (0, true));
+        assert!(status_text(&fleet, 1000).contains("setting pending"));
+        expire(&mut fleet, 1000 + SETTING_TTL * 1000);
+        let line = &fleet.devices["pc-1"].desired["line"];
+        assert!(line.setting.is_none() && line.expired.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
