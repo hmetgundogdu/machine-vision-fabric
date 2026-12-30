@@ -23,7 +23,7 @@ import threading
 import time
 import itertools
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
