@@ -947,15 +947,6 @@ fn run(
         Ok(e) => e,
         Err(e) => return fail(2, format!("events: {e}")),
     };
-    let subscribed = args.project.as_ref().is_some_and(|p| {
-        !p.residents.is_empty() || p.events.iter().any(|t| !t.subscribers.is_empty())
-    });
-    if subscribed && options.pipelined {
-        return fail(
-            2,
-            "events are delivered in serial mode only; run without pipelined mode",
-        );
-    }
     let router = published_events.router();
     if let Some(feed) = &feed {
         feed.watch_events(router.clone());
@@ -996,6 +987,25 @@ fn run(
         Ok(e) => e,
         Err(code) => return code,
     };
+    // A replicated stage is several processes under one node id, and a node has one mailbox.
+    if options.pipelined
+        && let Some(project) = args.project.as_ref()
+        && let Some(node) = engine.graph().nodes.iter().find(|n| {
+            n.parallelism > 1
+                && project.events.iter().any(|t| {
+                    t.subscribers.contains(&n.id)
+                        || t.kind == mvf_events::Kind::Request && t.publishers.contains(&n.id)
+                })
+        })
+    {
+        return fail(
+            2,
+            format!(
+                "node `{}`: a node with `parallelism` cannot subscribe to events or make requests",
+                node.id
+            ),
+        );
+    }
     let steps = match updates.map(|p| load_plan(p, args)).transpose() {
         Ok(s) => s.unwrap_or_default(),
         Err(code) => return code,

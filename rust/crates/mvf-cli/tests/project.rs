@@ -212,19 +212,29 @@ events:
   alarm.reset: { publishers: [panel], subscribers: [gate] }
 "#,
     );
-    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "5"]);
-    assert!(ok, "a crashed subscriber does not stop the line: {text}");
-    let expected: Vec<String> = std::iter::once("setup main".to_string())
-        .chain((1..=5).map(|n| format!("seen {n}")))
-        .collect();
-    assert_eq!(read(&dir, "panel.txt"), expected, "{text}");
-    // Published before `gate` started: the state's latest value reaches it anyway.
-    assert_eq!(read(&dir, "gate.txt"), ["mode auto", "reset 1"], "{text}");
-    assert!(text.contains("no more events are delivered"), "{text}");
-
-    // Pipelined mode does not deliver, and says so.
-    let (ok, text) = mvf(&dir, &["run", "--mode", "pipelined", "--max-cycles", "1"]);
-    assert!(!ok && text.contains("serial mode only"), "{text}");
+    for mode in ["serial", "pipelined"] {
+        for file in ["panel.txt", "gate.txt"] {
+            let _ = std::fs::remove_file(dir.join(file));
+        }
+        let (ok, text) = mvf(&dir, &["run", "--mode", mode, "--max-cycles", "5"]);
+        assert!(ok, "a crashed subscriber does not stop the line: {text}");
+        // The camera may run ahead of the cycles in pipelined mode.
+        let panel = read(&dir, "panel.txt");
+        let expected: Vec<String> = std::iter::once("setup main".to_string())
+            .chain((1..panel.len()).map(|n| format!("seen {n}")))
+            .collect();
+        assert!(
+            panel.len() > 5 && panel == expected,
+            "{mode}: {panel:?} {text}"
+        );
+        // Published before `gate` started: the state's latest value reaches it anyway.
+        assert_eq!(
+            read(&dir, "gate.txt"),
+            ["mode auto", "reset 1"],
+            "{mode}: {text}"
+        );
+        assert!(text.contains("no more events are delivered"), "{text}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -336,20 +346,23 @@ events:
   part.seen: { publishers: [camera], subscribers: [store] }
 "#,
     );
-    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "40"]);
-    assert!(ok, "{text}");
-    let mut got = read(&dir, "asks.txt");
-    got.sort();
-    assert_eq!(
-        got,
-        [
-            "broken EventRefused",
-            "held waiting here would hold the frame",
-            "recipe [('thread', 'M8')]",
-            "sent [('store', 'accepted')]",
-        ],
-        "{text}"
-    );
+    for mode in ["serial", "pipelined"] {
+        let _ = std::fs::remove_file(dir.join("asks.txt"));
+        let (ok, text) = mvf(&dir, &["run", "--mode", mode, "--max-cycles", "40"]);
+        assert!(ok, "{text}");
+        let mut got = read(&dir, "asks.txt");
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "broken EventRefused",
+                "held waiting here would hold the frame",
+                "recipe [('thread', 'M8')]",
+                "sent [('store', 'accepted')]",
+            ],
+            "{text}"
+        );
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

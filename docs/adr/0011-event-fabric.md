@@ -60,7 +60,7 @@ snapshot, and from there in the agent's `status --json` and `/metrics`.
 ## Not in this slice
 
 Commands and direct messages, per-key state, persistence, routing between PCs, C# and C++ APIs,
-pipelined mode and limits on feedback loops.
+subscribing from a replicated node and limits on feedback loops.
 
 ## Next steps
 

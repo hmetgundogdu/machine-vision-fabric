@@ -175,8 +175,10 @@ expired first). The same are on `/metrics` as `mvf_event_published_total`,
 `mvf_event_delivered_total`, `mvf_event_refused_total` and `mvf_event_dropped_total`, with the
 labels `line`, `topic` and `node`.
 
-Limits today: only Python program nodes can subscribe (C# and C++ nodes cannot publish or receive);
-serial mode only; there are no commands to one node, and nothing limits two nodes that keep
+Events work in serial and in pipelined mode; in pipelined mode a node with `parallelism` above 1
+cannot subscribe or make requests.
+
+Limits today: only Python program nodes can subscribe (C# and C++ nodes cannot publish or receive); there are no commands to one node, and nothing limits two nodes that keep
 answering each other with events. Keep safety decisions, such as what the PLC does, on the graph.
 
 ## Flow
