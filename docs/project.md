@@ -96,7 +96,7 @@ def panel(title: str = "line") -> None:
 - `publish` works from anywhere in a node, also from a thread of its own. It never waits.
 - A topic, publisher or payload the project does not allow is refused with a warning. Accepted
   events show in the line's log as `event` lines.
-- A subscriber needs a `@subscribe` handler for the topic, and a handler needs a `subscribers`
+- A subscriber is a program node with a `@subscribe` (C++, C#: `subscribe`) handler for the topic, and a handler needs a `subscribers`
   entry; `mvf check` reports either one that is missing.
 - **A node without ports** (no inputs, no outputs, not a source) takes part in events only. It is
   not in `flow`. Its function runs once, when the node starts, with its config; it has to return,
@@ -178,8 +178,13 @@ labels `line`, `topic` and `node`.
 Events work in serial and in pipelined mode; in pipelined mode a node with `parallelism` above 1
 cannot subscribe or make requests.
 
-Limits today: only Python program nodes can subscribe (C# and C++ nodes cannot publish or receive); there are no commands to one node, and nothing limits two nodes that keep
-answering each other with events. Keep safety decisions, such as what the PLC does, on the graph.
+C++ and C# nodes do the same with their SDKs
+([C++](../src/sdk/cpp/README.md#events), [C#](../src/sdk/dotnet/Mvf.Worker/README.md#events)). The
+SDKs declare what a program handles, for `mvf check`; a program with its own `node.yaml` is checked
+only when it runs.
+
+Limits today: there are no commands to one node, and nothing limits two nodes that keep answering
+each other with events. Keep safety decisions, such as what the PLC does, on the graph.
 
 ## Flow
 

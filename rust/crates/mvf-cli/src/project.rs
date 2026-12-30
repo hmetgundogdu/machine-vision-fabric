@@ -514,16 +514,11 @@ impl Builder<'_> {
             };
             declaration(command).and_then(|d| {
                 self.check_config(id, &d, config);
-                if python {
-                    self.check_handlers(id, &d);
-                }
+                self.check_handlers(id, &d);
                 let runtime = if python { "python-node" } else { "executable" };
                 let mut contract = contract_of(id, &self.file.version, &d, runtime, &entry);
-                let resident = python
-                    && !d.source
-                    && d.inputs.is_empty()
-                    && d.outputs.is_empty()
-                    && self.takes_part(id);
+                let resident =
+                    !d.source && d.inputs.is_empty() && d.outputs.is_empty() && self.takes_part(id);
                 // A contract must have a port; a resident's is parsed with one and then removed.
                 if resident {
                     contract["spec"]["ports"] = json!({
@@ -613,7 +608,8 @@ impl Builder<'_> {
                     &["events", topic, "subscribers"],
                     "events.no-handler",
                     format!(
-                        "node `{id}` subscribes to `{topic}` but has no `@subscribe(\"{topic}\")`"
+                        "node `{id}` subscribes to `{topic}` but has no handler for it: \
+                         `subscribe(\"{topic}\")` in the SDK it is written with"
                     ),
                 );
             }
@@ -957,17 +953,14 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
         python: None,
     };
     let (specs, nodes) = builder.nodes();
-    // A subscriber is a Python program: nothing else can receive yet.
+    // A subscriber is a program: a primitive or a builtin has no handler.
     for (topic, declared) in &parsed.events {
         for id in &declared.subscribers {
-            let python = builder.entries.get(id).is_some_and(|e| e.ends_with(".py"));
-            if parsed.nodes.contains_key(id) && !python {
+            if parsed.nodes.contains_key(id) && !builder.entries.contains_key(id) {
                 builder.report.at(
                     &["events", topic, "subscribers"],
                     "events.subscriber",
-                    format!(
-                        "node `{id}` cannot subscribe: only Python program nodes receive events"
-                    ),
+                    format!("node `{id}` cannot subscribe: only program nodes receive events"),
                 );
             }
         }

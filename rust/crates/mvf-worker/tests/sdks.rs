@@ -15,6 +15,10 @@
 //! is set (CI), in which case it fails.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use mvf_events::{Kind, Limits, Message, Router, Topic};
 
 use mvf_engine::builtins::SyntheticSource;
 use mvf_engine::*;
@@ -60,6 +64,7 @@ impl Sdk {
                 let name = match example {
                     Example::Invert => "mvf_invert_transformer",
                     Example::Mean => "mvf_mean_analyzer",
+                    Example::Events => "mvf_event_node",
                 };
                 let build = build_dir("MVF_CPP_SDK_DIR", "cpp-sdk");
                 vec![
@@ -76,6 +81,11 @@ impl Sdk {
                 build_dir("MVF_DOTNET_SDK_DIR", "dotnet-sdk")
                     .join("MeanAnalyzer")
                     .join(format!("mvf-dotnet-mean{exe}")),
+            ],
+            (Sdk::Dotnet, Example::Events) => vec![
+                build_dir("MVF_DOTNET_SDK_DIR", "dotnet-sdk")
+                    .join("EventNode")
+                    .join(format!("mvf-dotnet-events{exe}")),
             ],
         };
         let found = candidates.into_iter().find(|p| p.is_file());
@@ -97,6 +107,7 @@ impl Sdk {
 enum Example {
     Invert,
     Mean,
+    Events,
 }
 
 /// Writes a contract named `name` next to `binary` and returns its file name.
@@ -113,6 +124,7 @@ fn contract(binary: &Path, name: &str, example: Example) -> String {
             "[ { name: class, channel: data, type: classification }, { name: value, channel: data, type: json } ]",
             "\n  lifecycle: { replacement: stateful, state: { schemaVersion: 1 } }",
         ),
+        Example::Events => unreachable!("it has no ports; see `events_contract`"),
     };
     let file = format!("{name}.yaml");
     std::fs::write(
@@ -133,6 +145,7 @@ fn pipeline(contract: &str, example: Example, frames: u64) -> String {
         Example::Mean => {
             "      - { from: cam.frame, to: n.frame }\n      - { from: n.class, to: sink.class }\n      - { from: n.value, to: sink.json }\n"
         }
+        Example::Events => unreachable!("it is not in a graph"),
     };
     format!(
         "apiVersion: mvf.dev/v1alpha1\nkind: Pipeline\nmetadata: {{ name: sdk }}\nspec:\n  nodes:\n    - {{ id: cam, builtin: synthetic-source, config: {{ width: 8, height: 8, frames: {frames}, arena: true }} }}\n    - {{ id: n, contract: {contract} }}\n    - {{ id: sink, builtin: record }}\n  edges:\n    data:\n{edges}"
@@ -425,4 +438,214 @@ fn every_sdk_answers_in_frames() {
             "{name}: answers in frames"
         );
     }
+}
+
+// ---- events (#21): the C++ and .NET SDKs publish, subscribe, request and answer ----
+
+/// A router with `topics` as `(name, kind, publisher, subscriber)`, and the services of a runtime
+/// that uses it: what a node writes on its event channel reaches the router, as in `mvf run`.
+fn event_services(topics: &[(&str, Kind, &str, &str)]) -> (Arc<Router>, HostServices) {
+    let topics = topics
+        .iter()
+        .map(|(name, kind, publisher, subscriber)| Topic {
+            name: (*name).to_string(),
+            kind: *kind,
+            schema: serde_json::json!({"type": "object"}),
+            publishers: [(*publisher).to_string()].into(),
+            subscribers: [(*subscriber).to_string()].into(),
+            reply: None,
+            overflow: Default::default(),
+        })
+        .collect();
+    let router = Arc::new(Router::new(topics, Limits::default()).expect("topics"));
+    let routed = Arc::clone(&router);
+    let services = HostServices {
+        events: Some(Arc::clone(&router)),
+        logs: Logs::streaming(move |line| {
+            if line.level == "event" {
+                let generation = line.generation as u32;
+                let _ = routed.take_line(&line.node, generation, &line.message);
+            }
+        }),
+        ..HostServices::default()
+    };
+    (router, services)
+}
+
+fn next(router: &Router, topic: &str, services: &HostServices) -> Message {
+    let message = router.receive("host", 1, Duration::from_secs(20));
+    let message = message.unwrap_or_else(|| panic!("no `{topic}`: {:?}", services.logs.events()));
+    assert_eq!(message.topic, topic, "{:?}", services.logs.events());
+    message
+}
+
+fn node_publishes_subscribes_asks_and_answers(sdk: Sdk, name: &str) {
+    let Some(binary) = sdk.module(Example::Events) else {
+        return;
+    };
+    let entry = binary.file_name().and_then(|n| n.to_str()).expect("name");
+    let declared = std::process::Command::new(&binary)
+        .env("MVF_DESCRIBE", "1")
+        .output()
+        .expect("describe");
+    let declared: serde_json::Value = serde_json::from_slice(&declared.stdout).expect("JSON");
+    assert_eq!(
+        declared["subscribes"],
+        serde_json::json!(["part.seen", "recipe.get"])
+    );
+    assert_eq!(declared["inputs"], serde_json::json!([]));
+
+    let mut contract = mvf_contract::parse_contract(&format!(
+        "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: sdk.events, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: none, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry} }} ]\n  isolation: {{ minimum: process }}\n"
+    ))
+    .expect("contract");
+    contract.spec.ports.inputs.clear();
+    let (router, services) = event_services(&[
+        ("node.up", Kind::Event, "n", "host"),
+        ("node.configured", Kind::Event, "n", "host"),
+        ("recipe.get", Kind::Request, "host", "n"),
+        ("part.seen", Kind::Event, "host", "n"),
+        ("host.ask", Kind::Request, "n", "host"),
+        ("part.echo", Kind::Event, "n", "host"),
+        ("part.done", Kind::Event, "n", "host"),
+    ]);
+    router.attach("host", 1);
+    let registry = default_backends().with(WorkerBackend::from_env());
+    let file = binary.parent().expect("dir").join("events.yaml");
+    let (mut handle, _) = registry
+        .instantiate(&InstantiateRequest {
+            node_id: "n",
+            contract: &contract,
+            origin: &mvf_graph::ContractOrigin::File(file.display().to_string()),
+            config: serde_json::json!({"recipe": "m"})
+                .as_object()
+                .expect("config"),
+            generation: 1,
+            services: &services,
+            storage: &[],
+            target: mvf_contract::Target::Cpu,
+        })
+        .expect("instantiate");
+    let cancel = CancellationToken::new();
+    let context = LifecycleContext {
+        node_id: "n",
+        generation: 1,
+        budget: Duration::from_secs(30),
+        cancel: &cancel,
+    };
+    handle.start(&context).expect("start");
+
+    let up = next(&router, "node.up", &services);
+    assert_eq!(up.payload["sdk"], name);
+    let configured = next(&router, "node.configured", &services);
+    assert_eq!(configured.payload["recipe"], "m");
+
+    let ask = |id, recipe: &str| {
+        let payload = serde_json::json!({"name": recipe});
+        router
+            .request(
+                "host",
+                1,
+                "recipe.get",
+                payload,
+                Duration::from_secs(20),
+                id,
+            )
+            .expect("asked");
+        let reply = router.receive_reply("host", 1, Duration::from_secs(20));
+        let reply = reply.unwrap_or_else(|| panic!("{:?}", services.logs.events()));
+        assert_eq!(reply.id, id);
+        reply.body
+    };
+    assert_eq!(ask(1, "m")["payload"]["thread"], "M8");
+    let refused = ask(2, "none");
+    assert_eq!(refused["ok"], false);
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no such recipe")),
+        "{refused}"
+    );
+
+    // From a handler, the node asks and waits, then hears that its mail was accepted.
+    for (n, answer) in [(3, Ok("yes")), (4, Err("not now"))] {
+        router
+            .publish(
+                "host",
+                1,
+                "part.seen",
+                None,
+                serde_json::json!({"n": n}),
+                None,
+            )
+            .expect("published");
+        let asked = next(&router, "host.ask", &services);
+        let number = asked.request.expect("a request");
+        router
+            .respond(
+                "host",
+                1,
+                number,
+                answer.map(serde_json::Value::from).map_err(str::to_string),
+            )
+            .expect("answered");
+        let echo = next(&router, "part.echo", &services);
+        assert_eq!(echo.payload["n"], n);
+        match answer {
+            Ok(value) => assert_eq!(echo.payload["answer"], value),
+            Err(why) => assert_eq!(echo.payload["refused"], why),
+        }
+        let done = next(&router, "part.done", &services);
+        assert_eq!(
+            done.payload["taken"]["host"], "accepted",
+            "{:?}",
+            done.payload
+        );
+    }
+    handle.stop(&context);
+}
+
+/// A graph node with topics is read by a thread of its own: its frames still come out right.
+fn frames_pass_while_the_node_takes_part_in_events(sdk: Sdk) {
+    let Some(binary) = sdk.module(Example::Invert) else {
+        return;
+    };
+    let dir = binary.parent().expect("dir").to_path_buf();
+    let file = contract(&binary, &format!("{sdk:?}-invert-events"), Example::Invert);
+    let (_, services) = event_services(&[("node.up", Kind::Event, "n", "host")]);
+    let report = engine(&pipeline(&file, Example::Invert, FRAMES), &dir, &services)
+        .run(&RunOptions::default(), &mut NullObserver);
+    assert_eq!(
+        report.end,
+        EndReason::SourceExhausted { node: "cam".into() },
+        "{sdk:?}: {:?}",
+        services.logs.events()
+    );
+    let frames = services
+        .recorder
+        .records()
+        .into_iter()
+        .filter(|r| matches!(r.value, RecordedValue::Frame { .. }))
+        .count();
+    assert_eq!(frames as u64, FRAMES);
+}
+
+#[test]
+fn cpp_node_publishes_subscribes_asks_and_answers() {
+    node_publishes_subscribes_asks_and_answers(Sdk::Cpp, "cpp");
+}
+
+#[test]
+fn dotnet_node_publishes_subscribes_asks_and_answers() {
+    node_publishes_subscribes_asks_and_answers(Sdk::Dotnet, "dotnet");
+}
+
+#[test]
+fn cpp_frames_pass_while_the_node_takes_part_in_events() {
+    frames_pass_while_the_node_takes_part_in_events(Sdk::Cpp);
+}
+
+#[test]
+fn dotnet_frames_pass_while_the_node_takes_part_in_events() {
+    frames_pass_while_the_node_takes_part_in_events(Sdk::Dotnet);
 }

@@ -1,6 +1,6 @@
 # ADR-0011: a typed event fabric beside the graph
 
-- **Status:** Accepted for one PC; delivery to Python nodes
+- **Status:** Accepted for one PC; delivery to Python, C++ and C# nodes
 - **Date:** 2026-12-22
 - **Issue:** [#21](https://github.com/hmetgundogdu/machine-vision-fabric/issues/21)
 
@@ -59,12 +59,10 @@ snapshot, and from there in the agent's `status --json` and `/metrics`.
 
 ## Not in this slice
 
-Commands and direct messages, per-key state, persistence, routing between PCs, C# and C++ APIs,
-subscribing from a replicated node and limits on feedback loops.
+Commands and direct messages, per-key state, persistence, routing between PCs, subscribing from a replicated node and limits on feedback loops.
 
 ## Next steps
 
 1. A simulated camera, inspect, PLC line with a UI node; measurements against the graph-only
    baseline.
-2. C# and C++ parity.
-3. Show nodes without ports in the node list.
+2. Show nodes without ports in the node list.

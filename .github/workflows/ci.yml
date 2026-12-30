@@ -91,6 +91,7 @@ jobs:
         run: |
           dotnet publish ../src/sdk/dotnet/examples/InvertTransformer -c Release -o target/dotnet-sdk/InvertTransformer --nologo
           dotnet publish ../src/sdk/dotnet/examples/MeanAnalyzer -c Release -o target/dotnet-sdk/MeanAnalyzer --nologo
+          dotnet publish ../src/sdk/dotnet/examples/EventNode -c Release -o target/dotnet-sdk/EventNode --nologo
       - run: cargo test --workspace --locked --no-fail-fast
         env:
           MVF_REQUIRE_CPP: "1"

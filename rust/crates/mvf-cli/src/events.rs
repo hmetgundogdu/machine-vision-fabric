@@ -4,12 +4,9 @@
 //! mailbox (the worker backend delivers it) and becomes an `event` log line.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use mvf_engine::LogEvent;
-use mvf_events::{Admission, Limits, Router, Topic};
-use serde_json::{Value, json};
-
+use mvf_events::{Limits, Router, Topic};
 #[derive(Debug)]
 pub struct Events {
     router: Arc<Router>,
@@ -35,7 +32,7 @@ impl Events {
             return line;
         }
         let generation = u32::try_from(line.generation).unwrap_or(u32::MAX);
-        match self.handle(&line.node, generation, &line.message) {
+        match self.router.take_line(&line.node, generation, &line.message) {
             Ok((message, full)) if full.is_empty() => line.message = message,
             // Overflow is never silent: the publisher's log says who missed it.
             Ok((message, full)) => {
@@ -49,93 +46,15 @@ impl Events {
         }
         line
     }
-
-    fn handle(
-        &self,
-        node: &str,
-        generation: u32,
-        message: &str,
-    ) -> Result<(String, Vec<String>), String> {
-        let mut sent: Value =
-            serde_json::from_str(message).map_err(|_| "an event that is not JSON")?;
-        let payload = sent["payload"].take();
-        if let Some(number) = sent["respond"].as_u64() {
-            let answer = match sent["error"].as_str() {
-                Some(why) => Err(why.to_string()),
-                None => Ok(payload),
-            };
-            let text = match &answer {
-                Ok(value) => format!("reply {value}"),
-                Err(why) => format!("reply failed: {why}"),
-            };
-            return match self.router.respond(node, generation, number, answer) {
-                Ok(()) => Ok((text, Vec::new())),
-                Err(refused) => Err(format!("reply refused: {refused:?}")),
-            };
-        }
-        let topic = sent["topic"].as_str().ok_or("an event without a topic")?;
-        let refused = |refused| format!("event `{topic}` refused: {refused:?}");
-        if let Some(id) = sent["request"].as_u64() {
-            let timeout = sent["timeoutMs"].as_u64().unwrap_or(1000).clamp(1, 600_000);
-            let timeout = Duration::from_millis(timeout);
-            let text = format!("{topic}? {payload}");
-            return match self
-                .router
-                .request(node, generation, topic, payload, timeout, id)
-            {
-                Ok(()) => Ok((text, Vec::new())),
-                Err(why) => {
-                    let message = refused(why);
-                    let body = json!({"ok": false, "error": message});
-                    self.router.reply(node, generation, id, body);
-                    Err(message)
-                }
-            };
-        }
-        let ack = sent["ack"].as_u64();
-        let text = format!("{topic} {payload}");
-        match self
-            .router
-            .publish(node, generation, topic, None, payload, None)
-        {
-            Ok(outcomes) => {
-                if let Some(id) = ack {
-                    let outcomes: serde_json::Map<String, Value> = outcomes
-                        .iter()
-                        .map(|(subscriber, admission)| {
-                            let admission = match admission {
-                                Admission::Accepted => "accepted",
-                                Admission::Full => "full",
-                                Admission::Unavailable => "unavailable",
-                            };
-                            (subscriber.clone(), admission.into())
-                        })
-                        .collect();
-                    let body = json!({"ok": true, "outcomes": outcomes});
-                    self.router.reply(node, generation, id, body);
-                }
-                let full = outcomes
-                    .into_iter()
-                    .filter_map(|(subscriber, a)| (a == Admission::Full).then_some(subscriber))
-                    .collect();
-                Ok((text, full))
-            }
-            Err(why) => {
-                let message = refused(why);
-                if let Some(id) = ack {
-                    let body = json!({"ok": false, "error": message});
-                    self.router.reply(node, generation, id, body);
-                }
-                Err(message)
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
     use mvf_events::{Kind, Overflow};
+    use serde_json::json;
 
     fn line(node: &str, message: &str) -> LogEvent {
         LogEvent {

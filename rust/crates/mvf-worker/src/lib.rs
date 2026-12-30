@@ -805,7 +805,7 @@ impl WorkerNode {
                 &self.node_id,
                 self.generation,
                 "warn",
-                "it subscribes but has no event handler (Python `subscribe`); nothing is delivered",
+                "it subscribes but has no event handler (`subscribe` in its SDK); nothing is delivered",
             );
             return;
         }

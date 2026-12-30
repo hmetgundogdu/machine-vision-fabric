@@ -122,4 +122,10 @@ public sealed class ModuleHooks
 
     /// <summary>Rehydrates state captured earlier (usually after a restart).</summary>
     public Action<Payload>? OnRestore { get; init; }
+
+    /// <summary>
+    /// The node's <c>config</c> from mvf.yaml: once before the first frame, and again when an
+    /// operator edits a bound field. Without it a node that is given config does not start.
+    /// </summary>
+    public Action<System.Text.Json.Nodes.JsonNode?>? OnConfigure { get; init; }
 }

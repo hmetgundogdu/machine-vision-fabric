@@ -13,6 +13,7 @@ internal enum RequestType
     Restore,
     Shutdown,
     Invalid,
+    Configure,
 }
 
 /// <summary>A request from the engine, whichever protocol carried it.</summary>
@@ -25,6 +26,7 @@ internal sealed class Request
     public long Capacity;
     public readonly FrameMeta Meta = new();
     public string Problem = "";
+    public string Body = ""; // configure: the config
 }
 
 internal enum FrameOutcome
@@ -56,9 +58,15 @@ internal sealed class ProtocolException(string message) : Exception(message);
 
 internal interface IWire
 {
-    void Hello(string moduleId, string capability, bool ready);
+    void Hello(string moduleId, string capability, bool ready, IReadOnlyList<string> features);
+    void Configured(Request request);
     void Ready(string moduleId);
+    /// <summary>
+    /// Reads until a request or a delivery. A delivery (<see cref="Delivered"/> is then set) leaves
+    /// <paramref name="request"/> alone: the module may still be working on it.
+    /// </summary>
     bool Next(Request request);
+    string? Delivered { get; }
     void Result(Request request, Reply reply);
     void Error(Request request, string message);
     void State(Request request, bool empty);
@@ -76,8 +84,10 @@ internal sealed class V2Wire : IWire
     private const int Header = 24;
     private const uint MaxBody = 1u << 20;
     private const ulong None = ulong.MaxValue;
-    private const byte KHello = 1, KReady = 2, KExecute = 3, KResult = 4, KError = 5, KCheckpoint = 8,
-        KState = 9, KRestore = 10, KRestored = 11, KPing = 12, KPong = 13, KShutdown = 15;
+    private const byte KHello = 1, KReady = 2, KExecute = 3, KResult = 4, KError = 5, KConfigure = 6,
+        KConfigured = 7, KCheckpoint = 8,
+        KState = 9, KRestore = 10, KRestored = 11, KPing = 12, KPong = 13, KShutdown = 15,
+        KDeliver = 16;
 
     private readonly Stream _in;
     private readonly Stream _out;
@@ -88,6 +98,7 @@ internal sealed class V2Wire : IWire
     private int _start;
     private int _end;
     private byte[] _tx = new byte[256];
+    private readonly Lock _frames = new();
     private readonly ArrayBufferWriter<byte> _json = new(256);
     private readonly Utf8JsonWriter _writer;
     private byte[] _camera = [];
@@ -101,7 +112,7 @@ internal sealed class V2Wire : IWire
         _writer = new Utf8JsonWriter(_json);
     }
 
-    public void Hello(string moduleId, string capability, bool ready)
+    public void Hello(string moduleId, string capability, bool ready, IReadOnlyList<string> features)
     {
         var hello = new JsonObject
         {
@@ -116,14 +127,22 @@ internal sealed class V2Wire : IWire
             hello["ready"] = false;
         }
 
+        if (features.Count > 0)
+        {
+            hello["features"] = new JsonArray(features.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray());
+        }
+
         Frame(KHello, 0, Encoding.UTF8.GetBytes(hello.ToJsonString()));
     }
 
     public void Ready(string moduleId) =>
         Frame(KReady, 0, Encoding.UTF8.GetBytes(new JsonObject { ["type"] = "ready", ["moduleId"] = moduleId }.ToJsonString()));
 
+    public string? Delivered { get; private set; }
+
     public bool Next(Request request)
     {
+        Delivered = null;
         while (true)
         {
             if (!Need(Header))
@@ -154,6 +173,18 @@ internal sealed class V2Wire : IWire
             var body = _buf.AsSpan(_start + Header, (int)length);
             _start += Header + (int)length;
             _generation = generation;
+            if (kind == KDeliver)
+            {
+                Delivered = Encoding.UTF8.GetString(body);
+                return true;
+            }
+
+            if (kind == KPing)
+            {
+                Frame(KPong, id, []);
+                continue;
+            }
+
             request.Rid = id;
             request.Input = -1;
             request.Out = -1;
@@ -183,16 +214,16 @@ internal sealed class V2Wire : IWire
                     request.Type = RequestType.Restore;
                     request.Input = (long)BinaryPrimitives.ReadUInt64LittleEndian(body);
                     return true;
-                case KPing:
-                    Frame(KPong, id, []);
-                    continue;
+                case KConfigure:
+                    request.Type = RequestType.Configure;
+                    request.Body = Encoding.UTF8.GetString(body);
+                    return true;
                 case KShutdown:
                     request.Type = RequestType.Shutdown;
                     return true;
                 default:
                     // cancel: this loop is single-threaded, so a cancel arrives after its request
-                    // finished; the engine's deadline bounds a slow request. configure: never sent,
-                    // this SDK does not advertise the feature.
+                    // finished; the engine's deadline bounds a slow request.
                     continue;
             }
         }
@@ -247,13 +278,18 @@ internal sealed class V2Wire : IWire
 
     public void State(Request request, bool empty) => Frame(KState, request.Rid, [], flags: (ushort)(empty ? 1 : 0));
 
+    public void Configured(Request request) => Frame(KConfigured, request.Rid, []);
+
     public void Restored(Request request) => Frame(KRestored, request.Rid, []);
 
     public void Log(string level, string message)
     {
         var line = new JsonObject { ["level"] = level, ["message"] = message }.ToJsonString() + "\n";
-        _err.Write(Encoding.UTF8.GetBytes(line));
-        _err.Flush();
+        lock (_err) // whole lines, from any thread
+        {
+            _err.Write(Encoding.UTF8.GetBytes(line));
+            _err.Flush();
+        }
     }
 
     private static void WriteNullable(Utf8JsonWriter w, string name, double? v)
@@ -360,6 +396,14 @@ internal sealed class V2Wire : IWire
 
     private void Frame(byte kind, ulong id, ReadOnlySpan<byte> body, ReadOnlySpan<byte> tail = default,
         ushort flags = 0)
+    {
+        lock (_frames) // the reader answers a ping while the module writes a result
+        {
+            Write(kind, id, body, tail, flags);
+        }
+    }
+
+    private void Write(byte kind, ulong id, ReadOnlySpan<byte> body, ReadOnlySpan<byte> tail, ushort flags)
     {
         var total = Header + body.Length + tail.Length;
         if (_tx.Length < total)

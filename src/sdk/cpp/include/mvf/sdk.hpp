@@ -20,11 +20,16 @@
 #ifndef MVF_SDK_HPP
 #define MVF_SDK_HPP
 
+#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -123,6 +128,9 @@ struct ModuleHooks {
     std::function<std::optional<Output>()> on_checkpoint;
     // Rehydrate state captured earlier (usually after a restart).
     std::function<void(const Payload&)> on_restore;
+    // The node's `config` from mvf.yaml: once before the first frame, and again when an operator
+    // edits a bound field. Without this hook a node that is given config does not start.
+    std::function<void(const json&)> on_configure;
 };
 
 // Emit a diagnostic log line to the engine: under protocol v2 a JSON line on stderr, under v1 a
@@ -131,6 +139,67 @@ struct ModuleHooks {
 // plane. Safe to call from classify/transform/on_start: the loop is single-threaded, so the line is
 // ordered and never collides with a result. level is "debug"/"info"/"warn"/"error".
 void log(const std::string& message, const std::string& level = "info");
+
+// ---- events (docs/project.md, "Events") ----
+
+// The host refused what was published or asked, or the node asked could not answer.
+struct EventRefused : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+// No answer came in time.
+struct EventTimeout : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// An answer that is still on its way (see request() and publish_confirmed()).
+class Pending {
+public:
+    struct State;
+    explicit Pending(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    // Whether result() would return (or throw) without waiting.
+    bool done() const;
+    // Waits for the answer, at most until the timeout it was made with. Throws EventTimeout or
+    // EventRefused. It never holds a frame: inside classify/transform/analyze it throws
+    // std::logic_error unless done() is already true.
+    json result() const;
+
+private:
+    std::shared_ptr<State> state_;
+};
+
+// Publish an event or a new state value on a topic the project declares. Call it from anywhere in
+// the node; it never waits for whoever reads. Payloads up to 4 KiB.
+void publish(const std::string& topic, const json& payload);
+// The same, with an answer: {"<subscriber>": "accepted" | "full" | "unavailable"}.
+Pending publish_confirmed(const std::string& topic, const json& payload,
+                          std::chrono::milliseconds timeout = std::chrono::seconds(1));
+// Ask the one subscriber of a `request` topic. Returns at once.
+Pending request(const std::string& topic, const json& payload,
+                std::chrono::milliseconds timeout = std::chrono::seconds(1));
+
+using EventHandler = std::function<json(const json& payload)>;
+void subscribe_handler(const std::string& topic, EventHandler handler);
+
+// Register the handler of a topic the project lists this node under, before run_*(). Handlers run
+// one at a time on a thread of their own, beside the module's callbacks. For a `request` topic
+// what the handler returns is the answer, and what it throws reaches the one who asked.
+template <typename F>
+void subscribe(const std::string& topic, F handler) {
+    if constexpr (std::is_void_v<std::invoke_result_t<F, const json&>>) {
+        subscribe_handler(topic, [handler](const json& payload) mutable {
+            handler(payload);
+            return json(nullptr);
+        });
+    } else {
+        subscribe_handler(topic, [handler](const json& payload) mutable {
+            return json(handler(payload));
+        });
+    }
+}
+
+// Run a node without ports: it takes part in events only. `hooks.on_start` runs once, after the
+// connection is up; it has to return, so start a thread for polling.
+int run_events(const std::string& module_id, ModuleHooks hooks = {});
 
 // Run the stdio loop for a classifier module. Blocks until the engine shuts the module down.
 int run_classifier(const std::string& module_id, ClassifyFn classify, ModuleHooks hooks = {});

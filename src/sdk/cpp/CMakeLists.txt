@@ -38,7 +38,8 @@ add_library(mvf::sdk ALIAS mvf_sdk)
 target_include_directories(mvf_sdk PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(mvf_sdk PUBLIC nlohmann_json::nlohmann_json)
+find_package(Threads REQUIRED)
+target_link_libraries(mvf_sdk PUBLIC nlohmann_json::nlohmann_json PRIVATE Threads::Threads)
 
 set_target_properties(mvf_sdk PROPERTIES
   OUTPUT_NAME mvf_sdk
@@ -55,6 +56,8 @@ if(MVF_SDK_BUILD_EXAMPLES)
   target_link_libraries(mvf_invert_transformer PRIVATE mvf_sdk)
   add_executable(mvf_mean_analyzer examples/mean_analyzer.cpp)
   target_link_libraries(mvf_mean_analyzer PRIVATE mvf_sdk)
+  add_executable(mvf_event_node examples/event_node.cpp)
+  target_link_libraries(mvf_event_node PRIVATE mvf_sdk)
 endif()
 
 include(GNUInstallDirs)

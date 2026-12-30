@@ -5,6 +5,7 @@
   </Folder>
   <Folder Name="/src/sdk/examples/">
     <Project Path="src/sdk/dotnet/examples/InvertTransformer/InvertTransformer.csproj" />
+    <Project Path="src/sdk/dotnet/examples/EventNode/EventNode.csproj" />
     <Project Path="src/sdk/dotnet/examples/MeanAnalyzer/MeanAnalyzer.csproj" />
   </Folder>
 </Solution>

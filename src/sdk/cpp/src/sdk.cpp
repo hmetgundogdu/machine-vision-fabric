@@ -7,14 +7,20 @@
 #include "mvf/sdk.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 
 #if defined(_WIN32)
 #  ifndef NOMINMAX
@@ -31,6 +37,15 @@
 #endif
 
 namespace mvf {
+
+struct Pending::State {
+    std::mutex mutex;
+    std::condition_variable answered;
+    bool done = false;
+    json answer;
+    std::chrono::steady_clock::time_point deadline;
+    uint64_t number = 0;
+};
 
 size_t element_size(ElementType type) {
     switch (type) {
@@ -192,7 +207,7 @@ void write_descriptor(uint8_t* base, int64_t offset, const Output& out, int64_t 
 
 // A request from the engine.
 struct Request {
-    enum class Type { Execute, Checkpoint, Restore, Shutdown, Invalid };
+    enum class Type { Execute, Checkpoint, Restore, Shutdown, Invalid, Deliver, Configure };
     Type type = Type::Invalid;
     uint64_t rid = 0;     // v2: the correlation id
     int64_t input = -1;   // execute: the input slot; restore: the state slot (-1 = none)
@@ -200,6 +215,7 @@ struct Request {
     int64_t capacity = 0;
     const json* meta = nullptr; // execute: the frame metadata handed to the module
     std::string problem;  // Invalid: why
+    std::string body;     // Deliver: a message or an answer; Configure: the config
 };
 
 // A result.
@@ -226,7 +242,8 @@ struct ProtocolError : std::runtime_error {
 class Wire {
 public:
     virtual ~Wire() = default;
-    virtual void hello(const std::string& module_id, const char* capability, bool ready) = 0;
+    virtual void hello(const std::string& module_id, const char* capability, bool ready,
+                       const json& features) = 0;
     virtual void ready(const std::string& module_id) = 0;
     // The next request; false at the end of the stream.
     virtual bool next(Request& req) = 0;
@@ -234,6 +251,7 @@ public:
     virtual void error(const Request& req, const std::string& message) = 0;
     virtual void state(const Request& req, bool empty) = 0;
     virtual void restored(const Request& req) = 0;
+    virtual void configured(const Request& req) = 0;
     virtual void log(const std::string& level, const std::string& message) = 0;
 };
 
@@ -254,10 +272,12 @@ public:
         protect();
     }
 
-    void hello(const std::string& module_id, const char* capability, bool ready) override {
+    void hello(const std::string& module_id, const char* capability, bool ready,
+               const json& features) override {
         json h = {{"type", "hello"}, {"protocol", 2}, {"moduleId", module_id},
                   {"capability", capability}, {"session", session_}};
         if (!ready) h["ready"] = false;
+        if (!features.empty()) h["features"] = features;
         send_json(kHello, 0, h);
     }
 
@@ -303,6 +323,14 @@ public:
                     req.type = Request::Type::Restore;
                     req.input = static_cast<int64_t>(read_scalar<uint64_t>(b));
                     return true;
+                case kConfigure:
+                    req.type = Request::Type::Configure;
+                    req.body.assign(reinterpret_cast<const char*>(b), length);
+                    return true;
+                case kDeliver:
+                    req.type = Request::Type::Deliver;
+                    req.body.assign(reinterpret_cast<const char*>(b), length);
+                    return true;
                 case kPing:
                     frame(kPong, id, nullptr, 0);
                     continue;
@@ -311,8 +339,7 @@ public:
                     return true;
                 default:
                     // cancel: this loop is single-threaded, so a cancel arrives after its request
-                    // finished; the engine's deadline bounds a slow request. configure: never sent,
-                    // this SDK does not advertise the feature.
+                    // finished; the engine's deadline bounds a slow request.
                     continue;
             }
         }
@@ -348,12 +375,17 @@ public:
         frame(kState, req.rid, nullptr, 0, empty ? 1 : 0);
     }
 
+    void configured(const Request& req) override {
+        frame(kConfigured, req.rid, nullptr, 0);
+    }
+
     void restored(const Request& req) override {
         frame(kRestored, req.rid, nullptr, 0);
     }
 
     void log(const std::string& level, const std::string& message) override {
         const std::string line = json{{"level", level}, {"message", message}}.dump() + "\n";
+        std::lock_guard<std::mutex> lock(log_mutex_); // whole lines, from any thread
         write_all(2, line.data(), line.size());
     }
 
@@ -362,8 +394,10 @@ private:
     static constexpr uint32_t kMaxBody = 1u << 20;
     static constexpr uint64_t kNone = ~uint64_t{0};
     enum : uint8_t {
-        kHello = 1, kReady = 2, kExecute = 3, kResult = 4, kError = 5, kCheckpoint = 8,
+        kHello = 1, kReady = 2, kExecute = 3, kResult = 4, kError = 5, kConfigure = 6,
+        kConfigured = 7, kCheckpoint = 8,
         kState = 9, kRestore = 10, kRestored = 11, kPing = 12, kPong = 13, kShutdown = 15,
+        kDeliver = 16,
     };
 
     // Moves the protocol onto private descriptors and fd 1 onto stderr.
@@ -484,6 +518,7 @@ private:
     }
 
     void frame(uint8_t kind, uint64_t id, const void* body, size_t length, uint16_t flags = 0) {
+        std::lock_guard<std::mutex> lock(tx_mutex_);
         tx_.resize(kHeader + length);
         uint8_t* h = tx_.data();
         h[0] = 'M';
@@ -504,6 +539,8 @@ private:
         frame(kind, id, text.data(), text.size());
     }
 
+    std::mutex tx_mutex_;
+    std::mutex log_mutex_;
     int in_ = -1;
     int out_ = -1;
     uint32_t generation_ = 1;
@@ -519,9 +556,182 @@ private:
 };
 
 // The control channel, taken over from stdio on first use.
+// Never destroyed: the event threads may still use it while the process ends.
 Wire& wire() {
-    static std::unique_ptr<Wire> w = std::make_unique<V2>();
+    static Wire* w = new V2();
     return *w;
+}
+
+// ---- events ----
+
+struct Events {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::map<std::string, EventHandler> handlers;
+    std::map<uint64_t, std::shared_ptr<Pending::State>> pending;
+    uint64_t numbers = 0;
+    std::deque<Request> requests; // the engine's, once a thread of its own reads the channel
+    std::deque<json> mail;
+    bool started = false;
+};
+
+// Never destroyed, for the same reason as the wire.
+Events& events() {
+    static Events* e = new Events();
+    return *e;
+}
+
+thread_local bool in_frame = false;
+
+// Whether the host answers what this node publishes (it says so when the node has topics).
+bool events_host() {
+    const char* asked = std::getenv("MVF_EVENTS");
+    return asked != nullptr && std::string_view(asked) == "1";
+}
+
+bool takes_part() {
+    std::lock_guard<std::mutex> lock(events().mutex);
+    return !events().handlers.empty() || events_host();
+}
+
+void say(const json& message) {
+    const std::string text = message.dump();
+    if (text.size() > 4096) throw std::invalid_argument("an event payload is at most 4 KiB");
+    wire().log("event", text);
+}
+
+void answered(const json& msg) {
+    std::shared_ptr<Pending::State> state;
+    {
+        std::lock_guard<std::mutex> lock(events().mutex);
+        const auto found = events().pending.find(msg.value("reply", uint64_t{0}));
+        if (found == events().pending.end()) return;
+        state = found->second;
+        events().pending.erase(found);
+    }
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->answer = msg;
+        state->done = true;
+    }
+    state->answered.notify_all();
+}
+
+void respond(uint64_t number, json answer) {
+    answer["respond"] = number;
+    if (answer.dump().size() > 4096)
+        answer = {{"respond", number}, {"error", "the answer is over 4 KiB"}};
+    say(answer);
+}
+
+void handle_mail() {
+    Events& e = events();
+    for (;;) {
+        json msg;
+        EventHandler handler;
+        std::string topic;
+        {
+            std::unique_lock<std::mutex> lock(e.mutex);
+            e.changed.wait(lock, [&] { return !e.mail.empty(); });
+            msg = std::move(e.mail.front());
+            e.mail.pop_front();
+            topic = msg.value("topic", std::string());
+            const auto found = e.handlers.find(topic);
+            if (found != e.handlers.end()) handler = found->second;
+        }
+        const bool asked = msg.contains("request");
+        std::string failed;
+        try {
+            if (!handler) {
+                wire().log("warn", "no handler for topic `" + topic + "`");
+            } else {
+                json value = handler(msg["payload"]);
+                if (asked) respond(msg["request"].get<uint64_t>(), {{"payload", std::move(value)}});
+            }
+        } catch (const std::exception& exc) {
+            failed = exc.what();
+        } catch (...) {
+            failed = "unknown exception";
+        }
+        if (!failed.empty()) {
+            wire().log("error", "handler of `" + topic + "` failed: " + failed);
+            if (asked)
+                respond(msg["request"].get<uint64_t>(), {{"error", failed.substr(0, 500)}});
+        }
+        wire().log("event-done", "");
+    }
+}
+
+// Reads the channel on a thread of its own, so that mail and answers arrive also while a request
+// of the engine is being handled.
+void read_channel() {
+    Events& e = events();
+    Request req;
+    bool open = true;
+    while (open) {
+        try {
+            open = wire().next(req);
+        } catch (const std::exception& exc) {
+            wire().log("error", exc.what());
+            open = false;
+        }
+        if (open && req.type == Request::Type::Deliver) {
+            const json msg = json::parse(req.body, nullptr, false);
+            if (msg.is_discarded()) continue;
+            if (msg.contains("reply")) {
+                answered(msg);
+                continue;
+            }
+            std::lock_guard<std::mutex> lock(e.mutex);
+            e.mail.push_back(msg);
+        } else {
+            if (!open) req.type = Request::Type::Shutdown;
+            else open = req.type != Request::Type::Shutdown;
+            std::lock_guard<std::mutex> lock(e.mutex);
+            e.requests.push_back(req);
+        }
+        e.changed.notify_all();
+    }
+}
+
+void start_mailroom() {
+    if (!takes_part()) return;
+    {
+        std::lock_guard<std::mutex> lock(events().mutex);
+        if (events().started) return;
+        events().started = true;
+    }
+    std::thread(read_channel).detach();
+    std::thread(handle_mail).detach();
+}
+
+bool next_request(Request& req) {
+    Events& e = events();
+    {
+        std::unique_lock<std::mutex> lock(e.mutex);
+        if (e.started) {
+            e.changed.wait(lock, [&] { return !e.requests.empty(); });
+            req = std::move(e.requests.front());
+            e.requests.pop_front();
+            return true;
+        }
+    }
+    return wire().next(req);
+}
+
+std::shared_ptr<Pending::State> expect(std::chrono::milliseconds timeout) {
+    if (!events_host())
+        throw EventRefused("this `mvf` does not answer events: it needs a newer version");
+    auto state = std::make_shared<Pending::State>();
+    const auto now = std::chrono::steady_clock::now();
+    state->deadline = now + timeout;
+    Events& e = events();
+    std::lock_guard<std::mutex> lock(e.mutex);
+    state->number = ++e.numbers;
+    for (auto it = e.pending.begin(); it != e.pending.end();)
+        it = it->second->deadline < now ? e.pending.erase(it) : std::next(it);
+    e.pending[state->number] = state;
+    return state;
 }
 
 Payload read_input(uint8_t* base, int64_t offset) {
@@ -557,6 +767,7 @@ int serve(const std::string& module_id, const char* capability, bool writable,
         std::cerr << "MVF_ARENA_PATH is not set — the shared-memory data plane is required.\n";
         return 1;
     }
+    // The event threads are detached and end with the process.
     Arena arena;
     if (!arena.open(path, writable)) {
         std::cerr << "failed to map arena at " << path << "\n";
@@ -565,24 +776,45 @@ int serve(const std::string& module_id, const char* capability, bool writable,
     uint8_t* base = arena.base();
     Wire& w = wire();
 
+    const bool mail = takes_part();
+    json features = json::array();
+    if (mail) features.push_back("events");
+    if (hooks.on_configure) features.push_back("configure");
     if (hooks.on_start) {
-        w.hello(module_id, capability, /*ready=*/false);
+        w.hello(module_id, capability, /*ready=*/false, features);
+        start_mailroom(); // warmup may publish and ask
         hooks.on_start();
         w.ready(module_id);
     } else {
-        w.hello(module_id, capability, /*ready=*/true);
+        w.hello(module_id, capability, /*ready=*/true, features);
+        start_mailroom();
     }
 
     Request req;
     Reply reply;
     try {
-        while (w.next(req)) {
+        while (next_request(req)) {
             if (req.type == Request::Type::Shutdown) break;
             try {
                 switch (req.type) {
+                    case Request::Type::Deliver:
+                        break; // only reaches a module that takes part in events
+                    case Request::Type::Configure:
+                        if (hooks.on_configure)
+                            hooks.on_configure(req.body.empty() ? json::object()
+                                                                : json::parse(req.body));
+                        w.configured(req);
+                        break;
                     case Request::Type::Execute:
                         reply.reset();
-                        on_execute(req, base, reply);
+                        in_frame = true;
+                        try {
+                            on_execute(req, base, reply);
+                        } catch (...) {
+                            in_frame = false;
+                            throw;
+                        }
+                        in_frame = false;
                         w.result(req, reply);
                         break;
                     case Request::Type::Checkpoint: {
@@ -628,6 +860,49 @@ void log(const std::string& message, const std::string& level) {
     wire().log(level, message);
 }
 
+bool Pending::done() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->done || std::chrono::steady_clock::now() >= state_->deadline;
+}
+
+json Pending::result() const {
+    if (!done() && in_frame)
+        throw std::logic_error("waiting here would hold the frame; check done() first");
+    std::unique_lock<std::mutex> lock(state_->mutex);
+    if (!state_->answered.wait_until(lock, state_->deadline, [&] { return state_->done; })) {
+        std::lock_guard<std::mutex> forget(events().mutex);
+        events().pending.erase(state_->number);
+        throw EventTimeout("no answer in time");
+    }
+    const json& answer = state_->answer;
+    if (!answer.value("ok", false)) throw EventRefused(answer.value("error", std::string("refused")));
+    return answer.contains("payload") ? answer["payload"] : answer.value("outcomes", json());
+}
+
+void publish(const std::string& topic, const json& payload) {
+    say({{"topic", topic}, {"payload", payload}});
+}
+
+Pending publish_confirmed(const std::string& topic, const json& payload,
+                          std::chrono::milliseconds timeout) {
+    auto state = expect(timeout);
+    say({{"topic", topic}, {"payload", payload}, {"ack", state->number}});
+    return Pending(std::move(state));
+}
+
+Pending request(const std::string& topic, const json& payload, std::chrono::milliseconds timeout) {
+    auto state = expect(timeout);
+    say({{"topic", topic}, {"payload", payload}, {"request", state->number},
+         {"timeoutMs", std::max<long long>(1, timeout.count())}});
+    return Pending(std::move(state));
+}
+
+void subscribe_handler(const std::string& topic, EventHandler handler) {
+    std::lock_guard<std::mutex> lock(events().mutex);
+    if (!events().handlers.emplace(topic, std::move(handler)).second)
+        throw std::invalid_argument("topic `" + topic + "` already has a handler");
+}
+
 namespace {
 // `MVF_DESCRIBE=1`: print the node's ports for `mvf check` and exit without serving.
 bool describe(const char* declaration) {
@@ -635,10 +910,27 @@ bool describe(const char* declaration) {
     if (asked == nullptr || std::string_view(asked) != "1") {
         return false;
     }
-    std::cout << declaration << std::endl;
+    json d = json::parse(declaration);
+    {
+        std::lock_guard<std::mutex> lock(events().mutex);
+        for (const auto& entry : events().handlers) d["subscribes"].push_back(entry.first);
+    }
+    std::cout << d.dump() << std::endl;
     return true;
 }
 }  // namespace
+
+int run_events(const std::string& module_id, ModuleHooks hooks) {
+    if (describe(R"({"inputs":[],"outputs":[]})")) {
+        return 0;
+    }
+    ExecuteFn on_execute = [](const Request&, uint8_t*, Reply&) {
+        throw std::runtime_error("a node without ports handles no frames");
+    };
+    // The host always sends a node without ports its config, so it has to take one.
+    if (!hooks.on_configure) hooks.on_configure = [](const json&) {};
+    return serve(module_id, "analyzer", /*writable=*/false, on_execute, hooks);
+}
 
 int run_classifier(const std::string& module_id, ClassifyFn classify, ModuleHooks hooks) {
     if (describe(R"({"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"class","type":"classification"}]})")) {

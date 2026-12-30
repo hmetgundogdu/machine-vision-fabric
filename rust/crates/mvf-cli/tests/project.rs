@@ -295,10 +295,12 @@ def camera():
 "#;
 
 /// A node without ports that answers.
-const STORE: &str = r#"from mvf_sdk import node, subscribe
+const STORE: &str = r#"import time
+from mvf_sdk import node, subscribe
 
 @subscribe("recipe.get")
 def recipe(payload):
+    time.sleep(0.5)  # so that the asker is certainly still waiting when it tries to wait
     return {"m": {"thread": "M8"}}[payload["name"]]
 
 @subscribe("part.seen")
@@ -348,7 +350,7 @@ events:
     );
     for mode in ["serial", "pipelined"] {
         let _ = std::fs::remove_file(dir.join("asks.txt"));
-        let (ok, text) = mvf(&dir, &["run", "--mode", mode, "--max-cycles", "40"]);
+        let (ok, text) = mvf(&dir, &["run", "--mode", mode, "--max-cycles", "60"]);
         assert!(ok, "{text}");
         let mut got = read(&dir, "asks.txt");
         got.sort();

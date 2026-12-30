@@ -80,3 +80,20 @@ configure time (or pass `-DMVF_SDK_SYSTEM_JSON=ON` to use an installed copy).
 ## License
 
 Apache-2.0
+
+## Events
+
+What events are, and what delivery promises: [docs/project.md](../../../docs/project.md#events).
+
+```cpp
+mvf::subscribe("recipe.get", [](const mvf::json& asked) {     // before run_*()
+    return mvf::json{{"thread", "M8"}};                         // a request topic: the answer
+});
+mvf::publish("door.state", {{"open", true}});                   // never waits
+auto answer = mvf::request("store.get", {{"key", "a"}});       // returns at once
+if (answer.done()) use(answer.result());
+```
+
+`publish_confirmed` says which subscribers took the message. A node without ports runs with
+`mvf::run_events(id, hooks)`; `examples/event_node.cpp` is one. `hooks.on_configure` receives the
+node's `config`.

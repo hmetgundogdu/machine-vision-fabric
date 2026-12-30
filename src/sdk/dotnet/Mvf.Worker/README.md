@@ -65,3 +65,18 @@ A module's contract declares `runtime: executable` with the apphost as `entry`.
 ## License
 
 Apache-2.0
+
+## Events
+
+What events are, and what delivery promises: `docs/project.md` in the repository.
+
+```csharp
+Events.Subscribe("recipe.get", asked => new JsonObject { ["thread"] = "M8" });   // before Run*
+Events.Publish("door.state", new JsonObject { ["open"] = true });                 // never waits
+var answer = Events.Request("store.get", new JsonObject { ["key"] = "a" });       // returns at once
+if (answer.Done) Use(answer.Result());
+```
+
+`Events.PublishConfirmed` says which subscribers took the message. A node without ports runs with
+`WorkerModule.RunEvents(id, hooks)`; `examples/EventNode` is one. `ModuleHooks.OnConfigure`
+receives the node's `config`.

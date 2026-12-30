@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+
 namespace Mvf.Worker;
 
 /// <summary>
@@ -57,8 +60,17 @@ public static class WorkerModule
             reply.Value = result.Value;
         });
 
+    /// <summary>
+    /// Runs a node without ports: it takes part in events only (<see cref="Events"/>).
+    /// <c>hooks.OnStart</c> runs once, after the connection is up; it has to return.
+    /// </summary>
+    public static int RunEvents(string moduleId, ModuleHooks? hooks = null) =>
+        Serve(moduleId, "analyzer", false, hooks ?? new ModuleHooks(), (_, _, _, _) =>
+            throw new InvalidOperationException("a node without ports handles no frames"), portless: true);
+
     private static string Declaration(string capability) => capability switch
     {
+        "events" => """{"inputs":[],"outputs":[]}""",
         "classifier" => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"class","type":"classification"}]}""",
         "processor" => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"}]}""",
         _ => """{"inputs":[{"name":"frame","type":"frame"}],"outputs":[{"name":"image","type":"frame"},{"name":"class","type":"classification"},{"name":"result","type":"json"}]}""",
@@ -77,12 +89,19 @@ public static class WorkerModule
     }
 
     private static int Serve(string moduleId, string capability, bool writable, ModuleHooks hooks,
-        Action<Request, Payload, Arena, Reply> execute)
+        Action<Request, Payload, Arena, Reply> execute, bool portless = false)
     {
         // `MVF_DESCRIBE=1`: print the node's ports for `mvf check` and exit without serving.
         if (Environment.GetEnvironmentVariable("MVF_DESCRIBE") == "1")
         {
-            Console.Out.WriteLine(Declaration(capability));
+            var declaration = JsonNode.Parse(Declaration(portless ? "events" : capability))!;
+            var subscribed = Events.Subscribed.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray();
+            if (subscribed.Length > 0)
+            {
+                declaration["subscribes"] = new JsonArray(subscribed);
+            }
+
+            Console.Out.WriteLine(declaration.ToJsonString());
             return 0;
         }
 
@@ -95,23 +114,37 @@ public static class WorkerModule
 
         using var arena = new Arena(path, writable);
         var wire = CurrentWire.Value;
+        var mail = Events.TakesPart;
+        var features = new List<string>();
+        if (mail)
+        {
+            features.Add("events");
+        }
+
+        if (portless || hooks.OnConfigure is not null)
+        {
+            features.Add("configure");
+        }
+
+        Func<Request?> next;
         if (hooks.OnStart is { } start)
         {
-            wire.Hello(moduleId, capability, ready: false);
+            wire.Hello(moduleId, capability, ready: false, features);
+            next = Requests(wire, mail); // warmup may publish and ask
             start();
             wire.Ready(moduleId);
         }
         else
         {
-            wire.Hello(moduleId, capability, ready: true);
+            wire.Hello(moduleId, capability, ready: true, features);
+            next = Requests(wire, mail);
         }
 
-        var request = new Request();
         var reply = new Reply();
         var payload = new Payload();
         try
         {
-            while (wire.Next(request))
+            while (next() is { } request)
             {
                 if (request.Type == RequestType.Shutdown)
                 {
@@ -125,7 +158,17 @@ public static class WorkerModule
                         case RequestType.Execute:
                             reply.Reset();
                             arena.Read(request.Input, payload);
-                            execute(request, payload, arena, reply);
+                            Events.InFrame = true;
+                            try
+                            {
+                                execute(request, payload, arena, reply);
+                            }
+                            finally
+                            {
+                                Events.InFrame = false;
+                            }
+
+
                             wire.Result(request, reply);
                             break;
                         case RequestType.Checkpoint:
@@ -150,6 +193,10 @@ public static class WorkerModule
                             hooks.OnRestore?.Invoke(payload);
                             wire.Restored(request);
                             break;
+                        case RequestType.Configure:
+                            hooks.OnConfigure?.Invoke(JsonNode.Parse(request.Body));
+                            wire.Configured(request);
+                            break;
                         case RequestType.Invalid:
                             throw new InvalidOperationException(request.Problem);
                     }
@@ -168,4 +215,71 @@ public static class WorkerModule
 
         return 0;
     }
+
+    /// <summary>
+    /// The engine's requests. A node that takes part in events is read by a thread of its own, so
+    /// that mail and answers arrive also while a request is being handled.
+    /// </summary>
+    private static Func<Request?> Requests(IWire wire, bool mail)
+    {
+        if (!mail)
+        {
+            var only = new Request();
+            return () => wire.Next(only) ? only : null;
+        }
+
+        var requests = new BlockingCollection<(Request?, Exception?)>();
+        var inbox = new BlockingCollection<JsonNode>();
+        Background("mvf-read", () =>
+        {
+            try
+            {
+                // The engine sends one request at a time, so one object is enough.
+                var request = new Request();
+                while (wire.Next(request))
+                {
+                    if (wire.Delivered is not { } body)
+                    {
+                        requests.Add((request, null));
+                        if (request.Type == RequestType.Shutdown)
+                        {
+                            return;
+                        }
+                    }
+                    else if (JsonNode.Parse(body) is { } message)
+                    {
+                        if (message["reply"] is null)
+                        {
+                            inbox.Add(message);
+                        }
+                        else
+                        {
+                            Events.Answered(message);
+                        }
+                    }
+                }
+
+                requests.Add((null, null));
+            }
+            catch (Exception e)
+            {
+                requests.Add((null, e));
+            }
+        });
+        Background("mvf-events", () =>
+        {
+            foreach (var message in inbox.GetConsumingEnumerable())
+            {
+                Events.Handle(message);
+            }
+        });
+        return () =>
+        {
+            var (request, failed) = requests.Take();
+            return failed is null ? request : throw failed;
+        };
+    }
+
+    private static void Background(string name, ThreadStart work) =>
+        new Thread(work) { IsBackground = true, Name = name }.Start();
 }
