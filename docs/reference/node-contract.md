@@ -68,7 +68,7 @@ spec:
 | `memory.arena` | `shared`, `private` | `shared` | `private`: the node's process maps an arena of its own (no other node's payload is visible to it); inputs are copied in. Needs a backend with private arenas (worker); incompatible with `zeroCopy: required`. |
 | `lifecycle.activation` | `resident`, `on-demand` | `resident` | MVF defaults: sources, PLC and models are resident. |
 | `lifecycle.replacement` | `unsupported`, `stateless`, `stateful` | `unsupported` | `stateful` requires `state.schemaVersion` (+ `migratesFrom`). |
-| `resources.enforcement` | `best-effort`, `required` | `best-effort` | `required` rejects any backend that cannot enforce every declared limit. |
+| `resources.enforcement` | `best-effort`, `required` | `best-effort` | `required` rejects any backend that cannot enforce every declared limit. A worker node's `memoryMib`, `cpuMillis` and `pids` (processes) are enforced on Windows with `required`, and refused elsewhere; `best-effort` limits are not applied. See [limits of a node](../project.md#limits-of-a-node). |
 
 ### Isolation levels — what each does **not** guarantee
 

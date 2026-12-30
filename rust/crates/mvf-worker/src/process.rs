@@ -91,6 +91,8 @@ pub struct LaunchSpec {
     /// Inherited variables the child must not see (e.g. the display server of a node without a
     /// native display grant).
     pub remove_env: Vec<String>,
+    /// What the process and what it starts may use.
+    pub limits: Option<crate::limits::NodeLimits>,
 }
 
 /// The engine's v2 offer for one launch: the child proves it is the process this launch started
@@ -527,7 +529,7 @@ impl WorkerProcess {
             }
             ReceivePath::Thread => None,
         };
-        let mut child = crate::spawner::spawn(command)?;
+        let mut child = crate::spawner::spawn_limited(command, spec.limits.as_ref())?;
         let shared_generation = Arc::new(AtomicU64::new(generation));
         let mut readers = Vec::new();
 

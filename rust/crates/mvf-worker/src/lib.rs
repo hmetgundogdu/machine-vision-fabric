@@ -9,7 +9,8 @@
 //! - isolation `process`: a crash or hang is contained and the process can be killed; **not** a
 //!   security boundary (same user, filesystem and network);
 //! - cancellation `enforceable`: a hung execution is terminated by killing the process;
-//! - no resource limits are enforced (no cgroups/Job Objects in this backend);
+//! - memory, CPU and process-count limits a contract *requires* are enforced on Windows (a Job
+//!   Object per node) and refused elsewhere; advisory ones are not applied;
 //! - stateless replacement only.
 //!
 //! Lifecycle: spawn once at `start` (never per frame) → `hello` (+ `ready` after warmup) within the
@@ -67,6 +68,8 @@ pub struct WorkerBackend {
     session: mvf_display::Session,
     /// Highest control protocol offered to children (#32): 2, or 1 to keep everything on v1.
     protocol: u64,
+    /// Whether a node's required resource limits are applied (and so accepted).
+    node_limits: bool,
 }
 
 impl Default for WorkerBackend {
@@ -93,6 +96,7 @@ impl WorkerBackend {
             pools: pool::PoolRegistry::default(),
             session: mvf_display::session::probe(),
             protocol: offered_protocol(),
+            node_limits: false,
         }
     }
 
@@ -127,6 +131,13 @@ impl WorkerBackend {
     /// discovering `src/sdk/python` above each module (also `MVF_PYTHON_SDK`).
     pub fn with_python_sdk(mut self, sdk: impl Into<PathBuf>) -> Self {
         self.python_sdk = Some(sdk.into());
+        self
+    }
+
+    /// Holds a node to the resource limits its contract requires, where the system can
+    /// ([`limits::NODE_LIMITS`]). Without this such a contract is refused.
+    pub fn with_node_limits(mut self) -> Self {
+        self.node_limits = limits::NODE_LIMITS;
         self
     }
 
@@ -169,9 +180,9 @@ impl ExecutionBackend for WorkerBackend {
             zero_copy_domains: vec![MemoryDomain::Host],
             cancellation: Cancellation::Enforceable,
             enforceable_termination: true,
-            enforces_memory_limit: false,
-            enforces_cpu_limit: false,
-            enforces_pids_limit: false,
+            enforces_memory_limit: self.node_limits,
+            enforces_cpu_limit: self.node_limits,
+            enforces_pids_limit: self.node_limits,
             // Stateful through the protocol's `checkpoint`/`restore` messages.
             replacement: vec![Replacement::Stateless, Replacement::Stateful],
             // Each node can get an arena of its own (`memory.arena: private`).
@@ -298,12 +309,38 @@ impl ExecutionBackend for WorkerBackend {
                 .services
                 .log(request.node_id, request.generation, "info", note);
         }
+        let resources = &request.contract.spec.resources;
+        let limits = limits::NodeLimits::required(resources);
+        let log = |message: String| {
+            request
+                .services
+                .log(request.node_id, request.generation, "info", message);
+        };
+        match &limits {
+            // A node outside the graph is not negotiated, so this is checked here too.
+            Some(_) if !self.node_limits => {
+                return Err(unsupported(
+                    "a node's resource limits are not enforced on this system",
+                ));
+            }
+            Some(limits) => log(format!("limited to {}", limits.describe())),
+            None if resources.memory_mib.is_some()
+                || resources.cpu_millis.is_some()
+                || resources.pids.is_some() =>
+            {
+                log(
+                    "its declared limits are advisory; `enforcement: required` applies them".into(),
+                );
+            }
+            None => {}
+        }
         let spec = LaunchSpec {
             program,
             args,
             cwd: contract_dir,
             env,
             remove_env: display.remove_env,
+            limits,
         };
         let private = self.isolate_arenas
             || request.contract.spec.memory.arena == mvf_contract::ArenaSharing::Private;

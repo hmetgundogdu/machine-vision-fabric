@@ -70,6 +70,32 @@ nodes:
 - Each one is a `Fallback` warning in the line's log, and `mvf agent status` counts them.
 - Serial mode only. A branch that was not taken, and a late answer, do not use the fallback.
 
+## Limits of a node
+
+A program node can be held to what it may use, together with everything it starts:
+
+```yaml
+nodes:
+  inspect: { path: nodes/inspect, resources: { memoryMib: 4096, cpuMillis: 2000, pids: 4 } }
+```
+
+| Key | The system refuses |
+|---|---|
+| `memoryMib` | Memory beyond this: the allocation fails (`MemoryError`), and what does not handle that ends. |
+| `cpuMillis` | More processor time than this, in thousandths of a processor: the node is slowed. |
+| `pids` | More processes at once than this, its own included. `1`: it starts no other program. Threads do not count. |
+
+- **Windows only**, with a Job Object per node, applied before the node's first instruction. On
+  Linux and macOS a project that names limits is refused, not run without them; there,
+  [the line's own limits](agent.md) are what there is.
+- A node that hits its memory limit fails like any node, so its `onError` applies.
+- With a `node.yaml`, declare `resources` there, with `enforcement: required`.
+- **GPU memory and GPU time cannot be limited.** Windows has no such limit for a process, and
+  choosing which GPU a node sees is not a limit. Give a node that must not starve the others its
+  own GPU, or bound it in the program.
+- This is not a security sandbox: a node still runs as the agent's account, with its files and
+  network. `isolation: { minimum: sandbox }` stays refused.
+
 ## Events
 
 Nodes can tell each other what is not part of a cycle's data:

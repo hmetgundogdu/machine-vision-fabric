@@ -61,6 +61,16 @@
               "object"
             ]
           },
+          "resources": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Limits a program node's process is held to (Windows).",
+            "properties": {
+              "memoryMib": { "type": "integer", "minimum": 1 },
+              "cpuMillis": { "type": "integer", "minimum": 1 },
+              "pids": { "type": "integer", "minimum": 1 }
+            }
+          },
           "parallelism": {
             "type": "integer",
             "minimum": 1

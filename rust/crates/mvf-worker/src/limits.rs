@@ -127,3 +127,118 @@ pub fn apply(limits: &Limits) -> std::io::Result<()> {
     }
     std::fs::write(own.join("cgroup.procs"), std::process::id().to_string()).map_err(named)
 }
+
+/// What one node may use, together with what it starts (`spec.resources` with
+/// `enforcement: required`). Windows only; see [`NODE_LIMITS`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeLimits {
+    /// Committed memory in MiB.
+    pub memory_mib: Option<u64>,
+    /// Processor time in thousandths of a processor.
+    pub cpu_millis: Option<u64>,
+    /// Processes at a time, the node's own included.
+    pub processes: Option<u64>,
+}
+
+/// Whether this system can hold a single node to limits.
+pub const NODE_LIMITS: bool = cfg!(windows);
+
+impl NodeLimits {
+    /// The limits a contract requires, if it requires any.
+    pub fn required(resources: &mvf_contract::Resources) -> Option<Self> {
+        let limits = Self {
+            memory_mib: resources.memory_mib,
+            cpu_millis: resources.cpu_millis,
+            processes: resources.pids,
+        };
+        (resources.enforcement == mvf_contract::Enforcement::Required && limits != Self::default())
+            .then_some(limits)
+    }
+
+    /// For the node's log.
+    pub fn describe(&self) -> String {
+        [
+            self.memory_mib.map(|v| format!("memory {v} MiB")),
+            self.cpu_millis.map(|v| format!("CPU {v} millicores")),
+            self.processes.map(|v| format!("{v} process(es)")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
+    }
+}
+
+/// Puts `process`, which must not have run yet, in a job of its own with `limits`.
+#[cfg(windows)]
+pub(crate) fn confine(
+    process: std::os::windows::io::RawHandle,
+    limits: &NodeLimits,
+) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+        JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        JOB_OBJECT_LIMIT_JOB_MEMORY, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectCpuRateControlInformation,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    let check = |ok: i32| {
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    };
+    // SAFETY: an unnamed job with default security.
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let applied = (|| {
+        // SAFETY: plain data, valid when zeroed.
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        if let Some(mib) = limits.memory_mib {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+            info.JobMemoryLimit = (mib as usize).saturating_mul(1024 * 1024);
+        }
+        if let Some(processes) = limits.processes {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            info.BasicLimitInformation.ActiveProcessLimit =
+                u32::try_from(processes).unwrap_or(u32::MAX);
+        }
+        // SAFETY: the structure the information class names, with its size.
+        check(unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        })?;
+        if let Some(millis) = limits.cpu_millis {
+            let all = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+            // SAFETY: plain data, valid when zeroed.
+            let mut info: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = unsafe { std::mem::zeroed() };
+            info.ControlFlags =
+                JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+            // In hundredths of a percent of the whole machine.
+            info.Anonymous.CpuRate = (millis.saturating_mul(10) / all).clamp(1, 10_000) as u32;
+            // SAFETY: as above.
+            check(unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectCpuRateControlInformation,
+                    (&raw const info).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                )
+            })?;
+        }
+        // SAFETY: our job and a live process handle.
+        check(unsafe { AssignProcessToJobObject(job, process.cast()) })
+    })();
+    // The job, and so its limits, lasts as long as a process is in it.
+    // SAFETY: the handle created above, closed once.
+    unsafe { CloseHandle(job) };
+    applied
+}

@@ -483,7 +483,7 @@ fn backends_for(
     node_env: Option<&std::collections::BTreeMap<String, mvf_worker::NodeEnv>>,
     gpu_wanted: bool,
 ) -> BackendRegistry {
-    let mut worker = WorkerBackend::from_env();
+    let mut worker = WorkerBackend::from_env().with_node_limits();
     for (id, env) in node_env.into_iter().flatten() {
         worker = worker.with_node_env(id, env.clone());
     }

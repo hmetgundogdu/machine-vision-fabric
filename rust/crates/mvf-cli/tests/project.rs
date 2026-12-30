@@ -494,3 +494,96 @@ fn declared_payload_types_are_compared_at_load_and_arrive_typed() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Reports what the system holds it to, and finds the limits.
+const GREEDY: &str = r#"import ctypes
+import subprocess
+import sys
+
+from mvf_sdk import node, Image
+
+def note(text):
+    with open("greedy.txt", "a") as f:
+        f.write(text + "\n")
+
+def cpu_rate():
+    # The job object information of this process: flags, then the rate.
+    info = (ctypes.c_uint32 * 2)()
+    ok = ctypes.WinDLL("kernel32").QueryInformationJobObject(
+        None, 15, info, ctypes.sizeof(info), None)
+    return info[1] if ok else None
+
+@node
+def greedy(image: Image) -> None:
+    try:
+        bytearray(600 * 1024 * 1024)
+        note("got memory")
+    except MemoryError:
+        note("memory refused")
+    try:
+        subprocess.run([sys.executable, "-c", "pass"], check=True)
+        note("started a program")
+    except OSError:
+        note("program refused")
+    note("cpu {}".format(cpu_rate()))
+"#;
+
+#[test]
+fn a_node_is_held_to_its_resources_or_does_not_start() {
+    let dir = temp("limits");
+    write(&dir, "nodes/camera/main.py", CAMERA);
+    write(&dir, "nodes/greedy/main.py", GREEDY);
+    write(
+        &dir,
+        "mvf.yaml",
+        r#"name: line
+version: 1.0.0
+nodes:
+  camera: { path: nodes/camera }
+  greedy: { path: nodes/greedy, resources: { memoryMib: 300, cpuMillis: 500, pids: 1 } }
+flow:
+  - camera -> greedy
+"#,
+    );
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "1"]);
+    if cfg!(windows) {
+        assert!(ok, "{text}");
+        assert!(
+            text.contains("limited to memory 300 MiB, CPU 500 millicores, 1 process(es)"),
+            "{text}"
+        );
+        let got = read(&dir, "greedy.txt");
+        let processors = std::thread::available_parallelism()
+            .expect("processors")
+            .get();
+        let rate = format!("cpu {}", (5000 / processors).max(1));
+        assert_eq!(
+            got,
+            ["memory refused", "program refused", rate.as_str()],
+            "{text}"
+        );
+
+        // A line that has limits of its own: the node's apply inside them.
+        std::fs::remove_file(dir.join("greedy.txt")).expect("remove");
+        let line = [
+            "run",
+            "--max-cycles",
+            "1",
+            "--limit-memory-mib",
+            "4000",
+            "--limit-cpus",
+            "2",
+        ];
+        let (ok, text) = mvf(&dir, &line);
+        assert!(ok, "{text}");
+        let got = read(&dir, "greedy.txt");
+        assert_eq!(got[..2], ["memory refused", "program refused"], "{text}");
+    } else {
+        // Refused rather than run without them.
+        assert!(
+            !ok && text.contains("resource-limit-unenforceable"),
+            "{text}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

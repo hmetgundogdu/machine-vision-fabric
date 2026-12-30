@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use mvf_contract::{Channel, ContractError, NodeContract, parse_contract, yaml};
+use mvf_contract::{Channel, ContractError, Enforcement, NodeContract, parse_contract, yaml};
 use mvf_engine::HostResolver;
 use mvf_events::{Kind, Overflow, Topic};
 use mvf_graph::{
@@ -679,6 +679,40 @@ impl Builder<'_> {
         }
     }
 
+    /// `resources` of a program node: limits its process is held to.
+    fn limited(
+        &mut self,
+        id: &str,
+        mut contract: NodeContract,
+        written: &Value,
+    ) -> Option<NodeContract> {
+        let at = ["nodes", id, "resources"];
+        let known = ["memoryMib", "cpuMillis", "pids"];
+        let limits = written.as_object().filter(|o| {
+            !o.is_empty()
+                && o.iter()
+                    .all(|(k, v)| known.contains(&k.as_str()) && v.as_u64().is_some_and(|n| n > 0))
+        });
+        let Some(limits) = limits else {
+            let why = format!(
+                "node `{id}`: `resources` takes whole numbers above zero for {}",
+                known.join(", ")
+            );
+            self.report.at(&at, "project.resources", why);
+            return Some(contract);
+        };
+        let resources = &mut contract.spec.resources;
+        let number = |key: &str| limits.get(key).and_then(Value::as_u64);
+        resources.memory_mib = number("memoryMib").or(resources.memory_mib);
+        resources.cpu_millis = number("cpuMillis").or(resources.cpu_millis);
+        resources.pids = number("pids").or(resources.pids);
+        resources.enforcement = Enforcement::Required;
+        if let Some(entry) = self.contracts.get_mut(id) {
+            entry.1 = contract.clone();
+        }
+        Some(contract)
+    }
+
     fn takes_part(&self, id: &str) -> bool {
         let id = id.to_string();
         self.file
@@ -777,7 +811,11 @@ impl Builder<'_> {
                         .cloned()
                         .unwrap_or_default();
                     let run = run.as_ref().and_then(Value::as_str);
-                    let contract = self.program(id, path, run, &config);
+                    let limits = spec.remove("resources");
+                    let mut contract = self.program(id, path, run, &config);
+                    if let Some(limits) = limits {
+                        contract = contract.and_then(|c| self.limited(id, c, &limits));
+                    }
                     spec.insert("module".into(), json!(id));
                     contract
                 }

@@ -22,6 +22,18 @@ pub fn spawn(command: Command) -> std::io::Result<Child> {
     imp::spawn(command)
 }
 
+/// [`spawn`], holding the child and what it starts to `limits` from its first instruction on. A
+/// limit that cannot be applied is an error, and the child never runs.
+pub fn spawn_limited(
+    command: Command,
+    limits: Option<&crate::limits::NodeLimits>,
+) -> std::io::Result<Child> {
+    match limits {
+        None => spawn(command),
+        Some(limits) => imp::spawn_limited(command, limits),
+    }
+}
+
 /// Whether this platform kills workers when the host process dies (non-cooperatively).
 pub const KILLS_CHILDREN_WITH_HOST: bool = cfg!(any(target_os = "linux", windows));
 
@@ -73,6 +85,13 @@ mod imp {
             });
         }
         command.spawn()
+    }
+
+    pub(super) fn spawn_limited(
+        _: Command,
+        _: &crate::limits::NodeLimits,
+    ) -> std::io::Result<Child> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 
     pub(super) fn spawn(command: Command) -> std::io::Result<Child> {
@@ -139,6 +158,64 @@ mod imp {
         }
         Ok(child)
     }
+
+    pub(super) fn spawn_limited(
+        mut command: Command,
+        limits: &crate::limits::NodeLimits,
+    ) -> std::io::Result<Child> {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+        // Suspended, so that nothing it starts can be outside the limits.
+        command.creation_flags(CREATE_SUSPENDED);
+        let mut child = spawn(command)?;
+        let done =
+            crate::limits::confine(child.as_raw_handle(), limits).and_then(|()| resume(child.id()));
+        if let Err(e) = done {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other(format!("the node's limits: {e}")));
+        }
+        Ok(child)
+    }
+
+    /// Lets a process that was created suspended run.
+    fn resume(process: u32) -> std::io::Result<()> {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+        };
+        // SAFETY: a snapshot of the threads, walked with a correctly sized entry and closed once;
+        // every opened thread handle is closed.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut entry: THREADENTRY32 = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+            let mut more = Thread32First(snapshot, &mut entry);
+            let mut resumed = false;
+            while more != 0 {
+                if entry.th32OwnerProcessID == process {
+                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                    if !thread.is_null() {
+                        resumed |= ResumeThread(thread) != u32::MAX;
+                        CloseHandle(thread);
+                    }
+                }
+                more = Thread32Next(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+            if resumed {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("the process could not be resumed"))
+            }
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -147,5 +224,12 @@ mod imp {
 
     pub(super) fn spawn(mut command: Command) -> std::io::Result<Child> {
         command.spawn()
+    }
+
+    pub(super) fn spawn_limited(
+        _: Command,
+        _: &crate::limits::NodeLimits,
+    ) -> std::io::Result<Child> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
