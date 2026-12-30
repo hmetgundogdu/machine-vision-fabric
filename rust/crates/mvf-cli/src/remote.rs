@@ -308,14 +308,26 @@ impl Server {
     }
 }
 
+/// Renews the certificate of this endpoint before it ends, if the CA key is on this PC; else says
+/// that it ends. A renewed file copied there is picked up without a restart either way.
+fn keep_renewed(pki: PathBuf) {
+    std::thread::spawn(move || {
+        loop {
+            match mvf_remote::renew::server(&pki) {
+                Ok(false) => {}
+                Ok(true) => eprintln!("mvf-agent: the certificate of the endpoint was renewed"),
+                Err(e) => eprintln!("mvf-agent: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(60 * 60));
+        }
+    });
+}
+
 /// Listens on `address` with the certificates of `pki` for as long as the process runs.
 pub fn serve(address: &str, pki: &Path) -> Result<(), String> {
-    let tls = mvf_remote::tls::server(
-        &pki.join("ca.pem"),
-        &pki.join("server.pem"),
-        &pki.join("server.key"),
-    )
-    .map_err(|e| format!("{}: {e}", pki.display()))?;
+    let tls =
+        mvf_remote::renew::Reloading::new(pki).map_err(|e| format!("{}: {e}", pki.display()))?;
+    keep_renewed(pki.to_path_buf());
     let server = Arc::new(Server {
         pki: pki.to_path_buf(),
         audit: Audit::open(&super::line::root().join("audit.jsonl")).map_err(|e| e.to_string())?,
@@ -337,7 +349,7 @@ pub fn serve(address: &str, pki: &Path) -> Result<(), String> {
         let Some(slot) = Slot::take(&open, MAX_CONNECTIONS) else {
             continue;
         };
-        let (server, tls) = (server.clone(), tls.clone());
+        let (server, tls) = (server.clone(), tls.get());
         std::thread::spawn(move || {
             let _slot = (slot, source);
             let _ = server.serve(tls, tcp);

@@ -38,7 +38,10 @@ pub(crate) fn write(path: &Path, text: &str, secret: bool) -> std::io::Result<()
     options.open(path)?.write_all(text.as_bytes())
 }
 
-fn ca_params(not_before: OffsetDateTime, not_after: OffsetDateTime) -> CertificateParams {
+pub(crate) fn ca_params(
+    not_before: OffsetDateTime,
+    not_after: OffsetDateTime,
+) -> CertificateParams {
     let mut p = CertificateParams::default();
     p.distinguished_name.push(DnType::CommonName, CA_NAME);
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
@@ -71,7 +74,7 @@ pub fn init(dir: &Path, hosts: &[String]) -> std::io::Result<()> {
     write(&dir.join("ca.key"), &ca_key.serialize_pem(), true)?;
     mvf_management::signing::keep_private(&dir.join("ca.key"));
     write(&dir.join("ca.pem"), &ca_cert.pem(), false)?;
-    server_certificate(dir, &Issuer::new(ca, ca_key), hosts)?;
+    server_certificate(dir, &Issuer::new(ca, ca_key), hosts, 397)?;
     AccessList::default().save(&dir.join("access.json"))
 }
 
@@ -79,6 +82,7 @@ fn server_certificate(
     dir: &Path,
     issuer: &Issuer<'_, KeyPair>,
     hosts: &[String],
+    days: i64,
 ) -> std::io::Result<()> {
     let now = OffsetDateTime::now_utc();
     let key = KeyPair::generate().map_err(err)?;
@@ -86,21 +90,30 @@ fn server_certificate(
     p.distinguished_name.push(DnType::CommonName, "mvf agent");
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     p.not_before = now - Duration::minutes(5);
-    p.not_after = now + Duration::days(397);
+    p.not_after = now + Duration::days(days);
     let cert = p.signed_by(&key, issuer).map_err(err)?;
-    write(&dir.join("server.key"), &key.serialize_pem(), true)?;
-    write(&dir.join("server.pem"), &cert.pem(), false)
+    // Each file whole or not at all: a running server may read them at any moment.
+    let (next_key, next_pem) = (dir.join("server.key.next"), dir.join("server.pem.next"));
+    write(&next_key, &key.serialize_pem(), true)?;
+    write(&next_pem, &cert.pem(), false)?;
+    std::fs::rename(next_key, dir.join("server.key"))?;
+    std::fs::rename(next_pem, dir.join("server.pem"))
 }
 
 /// Replaces the server's certificate and key with new ones for `hosts`, signed by the same CA, so
 /// that clients and the access list stay as they are.
 pub fn renew(dir: &Path, hosts: &[String]) -> std::io::Result<()> {
+    renew_for(dir, hosts, 397)
+}
+
+/// [`renew`] with another validity.
+pub fn renew_for(dir: &Path, hosts: &[String], days: i64) -> std::io::Result<()> {
     let file = dir.join("ca.key");
     let pem =
         std::fs::read_to_string(&file).map_err(|e| err(format!("{}: {e}", file.display())))?;
     let ca_key = KeyPair::from_pem(&pem).map_err(err)?;
     let (from, to) = validity(397);
-    server_certificate(dir, &Issuer::new(ca_params(from, to), ca_key), hosts)
+    server_certificate(dir, &Issuer::new(ca_params(from, to), ca_key), hosts, days)
 }
 
 /// When a certificate ends, in seconds since the epoch.
@@ -161,14 +174,15 @@ pub fn issue(
     write(&issued.key, &key.serialize_pem(), true)?;
     write(&issued.cert, &cert.pem(), false)?;
     if let Some(role) = role {
-        let path = dir.join("access.json");
-        let mut list = AccessList::load(&path).unwrap_or_default();
-        list.clients.push(ClientEntry {
-            name: name.to_string(),
-            fingerprint: issued.fingerprint.clone(),
-            role: role.as_str().to_string(),
-        });
-        list.save(&path)?;
+        AccessList::update(&dir.join("access.json"), |list| {
+            list.clients.push(ClientEntry {
+                name: name.to_string(),
+                fingerprint: issued.fingerprint.clone(),
+                role: role.as_str().to_string(),
+                renewed_from: None,
+            });
+            Ok(())
+        })?;
     }
     Ok(issued)
 }

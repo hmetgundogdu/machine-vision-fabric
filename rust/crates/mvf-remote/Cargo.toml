@@ -13,7 +13,7 @@ mvf-management = { path = "../mvf-management" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
-rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem", "x509-parser"] }
 ring = "0.17.14"
 time = "0.3.55"
 x509-parser = "0.18.1"

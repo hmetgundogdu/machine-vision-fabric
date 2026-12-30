@@ -24,6 +24,9 @@ pub struct ClientEntry {
     pub fingerprint: String,
     /// `observer` or `operator`.
     pub role: String,
+    /// The certificate this one was renewed from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewed_from: Option<String>,
 }
 
 /// The access list.
@@ -65,6 +68,27 @@ impl AccessList {
         std::fs::rename(tmp, path)
     }
 
+    /// Changes the list at `path`, one process at a time.
+    pub fn update<T>(
+        path: &Path,
+        change: impl FnOnce(&mut Self) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("lock"))?;
+        lock.lock()?;
+        let mut list = match Self::load(path) {
+            Ok(list) => list,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e),
+        };
+        let result = change(&mut list)?;
+        list.save(path)?;
+        Ok(result)
+    }
+
     /// The principal and role for a certificate fingerprint.
     pub fn admit(&self, fingerprint: &str) -> Result<(String, Role), Refusal> {
         if self.revoked.iter().any(|r| r == fingerprint) {
@@ -79,14 +103,26 @@ impl AccessList {
         Ok((entry.name.clone(), role))
     }
 
-    /// Revokes every certificate of `name`, or one fingerprint.
+    /// Revokes every certificate of `name`, or one fingerprint, and what was renewed from them.
     pub fn revoke(&mut self, name_or_fingerprint: &str) -> usize {
-        let hits: Vec<String> = self
+        let mut hits: Vec<String> = self
             .clients
             .iter()
             .filter(|c| c.name == name_or_fingerprint || c.fingerprint == name_or_fingerprint)
             .map(|c| c.fingerprint.clone())
             .collect();
+        let mut at = 0;
+        while at < hits.len() {
+            let renewed: Vec<String> = self
+                .clients
+                .iter()
+                .filter(|c| c.renewed_from.as_ref() == Some(&hits[at]))
+                .map(|c| c.fingerprint.clone())
+                .filter(|f| !hits.contains(f))
+                .collect();
+            hits.extend(renewed);
+            at += 1;
+        }
         let n = hits.len();
         for f in hits {
             if !self.revoked.contains(&f) {

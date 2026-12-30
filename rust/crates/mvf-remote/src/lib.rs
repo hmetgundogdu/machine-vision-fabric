@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod pki;
+pub mod renew;
 pub mod tls;
 
 pub use access::{AccessList, ClientEntry, Refusal};

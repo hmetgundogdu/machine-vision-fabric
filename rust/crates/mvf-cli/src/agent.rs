@@ -774,9 +774,8 @@ fn pki(command: PkiCommand) -> Result<String, String> {
         }
         PkiCommand::Revoke { directory, client } => {
             let file = directory.join("access.json");
-            let mut list = mvf_remote::AccessList::load(&file).map_err(failed)?;
-            let n = list.revoke(&client);
-            list.save(&file).map_err(failed)?;
+            let n = mvf_remote::AccessList::update(&file, |list| Ok(list.revoke(&client)))
+                .map_err(failed)?;
             Ok(format!("{n} certificate(s) revoked"))
         }
     }
