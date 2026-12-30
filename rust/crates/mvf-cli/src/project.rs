@@ -291,6 +291,22 @@ struct Declaration {
     /// Topics the program has a handler for.
     #[serde(default)]
     subscribes: Vec<String>,
+    #[serde(flatten)]
+    types: Types,
+}
+
+/// The payload types a program declares, as JSON Schema by topic.
+#[derive(Debug, Default, Deserialize)]
+struct Types {
+    /// What it publishes or asks.
+    #[serde(default)]
+    publishes: BTreeMap<String, Value>,
+    /// What its handlers take.
+    #[serde(default)]
+    expects: BTreeMap<String, Value>,
+    /// What its handlers answer.
+    #[serde(default)]
+    replies: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -396,6 +412,7 @@ struct Builder<'a> {
     contracts: BTreeMap<String, (String, NodeContract)>,
     node_env: BTreeMap<String, NodeEnv>,
     entries: BTreeMap<String, String>,
+    types: BTreeMap<String, Types>,
     residents: Vec<Resident>,
     /// The interpreter and SDK, looked for once.
     python: Option<Result<(OsString, PathBuf), String>>,
@@ -515,6 +532,12 @@ impl Builder<'_> {
             declaration(command).and_then(|d| {
                 self.check_config(id, &d, config);
                 self.check_handlers(id, &d);
+                let types = Types {
+                    publishes: d.types.publishes.clone(),
+                    expects: d.types.expects.clone(),
+                    replies: d.types.replies.clone(),
+                };
+                self.types.insert(id.to_string(), types);
                 let runtime = if python { "python-node" } else { "executable" };
                 let mut contract = contract_of(id, &self.file.version, &d, runtime, &entry);
                 let resident =
@@ -582,6 +605,78 @@ impl Builder<'_> {
         let run = self.file.run.as_ref()?.get("onError")?.get("nodes")?;
         let policy = parse(run).ok()?.policy();
         (policy.mode == FailureMode::Restart).then_some(policy)
+    }
+
+    /// What the programs say they send and take has to agree with the topics, and, where a topic
+    /// declares no schema, with each other. Payloads are still checked when they are published.
+    fn check_types(&mut self) {
+        let topics = &self.file.events;
+        let mut found = Vec::new();
+        for (id, types) in &self.types {
+            let mut fail = |at: [&str; 3], code, message: String| {
+                found.push((at.map(str::to_string), code, message));
+            };
+            let declared = [
+                ("publishes", &types.publishes),
+                ("expects", &types.expects),
+                ("replies", &types.replies),
+            ];
+            for (what, schemas) in declared {
+                for (topic, schema) in schemas {
+                    if let Err(e) = mvf_graph::values::validate_schema(schema) {
+                        let message = format!("node `{id}`: {what} `{topic}`: {e}");
+                        fail(["nodes", id, "path"], "events.type", message);
+                    }
+                }
+            }
+            for (name, sent) in &types.publishes {
+                let Some(topic) = topics.get(name).filter(|t| t.publishers.contains(id)) else {
+                    let message = format!(
+                        "node `{id}` publishes `{name}`; add it to that topic's `publishers`"
+                    );
+                    fail(["nodes", id, "path"], "events.not-publisher", message);
+                    continue;
+                };
+                // Without a schema of its own a topic takes any object.
+                let object = json!({"type": "object"});
+                let taken = topic.schema.as_ref().unwrap_or(&object);
+                if let Err(why) = mvf_events::fits(sent, taken, "$") {
+                    let message = format!("node `{id}` publishes another type on `{name}`: {why}");
+                    fail(["events", name, "publishers"], "events.type", message);
+                }
+            }
+            for (name, taken) in &types.expects {
+                let Some(topic) = topics.get(name) else {
+                    continue;
+                };
+                let senders: Vec<(&str, &Value)> = match &topic.schema {
+                    Some(schema) => vec![("the topic", schema)],
+                    None => topic
+                        .publishers
+                        .iter()
+                        .filter_map(|p| Some((p.as_str(), self.types.get(p)?.publishes.get(name)?)))
+                        .collect(),
+                };
+                for (sender, sent) in senders {
+                    if let Err(why) = mvf_events::fits(sent, taken, "$") {
+                        let message = format!(
+                            "node `{id}` expects another type on `{name}` than {sender} sends: {why}"
+                        );
+                        fail(["events", name, "subscribers"], "events.type", message);
+                    }
+                }
+            }
+            for (name, sent) in &types.replies {
+                let reply = topics.get(name).and_then(|t| t.reply.as_ref());
+                if let Some(Err(why)) = reply.map(|taken| mvf_events::fits(sent, taken, "$")) {
+                    let message = format!("node `{id}` answers `{name}` with another type: {why}");
+                    fail(["events", name, "reply"], "events.type", message);
+                }
+            }
+        }
+        for (at, code, message) in found {
+            self.report.at(&[&at[0], &at[1], &at[2]], code, message);
+        }
     }
 
     fn takes_part(&self, id: &str) -> bool {
@@ -950,6 +1045,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
         node_env: BTreeMap::new(),
         entries: BTreeMap::new(),
         residents: Vec::new(),
+        types: BTreeMap::new(),
         python: None,
     };
     let (specs, nodes) = builder.nodes();
@@ -965,6 +1061,7 @@ pub fn compile(file: &Path, site: Option<&Path>) -> Result<Compiled, Diagnostics
             }
         }
     }
+    builder.check_types();
     // Ports of a node that did not resolve would only produce follow-up errors.
     builder.report.done()?;
 

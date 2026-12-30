@@ -97,3 +97,6 @@ if (answer.done()) use(answer.result());
 `publish_confirmed` says which subscribers took the message. A node without ports runs with
 `mvf::run_events(id, hooks)`; `examples/event_node.cpp` is one. `hooks.on_configure` receives the
 node's `config`.
+
+`declare_publishes`, `declare_expects` and `declare_replies` give `mvf check` the payload types, as
+JSON Schema, to compare with the topics.

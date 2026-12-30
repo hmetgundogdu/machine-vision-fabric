@@ -178,6 +178,35 @@ labels `line`, `topic` and `node`.
 Events work in serial and in pipelined mode; in pipelined mode a node with `parallelism` above 1
 cannot subscribe or make requests.
 
+### Payload types
+
+`schema` on a topic (and `reply` on a request) is checked on every publish. Programs can also say
+which types they use, and `mvf check` compares them with the topic before anything runs:
+
+```python
+@dataclasses.dataclass
+class Part:
+    n: int
+    tag: str = "none"
+
+publishes("part.seen", Part)        # what this node sends
+
+@subscribe("part.seen")
+def seen(part: Part):               # what this one takes; it arrives as a Part
+    ...
+```
+
+- A dataclass or `TypedDict`, `str`, `int`, `float`, `bool`, `list[...]`, `Optional[...]` and
+  `Literal[...]` are understood; a request handler's return type is its answer. No annotation says
+  nothing.
+- A publisher's type has to fit the topic's `schema`; the topic's `schema` has to fit what a
+  subscriber takes. A topic without `schema` is compared publisher to subscriber.
+- Only a certain mismatch is an error: a topic that says nothing about a member is not held against
+  a subscriber that wants it, and the payload is still checked when it is published.
+- C++ and C# declare the same as JSON Schema (`declare_publishes`, `Events.Publishes`, ...).
+
+### Other languages
+
 C++ and C# nodes do the same with their SDKs
 ([C++](../src/sdk/cpp/README.md#events), [C#](../src/sdk/dotnet/Mvf.Worker/README.md#events)). The
 SDKs declare what a program handles, for `mvf check`; a program with its own `node.yaml` is checked

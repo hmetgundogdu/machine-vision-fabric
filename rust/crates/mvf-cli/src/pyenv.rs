@@ -34,7 +34,7 @@ const BUILD: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_64")
     None
 };
 
-const SDK: [(&str, &str); 5] = [
+const SDK: [(&str, &str); 6] = [
     (
         "__init__.py",
         include_str!("../../../../src/sdk/python/mvf_sdk/__init__.py"),
@@ -42,6 +42,10 @@ const SDK: [(&str, &str); 5] = [
     (
         "_declare.py",
         include_str!("../../../../src/sdk/python/mvf_sdk/_declare.py"),
+    ),
+    (
+        "_types.py",
+        include_str!("../../../../src/sdk/python/mvf_sdk/_types.py"),
     ),
     (
         "host.py",

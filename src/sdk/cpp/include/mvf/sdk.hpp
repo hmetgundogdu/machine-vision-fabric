@@ -197,6 +197,12 @@ void subscribe(const std::string& topic, F handler) {
     }
 }
 
+// Declare payload types as JSON Schema, before run_*(), for `mvf check` to compare with the
+// topics: what this node publishes or asks, what its handler takes, and what it answers.
+void declare_publishes(const std::string& topic, const json& schema);
+void declare_expects(const std::string& topic, const json& schema);
+void declare_replies(const std::string& topic, const json& schema);
+
 // Run a node without ports: it takes part in events only. `hooks.on_start` runs once, after the
 // connection is up; it has to return, so start a thread for polling.
 int run_events(const std::string& module_id, ModuleHooks hooks = {});

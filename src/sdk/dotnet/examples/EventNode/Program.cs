@@ -29,6 +29,9 @@ Events.Subscribe("part.seen", part =>
     Events.Publish("part.done", new JsonObject { ["n"] = n, ["taken"] = taken });
 });
 
+Events.Expects("part.seen", JsonNode.Parse("""{"type":"object","properties":{"n":{"type":"integer"}}}""")!);
+Events.Replies("recipe.get", JsonNode.Parse("""{"type":"object","required":["thread"]}""")!);
+
 return WorkerModule.RunEvents("dotnet.event-node", new ModuleHooks
 {
     OnStart = () => Events.Publish("node.up", new JsonObject { ["sdk"] = "dotnet" }),

@@ -12,6 +12,7 @@ derived frame plus structured inference metadata from the same input. The SDK ow
 stdio loop and the descriptor decoding. See ``../../../protocol/README.md``. Local only
 — no network.
 """
+import dataclasses
 import sys
 import os
 import json
@@ -28,7 +29,7 @@ __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
     "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",
     "node", "Image", "Result", "Tensor", "publish", "subscribe", "request", "Pending",
-    "EventRefused"
+    "EventRefused", "publishes"
 ]
 
 # ---- typed-payload descriptor (must match Mvf.Abstractions.PayloadDescriptor) ----
@@ -330,6 +331,7 @@ class _V2:
 _wire = None
 _stderr_lock = threading.Lock()
 _handlers = {}  # topic -> the function `subscribe` registered
+_published = {}  # topic -> the type `publishes` declared
 _pending = {}  # number -> the Pending that waits for the host's answer
 _pending_lock = threading.Lock()
 _numbers = itertools.count(1)
@@ -416,6 +418,9 @@ def subscribe(topic):
     same care as with any other thread. Delivery is at most once; the current value of a ``state``
     topic arrives when the node starts. For a ``request`` topic what the function returns is the
     answer, and what it raises reaches the one who asked as :class:`EventRefused`.
+
+    Annotate the parameter (and, for a request, the return) with a dataclass or TypedDict and
+    ``mvf check`` compares it with the topic; a dataclass parameter arrives as an instance.
     """
     def register(function):
         if topic in _handlers:
@@ -426,8 +431,28 @@ def subscribe(topic):
     return register
 
 
+def publishes(topic, kind):
+    """Declare the type this node publishes or asks on ``topic`` (a dataclass, TypedDict or
+    builtin), at module level, so that ``mvf check`` can compare it with the topic."""
+    _published[topic] = kind
+
+
+def _declared_types():
+    """What `--describe` says about payload types, as JSON Schema by topic."""
+    from mvf_sdk import _types
+
+    declared = {"publishes": {}, "expects": {}, "replies": {}}
+    for topic, kind in _published.items():
+        declared["publishes"][topic] = _types.schema(kind, sent=True)
+    for topic, handler in _handlers.items():
+        payload, answer = _types.of_handler(handler)
+        declared["expects"][topic] = _types.schema(payload, sent=False)
+        declared["replies"][topic] = _types.schema(answer, sent=True)
+    return {what: {t: s for t, s in all.items() if s is not None} for what, all in declared.items()}
+
+
 def _respond(number, answer):
-    message = json.dumps(dict(answer, respond=number))
+    message = json.dumps(dict(answer, respond=number), default=_plain)
     if len(message) > 4096:
         message = json.dumps({"respond": number, "error": "the answer is over 4 KiB"})
     _stderr_line("event", message)
@@ -442,7 +467,10 @@ def _handle_events(events):
             if handler is None:
                 _stderr_line("warn", "no handler for topic `{}`".format(msg["topic"]))
             else:
-                value = handler(msg["payload"])
+                from mvf_sdk import _types
+
+                kind = _types.of_handler(handler)[0]
+                value = handler(_types.build(kind, msg["payload"]))
                 if number is not None:
                     _respond(number, {"payload": value})
         except BaseException as exc:  # a handler must not end the delivery
@@ -536,8 +564,15 @@ def request(topic, payload, timeout=1.0):
     return pending
 
 
+def _plain(value):
+    """A dataclass as the object it stands for."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    raise TypeError("an event payload cannot hold a {}".format(type(value).__name__))
+
+
 def _say(message):
-    message = json.dumps(message)
+    message = json.dumps(message, default=_plain)
     if len(message) > 4096:
         raise ValueError("an event payload is at most 4 KiB")
     _stderr_line("event", message)

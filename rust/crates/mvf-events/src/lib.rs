@@ -5,6 +5,10 @@
 //! and topic. A `state` topic keeps its latest value, hands it to a subscriber when it attaches and
 //! keeps only the newest one waiting.
 
+mod fits;
+
+pub use fits::fits;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

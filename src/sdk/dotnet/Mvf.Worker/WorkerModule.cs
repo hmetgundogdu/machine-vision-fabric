@@ -101,6 +101,7 @@ public static class WorkerModule
                 declaration["subscribes"] = new JsonArray(subscribed);
             }
 
+            Events.Describe(declaration);
             Console.Out.WriteLine(declaration.ToJsonString());
             return 0;
         }

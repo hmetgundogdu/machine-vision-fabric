@@ -80,3 +80,6 @@ if (answer.Done) Use(answer.Result());
 `Events.PublishConfirmed` says which subscribers took the message. A node without ports runs with
 `WorkerModule.RunEvents(id, hooks)`; `examples/EventNode` is one. `ModuleHooks.OnConfigure`
 receives the node's `config`.
+
+`Events.Publishes`, `Events.Expects` and `Events.Replies` give `mvf check` the payload types, as
+JSON Schema, to compare with the topics.

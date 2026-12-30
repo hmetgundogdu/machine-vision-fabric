@@ -70,6 +70,7 @@ public static class Events
     private static readonly ConcurrentDictionary<string, Func<JsonNode?, JsonNode?>> Handlers = new();
     private static readonly ConcurrentDictionary<long, Pending> Waiting = new();
     private static long _numbers;
+    private static readonly ConcurrentDictionary<(string What, string Topic), string> Types = new();
 
     [ThreadStatic]
     private static bool _inFrame;
@@ -86,6 +87,28 @@ public static class Events
     internal static bool TakesPart => !Handlers.IsEmpty || Host;
 
     internal static IEnumerable<string> Subscribed => Handlers.Keys.Order(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Declares, as JSON Schema, what this node publishes or asks on a topic, for
+    /// <c>mvf check</c> to compare with it. Call before a <c>WorkerModule.Run*</c> method.
+    /// </summary>
+    public static void Publishes(string topic, JsonNode schema) => Types[("publishes", topic)] = schema.ToJsonString();
+
+    /// <summary>Declares what this node's handler of a topic takes.</summary>
+    public static void Expects(string topic, JsonNode schema) => Types[("expects", topic)] = schema.ToJsonString();
+
+    /// <summary>Declares what this node's handler of a <c>request</c> topic answers.</summary>
+    public static void Replies(string topic, JsonNode schema) => Types[("replies", topic)] = schema.ToJsonString();
+
+    /// <summary>Adds the declared types to a node's declaration.</summary>
+    internal static void Describe(JsonNode declaration)
+    {
+        foreach (var group in Types.GroupBy(t => t.Key.What))
+        {
+            declaration[group.Key] = new JsonObject(group.Select(t =>
+                KeyValuePair.Create(t.Key.Topic, JsonNode.Parse(t.Value))));
+        }
+    }
 
     /// <summary>
     /// Registers the handler of a topic the project lists this node under. Handlers run one at a

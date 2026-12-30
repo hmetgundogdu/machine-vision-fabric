@@ -23,6 +23,8 @@ int main() {
         const json taken = publish_confirmed("part.echo", echo, std::chrono::seconds(10)).result();
         publish("part.done", {{"n", echo["n"]}, {"taken", taken}});
     });
+    declare_expects("part.seen", {{"type", "object"}, {"properties", {{"n", {{"type", "integer"}}}}}});
+    declare_replies("recipe.get", {{"type", "object"}, {"required", {"thread"}}});
     ModuleHooks hooks;
     hooks.on_start = [] { publish("node.up", {{"sdk", "cpp"}}); };
     hooks.on_configure = [](const json& config) { publish("node.configured", config); };

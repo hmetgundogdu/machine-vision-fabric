@@ -573,6 +573,7 @@ struct Events {
     std::deque<Request> requests; // the engine's, once a thread of its own reads the channel
     std::deque<json> mail;
     bool started = false;
+    json types = json::object(); // "publishes" | "expects" | "replies" -> topic -> schema
 };
 
 // Never destroyed, for the same reason as the wire.
@@ -914,11 +915,29 @@ bool describe(const char* declaration) {
     {
         std::lock_guard<std::mutex> lock(events().mutex);
         for (const auto& entry : events().handlers) d["subscribes"].push_back(entry.first);
+        for (const auto& [what, types] : events().types.items()) d[what] = types;
     }
     std::cout << d.dump() << std::endl;
     return true;
 }
 }  // namespace
+
+namespace {
+void declare(const char* what, const std::string& topic, const json& schema) {
+    std::lock_guard<std::mutex> lock(events().mutex);
+    events().types[what][topic] = schema;
+}
+}  // namespace
+
+void declare_publishes(const std::string& topic, const json& schema) {
+    declare("publishes", topic, schema);
+}
+void declare_expects(const std::string& topic, const json& schema) {
+    declare("expects", topic, schema);
+}
+void declare_replies(const std::string& topic, const json& schema) {
+    declare("replies", topic, schema);
+}
 
 int run_events(const std::string& module_id, ModuleHooks hooks) {
     if (describe(R"({"inputs":[],"outputs":[]})")) {

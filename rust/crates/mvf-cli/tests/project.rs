@@ -394,3 +394,103 @@ fn a_node_without_ports_that_dies_is_restarted_under_its_policy() {
     assert!(!ok && text.contains("the run ends"), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+const TYPED_CAMERA: &str = r#"import dataclasses
+import time
+
+from mvf_sdk import node, publish, publishes, Image
+
+@dataclasses.dataclass
+class Part:
+    n: int
+    tag: str = "none"
+
+publishes("part.seen", Part)
+
+@node
+def camera():
+    n = 0
+    while True:
+        n += 1
+        publish("part.seen", Part(n))
+        time.sleep(0.05)
+        yield Image(bytes(4), width=4, height=1)
+"#;
+
+const TYPED_PANEL: &str = r#"import dataclasses
+
+from mvf_sdk import node, subscribe
+
+@dataclasses.dataclass
+class Seen:
+    n: KIND
+
+@subscribe("part.seen")
+def seen(part: Seen):
+    with open("typed.txt", "a") as f:
+        f.write("{} {}\n".format(type(part).__name__, part.n))
+
+@node
+def panel() -> None:
+    pass
+"#;
+
+#[test]
+fn declared_payload_types_are_compared_at_load_and_arrive_typed() {
+    let dir = temp("types");
+    write(&dir, "nodes/camera/main.py", TYPED_CAMERA);
+    let panel = |kind: &str| {
+        write(
+            &dir,
+            "nodes/panel/main.py",
+            &TYPED_PANEL.replace("KIND", kind),
+        );
+    };
+    let check = |publishers: &str, schema: &str| {
+        write(
+            &dir,
+            "mvf.yaml",
+            &format!(
+                "name: line\nversion: 1.0.0\nnodes:\n  camera: {{ path: nodes/camera }}\n  panel: {{ path: nodes/panel }}\nflow: []\nevents:\n  part.seen: {{ publishers: [{publishers}], subscribers: [panel]{schema} }}\n"
+            ),
+        );
+        mvf(&dir, &["check"])
+    };
+    let numbers = ", schema: { type: object, required: [n], properties: { n: { type: integer } } }";
+
+    panel("int");
+    let (ok, text) = check("camera", numbers);
+    assert!(ok, "{text}");
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "3"]);
+    assert!(ok, "{text}");
+    let got = read(&dir, "typed.txt");
+    assert_eq!(got.first().map(String::as_str), Some("Seen 1"), "{text}");
+
+    // The subscriber wants another type than the topic has, or, without a schema, than is sent.
+    panel("str");
+    for schema in [numbers, ""] {
+        let (ok, text) = check("camera", schema);
+        assert!(
+            !ok && text.contains("expects another type on `part.seen`")
+                && text.contains("$.n: may be integer, not string"),
+            "{text}"
+        );
+    }
+
+    // The publisher sends something the topic does not take, or is not one of its publishers.
+    panel("str");
+    let (ok, text) = check(
+        "camera",
+        ", schema: { type: object, properties: { n: { type: string } } }",
+    );
+    assert!(
+        !ok && text.contains("publishes another type on `part.seen`"),
+        "{text}"
+    );
+    let (ok, text) = check("panel", "");
+    assert!(
+        !ok && text.contains("add it to that topic's `publishers`"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

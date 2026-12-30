@@ -5,7 +5,8 @@ import os
 import sys
 import typing
 
-from . import MediaType, NodeOutput, _handlers, run_node, run_source, source_frame
+from . import (MediaType, NodeOutput, _declared_types, _handlers, run_node, run_source,
+               source_frame)
 from ._declare import Image, Result, Tensor, _describe, _registered
 
 
@@ -103,6 +104,7 @@ def main(argv=None):
         out, sys.stdout = sys.stdout, sys.stderr
         description = _describe(load(path))
         description["subscribes"] = sorted(_handlers)
+        description.update(_declared_types())
         sys.stdout = out
         print(json.dumps(description))
         return

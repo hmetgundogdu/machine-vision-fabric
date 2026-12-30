@@ -494,6 +494,14 @@ fn node_publishes_subscribes_asks_and_answers(sdk: Sdk, name: &str) {
         serde_json::json!(["part.seen", "recipe.get"])
     );
     assert_eq!(declared["inputs"], serde_json::json!([]));
+    assert_eq!(
+        declared["expects"]["part.seen"]["properties"]["n"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        declared["replies"]["recipe.get"]["required"],
+        serde_json::json!(["thread"])
+    );
 
     let mut contract = mvf_contract::parse_contract(&format!(
         "apiVersion: mvf.dev/v1alpha1\nkind: NodeContract\nmetadata: {{ id: sdk.events, version: 1.0.0 }}\nspec:\n  ports:\n    inputs: [ {{ name: none, channel: data, type: json }} ]\n  artifacts: [ {{ backend: worker, runtime: executable, entry: {entry} }} ]\n  isolation: {{ minimum: process }}\n"
