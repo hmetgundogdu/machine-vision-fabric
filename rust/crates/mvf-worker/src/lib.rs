@@ -457,6 +457,7 @@ fn build_worker_node(
         produced: 0,
         attached: false,
         delivery: None,
+        replies: None,
         storage,
         protocol,
     }))
@@ -713,6 +714,8 @@ struct WorkerNode {
     attached: bool,
     /// Delivers subscribed messages to the running process.
     delivery: Option<delivery::Delivery>,
+    /// Writes the answers to what the running process published.
+    replies: Option<delivery::Replies>,
     /// This generation's mounts; scratch and artifact views go when it stops.
     storage: Option<mvf_storage::Grant>,
     /// Highest protocol offered to the child.
@@ -781,7 +784,20 @@ impl WorkerNode {
         let Some(router) = self.services.events.clone() else {
             return;
         };
-        if !self.attached || !router.subscribes(&self.node_id) {
+        if !self.attached {
+            return;
+        }
+        if self.features.iter().any(|f| f == "events")
+            && let Some(process) = self.process.as_ref()
+        {
+            self.replies = delivery::Replies::start(
+                std::sync::Arc::clone(&router),
+                &self.node_id,
+                process.current_generation(),
+                process,
+            );
+        }
+        if !router.subscribes(&self.node_id) {
             return;
         }
         if !self.features.iter().any(|f| f == "events") {
@@ -814,6 +830,7 @@ impl WorkerNode {
             && router.generation(&self.node_id) != Some(generation)
         {
             self.delivery = None;
+            self.replies = None;
             self.attach();
             self.deliver();
         }
@@ -1163,9 +1180,10 @@ fn spare_spawner(
             None => services.arena().map_err(resource)?,
         };
         let offer = (protocol >= 2).then(|| process::Offer::new(0));
-        let env = offer
+        let mut env = offer
             .as_ref()
             .map_or_else(process::Offer::none, process::Offer::env);
+        env.extend(events_env(&services, &node));
         let launch = ProcessLauncher { spec: spec.clone() }.prepare(arena.path(), &env)?;
         let mut process = WorkerProcess::spawn(&launch, &node, 0, &services.logs, offer)
             .map_err(|e| NodeError::new(NodeErrorKind::StartFailed, e.to_string()))?;
@@ -1189,11 +1207,24 @@ fn spare_spawner(
     })
 }
 
+/// Tells a child that this host answers what it publishes, when its node has topics.
+fn events_env(services: &HostServices, node: &str) -> Option<(String, String)> {
+    services
+        .events
+        .as_ref()
+        .filter(|router| router.takes_part(node))
+        .map(|_| ("MVF_EVENTS".into(), "1".into()))
+}
+
 fn resource(e: ArenaError) -> NodeError {
     NodeError::from_arena(&e)
 }
 
 impl NodeHandle for WorkerNode {
+    fn alive(&mut self) -> bool {
+        self.process.as_mut().is_some_and(|p| !p.has_exited())
+    }
+
     fn start(&mut self, ctx: &LifecycleContext<'_>) -> Result<(), NodeError> {
         let started = Instant::now();
         let deadline = started + ctx.budget;
@@ -1236,9 +1267,10 @@ impl NodeHandle for WorkerNode {
                 };
                 let arena = self.arena()?;
                 let offer = (self.protocol >= 2).then(|| process::Offer::new(self.generation));
-                let env = offer
+                let mut env = offer
                     .as_ref()
                     .map_or_else(process::Offer::none, process::Offer::env);
+                env.extend(events_env(&self.services, &self.node_id));
                 let spec = self.launcher.prepare(arena.path(), &env)?;
                 let process = WorkerProcess::spawn(
                     &spec,
@@ -1617,10 +1649,12 @@ impl NodeHandle for WorkerNode {
     }
 
     fn stop(&mut self, ctx: &LifecycleContext<'_>) -> StopOutcome {
-        // Mail already accepted is handed over first, within the stop budget.
+        // Mail already accepted is handed over first, within the stop budget. Answers still go
+        // out meanwhile, as a handler may wait for one.
         if let Some(delivery) = self.delivery.take() {
             delivery.finish(ctx.budget);
         }
+        self.replies = None;
         let Some(mut process) = self.process.take() else {
             self.detach();
             return StopOutcome::AlreadyStopped;
@@ -1673,6 +1707,7 @@ impl Drop for WorkerNode {
         // The process (if any) is killed and reaped by its own Drop first.
         self.process.take();
         self.delivery = None;
+        self.replies = None;
         self.detach();
         self.launcher.cleanup();
         // Scratch and artifact views live as long as the generation (a stop/start re-open keeps

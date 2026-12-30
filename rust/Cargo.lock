@@ -1704,6 +1704,7 @@ dependencies = [
  "libc",
  "mvf-contract",
  "mvf-engine",
+ "mvf-events",
  "mvf-graph",
  "mvf-memory",
  "ring",

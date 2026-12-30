@@ -81,6 +81,62 @@ impl Drop for Delivery {
     }
 }
 
+/// A `deliver` frame: a message, or the answer to something the node published.
+fn frame(number: u64, generation: u32, body: &serde_json::Value) -> Vec<u8> {
+    let body = body.to_string();
+    let mut header = Header::new(Kind::Deliver, number, generation);
+    header.length = body.len() as u32;
+    let mut frame = header.encode().to_vec();
+    frame.extend_from_slice(body.as_bytes());
+    frame
+}
+
+/// Writes the answers to what one process published, as they come: beside [`Delivery`], so that a
+/// handler that waits for an answer gets it. Dropping it stops it without waiting.
+#[derive(Debug)]
+pub(crate) struct Replies {
+    stop: Arc<AtomicBool>,
+}
+
+impl Replies {
+    pub(crate) fn start(
+        router: Arc<Router>,
+        node: &str,
+        generation: u32,
+        process: &WorkerProcess,
+    ) -> Option<Self> {
+        let stdin = process.stdin();
+        let node = node.to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        std::thread::Builder::new()
+            .name("mvf-replies".into())
+            .spawn(move || {
+                while !stopped.load(Ordering::SeqCst) {
+                    let Some(reply) = router.receive_reply(&node, generation, SLICE) else {
+                        if router.generation(&node) != Some(generation) {
+                            return;
+                        }
+                        continue;
+                    };
+                    let mut body = reply.body;
+                    body["reply"] = reply.id.into();
+                    if !write_frame(&stdin, &frame(reply.id, generation, &body)) {
+                        return;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { stop })
+    }
+}
+
+impl Drop for Replies {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
 struct Pump {
     router: Arc<Router>,
     node: String,
@@ -111,22 +167,26 @@ impl Pump {
                 }
                 continue;
             };
-            let body = serde_json::json!({
+            let mut body = serde_json::json!({
                 "topic": message.topic,
                 "source": message.source,
                 "payload": &*message.payload,
-            })
-            .to_string();
-            let mut header = Header::new(Kind::Deliver, message.sequence, self.generation);
-            header.length = body.len() as u32;
-            let mut frame = header.encode().to_vec();
-            frame.extend_from_slice(body.as_bytes());
-            if !write_frame(&self.stdin, &frame) {
+            });
+            if let Some(number) = message.request {
+                body["request"] = number.into();
+            }
+            if !write_frame(
+                &self.stdin,
+                &frame(message.sequence, self.generation, &body),
+            ) {
                 return self.lost();
             }
             loop {
                 match self.handled.recv_timeout(SLICE) {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        self.router.delivered(&self.node, &message.topic);
+                        break;
+                    }
                     Err(RecvTimeoutError::Timeout) if !self.stop.load(Ordering::SeqCst) => {}
                     Err(RecvTimeoutError::Timeout) => return,
                     Err(RecvTimeoutError::Disconnected) => return self.lost(),

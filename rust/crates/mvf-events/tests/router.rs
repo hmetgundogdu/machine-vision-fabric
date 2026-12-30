@@ -15,6 +15,7 @@ fn topic(name: &str, kind: Kind, publishers: &[&str], subscribers: &[&str]) -> T
         schema: json!({"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}),
         publishers: publishers.iter().map(|s| s.to_string()).collect(),
         subscribers: subscribers.iter().map(|s| s.to_string()).collect(),
+        reply: None,
         overflow: Overflow::Reject,
     }
 }
@@ -188,4 +189,100 @@ fn mistakes_in_the_declaration_are_refused_at_load() {
     for bad in [two, lossy, topic("No Good", Kind::Event, &["a"], &["b"])] {
         assert!(Router::new(vec![bad], Limits::default()).is_err());
     }
+}
+
+#[test]
+fn counts_say_what_each_node_did_with_each_topic() {
+    let r = router(vec![topic(
+        "part.seen",
+        Kind::Event,
+        &["cam"],
+        &["ui", "log"],
+    )]);
+    r.attach("cam", 1);
+    r.attach("ui", 1);
+    for n in 0..3 {
+        r.publish("cam", 1, "part.seen", None, json!({"n": n}), None)
+            .expect("published");
+    }
+    assert!(
+        r.publish("cam", 1, "part.seen", None, json!({}), None)
+            .is_err()
+    );
+    assert_eq!(n(r.receive("ui", 1, NOW)), Some(0));
+    r.delivered("ui", "part.seen");
+    r.detach("ui");
+    let counts = r.counts();
+    let of = |node: &str| {
+        counts
+            .iter()
+            .find(|c| c.node == node)
+            .map(|c| (c.published, c.delivered, c.refused, c.dropped))
+    };
+    assert_eq!(of("cam"), Some((3, 0, 1, 0)));
+    // One handled, one refused by the full mailbox, one left when it stopped.
+    assert_eq!(of("ui"), Some((0, 1, 1, 1)));
+    // It never ran: every message is lost.
+    assert_eq!(of("log"), Some((0, 0, 0, 3)));
+}
+
+#[test]
+fn a_request_is_answered_once_by_its_one_subscriber() {
+    let mut asked = topic("recipe.get", Kind::Request, &["ui"], &["store"]);
+    asked.reply = Some(json!({"type": "string"}));
+    let r = router(vec![asked]);
+    r.attach("ui", 1);
+    let ask = |id, n| {
+        r.request(
+            "ui",
+            1,
+            "recipe.get",
+            json!({"n": n}),
+            Duration::from_secs(5),
+            id,
+        )
+    };
+    assert_eq!(
+        ask(1, 1),
+        Err(Refused::NotTaken(Admission::Unavailable)),
+        "nobody to ask"
+    );
+    r.attach("store", 1);
+    ask(2, 2).expect("asked");
+    let message = r.receive("store", 1, NOW).expect("mail");
+    let number = message.request.expect("a request");
+    assert_eq!(
+        r.respond("ui", 1, number, Ok(json!("x"))),
+        Err(Refused::NoRequest),
+        "not the one asked"
+    );
+    r.respond("store", 1, number, Ok(json!("M8")))
+        .expect("answered");
+    assert_eq!(
+        r.respond("store", 1, number, Ok(json!("M8"))),
+        Err(Refused::NoRequest)
+    );
+    let reply = r.receive_reply("ui", 1, NOW).expect("reply");
+    assert_eq!((reply.id, reply.body["payload"].as_str()), (2, Some("M8")));
+
+    // A reply that does not fit is an error for the caller, not a value.
+    ask(3, 3).expect("asked");
+    let number = r
+        .receive("store", 1, NOW)
+        .and_then(|m| m.request)
+        .expect("request");
+    assert!(matches!(
+        r.respond("store", 1, number, Ok(json!(7))),
+        Err(Refused::Schema(_))
+    ));
+    assert_eq!(
+        r.receive_reply("ui", 1, NOW).expect("reply").body["ok"],
+        false
+    );
+
+    // The one asked stops: the caller hears it at once.
+    ask(4, 4).expect("asked");
+    r.detach("store");
+    let reply = r.receive_reply("ui", 1, NOW).expect("reply");
+    assert_eq!((reply.id, &reply.body["ok"]), (4, &json!(false)));
 }

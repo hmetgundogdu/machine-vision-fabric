@@ -519,7 +519,7 @@ pub fn execute(request: Request) -> Result<String, String> {
 /// Every line's health in Prometheus text format.
 fn metrics() -> String {
     let mut out = String::from(
-        "# TYPE mvf_line_up gauge\n# TYPE mvf_camera_fps gauge\n# TYPE mvf_result_fps gauge\n# TYPE mvf_latency_p99_seconds gauge\n# TYPE mvf_deadline_misses_total counter\n# TYPE mvf_line_disk_bytes gauge\n# TYPE mvf_collect_dropped_total counter\n",
+        "# TYPE mvf_line_up gauge\n# TYPE mvf_camera_fps gauge\n# TYPE mvf_result_fps gauge\n# TYPE mvf_latency_p99_seconds gauge\n# TYPE mvf_deadline_misses_total counter\n# TYPE mvf_line_disk_bytes gauge\n# TYPE mvf_collect_dropped_total counter\n# TYPE mvf_event_published_total counter\n# TYPE mvf_event_delivered_total counter\n# TYPE mvf_event_refused_total counter\n# TYPE mvf_event_dropped_total counter\n",
     );
     for name in line::names() {
         let Ok(line) = Line::installed(&name) else {
@@ -543,6 +543,20 @@ fn metrics() -> String {
         );
         add("mvf_deadline_misses_total", s.deadline_misses as f64);
         add("mvf_line_disk_bytes", (s.disk_mib * 1024 * 1024) as f64);
+        for e in &s.events {
+            let labels = format!(
+                "{{line=\"{name}\",topic=\"{}\",node=\"{}\"}}",
+                e.topic, e.node
+            );
+            for (metric, value) in [
+                ("mvf_event_published_total", e.published),
+                ("mvf_event_delivered_total", e.delivered),
+                ("mvf_event_refused_total", e.refused),
+                ("mvf_event_dropped_total", e.dropped),
+            ] {
+                out.push_str(&format!("{metric}{labels} {value}\n"));
+            }
+        }
     }
     out.push_str(&format!(
         "mvf_collect_dropped_total {}\n",

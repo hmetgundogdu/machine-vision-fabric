@@ -71,6 +71,20 @@ payload}>"}`. After each `deliver` it writes `{"level": "event-done", "message":
 handler has finished; the host sends no further `deliver` before that. A subscriber keeps reading
 stdin while it handles a request.
 
+**Answers.** A host that answers publishes sets `MVF_EVENTS=1` for a node that has topics; such a
+node lists `events` in `hello` and reads stdin on a thread of its own. Its event message may then
+carry:
+
+| Member | Meaning | Comes back as `deliver` |
+|---|---|---|
+| `"ack": n` | say what became of this publish | `{reply: n, ok, outcomes: {node: "accepted" \| "full" \| "unavailable"}}` or `{reply: n, ok: false, error}` |
+| `"request": n, "timeoutMs": t` | ask the one subscriber of a `request` topic | `{reply: n, ok, payload}` or `{reply: n, ok: false, error}` |
+
+A `deliver` with `reply` is not mail: no `event-done` follows it, and it may arrive while a handler
+runs. A request reaches its subscriber as `{topic, source, payload, request: m}`; before its
+`event-done` it writes an event message `{"respond": m, "payload": ...}` or
+`{"respond": m, "error": "..."}`.
+
 **`execute` body.**
 
 | Offset | Size | Field |

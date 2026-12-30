@@ -12,7 +12,9 @@ use std::process::{Command, Stdio};
 use mvf_contract::{Channel, ContractError, NodeContract, parse_contract, yaml};
 use mvf_engine::HostResolver;
 use mvf_events::{Kind, Overflow, Topic};
-use mvf_graph::{ContractResolver, PipelineDocument};
+use mvf_graph::{
+    ContractResolver, FailureMode, FailurePolicy, FailurePolicySpec, PipelineDocument,
+};
 use mvf_worker::NodeEnv;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -78,6 +80,9 @@ struct EventTopic {
     /// JSON Schema every payload is checked against (default: any object).
     #[serde(default)]
     schema: Option<Value>,
+    /// JSON Schema of the answer to a `request` (default: anything).
+    #[serde(default)]
+    reply: Option<Value>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -86,6 +91,7 @@ enum EventKind {
     #[default]
     Event,
     State,
+    Request,
 }
 
 /// The declared topics as the router takes them; every publisher and subscriber has to be a node.
@@ -107,7 +113,9 @@ fn topics(
                 kind: match topic.kind {
                     EventKind::Event => Kind::Event,
                     EventKind::State => Kind::State,
+                    EventKind::Request => Kind::Request,
                 },
+                reply: topic.reply.clone(),
                 schema: topic
                     .schema
                     .clone()
@@ -187,6 +195,8 @@ pub struct Resident {
     /// A worker contract with no ports.
     pub contract: NodeContract,
     pub config: Map<String, Value>,
+    /// What to do when it dies; without one the line carries on without it.
+    pub on_error: Option<FailurePolicy>,
 }
 
 /// Whether `path` names a project (a directory, or an `mvf.yaml`) rather than a pipeline file.
@@ -547,6 +557,38 @@ impl Builder<'_> {
         }
     }
 
+    /// What to do when a node without ports dies: its own `onError`, else the run's for nodes
+    /// when that restarts. Without either, the line carries on without it, as it always has.
+    fn resident_policy(&mut self, id: &str, spec: &Map<String, Value>) -> Option<FailurePolicy> {
+        let parse = |v: &Value| serde_json::from_value::<FailurePolicySpec>(v.clone());
+        if let Some(own) = spec.get("onError") {
+            return match parse(own) {
+                Ok(policy) => {
+                    let policy = policy.policy();
+                    if policy.fallback.is_some() {
+                        self.report.at(
+                            &["nodes", id, "onError"],
+                            "events.resident",
+                            format!("node `{id}` has no ports, so it has no fallback"),
+                        );
+                    }
+                    Some(policy)
+                }
+                Err(e) => {
+                    self.report.at(
+                        &["nodes", id, "onError"],
+                        "events.resident",
+                        format!("node `{id}`: onError: {e}"),
+                    );
+                    None
+                }
+            };
+        }
+        let run = self.file.run.as_ref()?.get("onError")?.get("nodes")?;
+        let policy = parse(run).ok()?.policy();
+        (policy.mode == FailureMode::Restart).then_some(policy)
+    }
+
     fn takes_part(&self, id: &str) -> bool {
         let id = id.to_string();
         self.file
@@ -668,7 +710,7 @@ impl Builder<'_> {
             if resident.is_some()
                 && let Some(key) = spec
                     .keys()
-                    .find(|k| !["id", "module", "config"].contains(&k.as_str()))
+                    .find(|k| !["id", "module", "config", "onError"].contains(&k.as_str()))
             {
                 self.report.at(
                     &["nodes", id, key],
@@ -677,16 +719,21 @@ impl Builder<'_> {
                 );
             }
             match (resident, self.contracts.get(id)) {
-                (Some(contract), Some((source, _))) => self.residents.push(Resident {
-                    id: id.clone(),
-                    source: source.clone(),
-                    contract: contract.clone(),
-                    config: spec
-                        .get("config")
-                        .and_then(Value::as_object)
-                        .cloned()
-                        .unwrap_or_default(),
-                }),
+                (Some(contract), Some((source, _))) => {
+                    let source = source.clone();
+                    let on_error = self.resident_policy(id, &spec);
+                    self.residents.push(Resident {
+                        on_error,
+                        id: id.clone(),
+                        source,
+                        contract: contract.clone(),
+                        config: spec
+                            .get("config")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default(),
+                    });
+                }
                 _ => specs.push(Value::Object(spec)),
             }
             nodes.insert(id.clone(), Node { contract, loops });

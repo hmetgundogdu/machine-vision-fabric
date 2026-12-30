@@ -242,6 +242,12 @@ pub trait NodeHandle: Send {
         Ok(())
     }
 
+    /// Whether whatever this node runs in is still there. Only asked of a node outside the
+    /// graph, which no cycle would find out about.
+    fn alive(&mut self) -> bool {
+        true
+    }
+
     /// Runs one cycle.
     fn execute(&mut self, ctx: &ExecContext<'_>, inputs: &Inputs) -> Result<Execution, NodeError>;
 

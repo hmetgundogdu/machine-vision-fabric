@@ -115,11 +115,69 @@ What delivery promises:
 - When the run ends, mail already accepted is delivered within the node's drain time; the rest is
   lost and counted in the log.
 
+### Was it accepted?
+
+`publish(topic, payload, confirm=True)` returns at once with a `Pending`. Its `result()` says, for
+each subscriber, `accepted` (in its mailbox, not yet handled), `full` or `unavailable`, and raises
+`EventRefused` when the whole publish was refused.
+
+### Asking a node something
+
+A `request` topic has exactly one subscriber. What its handler returns is the answer:
+
+```yaml
+events:
+  recipe.get: { kind: request, publishers: [panel], subscribers: [store], reply: { type: object } }
+```
+
+```python
+# in store
+@subscribe("recipe.get")
+def recipe(payload):
+    return {"thread": "M8"}
+
+# in panel
+answer = request("recipe.get", {"name": "m"}, timeout=1.0)   # returns at once
+if answer.done():
+    use(answer.result())
+```
+
+- `result()` waits at most until the timeout. It raises `TimeoutError` when no answer came and
+  `EventRefused` when the node is not running, stopped, has a full mailbox, raised, or answered
+  with something that does not fit `reply`.
+- **It never holds a frame.** Inside the node function of a graph node, `result()` raises unless
+  `done()` is already true. Ask, carry on, and look again on a later frame; or wait in a handler or
+  in a thread of your own.
+- A request not handled by its timeout is dropped unhandled. A handler that is already running
+  runs to its end, so do not repeat a request whose handler moves something.
+- At most 64 requests of one node wait at a time. Two handlers that ask each other wait out their
+  timeouts.
+
+### A node without ports that dies
+
+Nothing in the graph would notice, so the runtime watches it. Its `onError` says what happens:
+
+| `onError` | |
+|---|---|
+| none | A warning; the line carries on without it. `run.onError.nodes: restart` applies when the node has none of its own. |
+| `skip` | The same. |
+| `restart` | A new process after `backoffMs`, doubled each time up to `maxBackoffMs`. After `limit` restarts in a row the run ends; a node that stayed up for a minute starts counting afresh. |
+| `fail` | The run ends. |
+
+What it missed meanwhile is lost; `state` topics give it their latest value again.
+
+### Counts
+
+`mvf agent status --json` lists, under `events`, what each node did with each topic since the line
+started: `published`, `delivered` (handler finished), `refused` (a publisher: refused publishes; a
+subscriber: its mailbox was full) and `dropped` (it was not running, stopped, or the message
+expired first). The same are on `/metrics` as `mvf_event_published_total`,
+`mvf_event_delivered_total`, `mvf_event_refused_total` and `mvf_event_dropped_total`, with the
+labels `line`, `topic` and `node`.
+
 Limits today: only Python program nodes can subscribe (C# and C++ nodes cannot publish or receive);
-serial mode only; a node without ports that dies is reported but not restarted, and does not show
-in the node list; there are no commands to one node, no acknowledgement to the publisher and
-nothing limits two nodes that keep answering each other. Keep safety decisions, such as what the
-PLC does, on the graph.
+serial mode only; there are no commands to one node, and nothing limits two nodes that keep
+answering each other with events. Keep safety decisions, such as what the PLC does, on the graph.
 
 ## Flow
 

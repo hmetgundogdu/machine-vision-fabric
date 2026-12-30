@@ -19,13 +19,16 @@ import mmap
 import queue
 import struct
 import threading
+import time
+import itertools
 
 __version__ = "2.1.0"
 
 __all__ = [
     "run_classifier", "run_processor", "run_analyzer", "log", "Payload", "Output",
     "AnalysisOutput", "analysis", "blob", "tensor", "MediaType", "ElementType",
-    "node", "Image", "Result", "Tensor", "publish", "subscribe"
+    "node", "Image", "Result", "Tensor", "publish", "subscribe", "request", "Pending",
+    "EventRefused"
 ]
 
 # ---- typed-payload descriptor (must match Mvf.Abstractions.PayloadDescriptor) ----
@@ -327,6 +330,74 @@ class _V2:
 _wire = None
 _stderr_lock = threading.Lock()
 _handlers = {}  # topic -> the function `subscribe` registered
+_pending = {}  # number -> the Pending that waits for the host's answer
+_pending_lock = threading.Lock()
+_numbers = itertools.count(1)
+_frame_thread = None  # the thread a frame is being handled on, while it is
+
+
+class EventRefused(RuntimeError):
+    """The host refused what was published or asked, or the node asked could not answer."""
+
+
+class Pending:
+    """An answer that is still on its way (see :func:`request` and :func:`publish`)."""
+
+    def __init__(self):
+        self._done = threading.Event()
+        self._answer = None
+        self._deadline = 0.0
+        self._number = 0
+
+    def done(self):
+        """Whether :meth:`result` would return (or raise) without waiting."""
+        return self._done.is_set() or time.monotonic() >= self._deadline
+
+    def result(self):
+        """Wait for the answer, at most until the timeout it was made with.
+
+        Raises :class:`TimeoutError` when none came and :class:`EventRefused` when the host or the
+        other node said no. It never holds a frame: inside the node function of a graph node, ask
+        only once :meth:`done` says so, or wait in a handler or a thread of your own.
+        """
+        if not self.done() and threading.current_thread() is _frame_thread:
+            raise RuntimeError("waiting here would hold the frame; check done() first")
+        if not self._done.wait(max(0.0, self._deadline - time.monotonic())):
+            with _pending_lock:
+                _pending.pop(self._number, None)
+            raise TimeoutError("no answer in time")
+        if not self._answer.get("ok"):
+            raise EventRefused(self._answer.get("error") or "refused")
+        return self._answer.get("payload", self._answer.get("outcomes"))
+
+
+def _events_host():
+    """Whether the host answers what this node publishes (it says so when the node has topics)."""
+    return os.environ.get("MVF_EVENTS") == "1"
+
+
+def _expect(timeout):
+    """A new Pending, registered before anything that could be answered is sent."""
+    if not _events_host():
+        raise EventRefused("this `mvf` does not answer events: it needs a newer version")
+    pending = Pending()
+    pending._number = next(_numbers)
+    pending._deadline = time.monotonic() + timeout
+    with _pending_lock:
+        now = time.monotonic()
+        for number, old in list(_pending.items()):
+            if old._deadline < now:
+                del _pending[number]
+        _pending[pending._number] = pending
+    return pending
+
+
+def _answered(msg):
+    with _pending_lock:
+        pending = _pending.pop(msg.get("reply"), None)
+    if pending is not None:
+        pending._answer = msg
+        pending._done.set()
 
 
 def _stderr_line(level, message):
@@ -343,7 +414,8 @@ def subscribe(topic):
     Handlers run one at a time, in the order of delivery, on a thread of their own: a slow one holds
     back the node's later messages, not its frames. State shared with the node function needs the
     same care as with any other thread. Delivery is at most once; the current value of a ``state``
-    topic arrives when the node starts.
+    topic arrives when the node starts. For a ``request`` topic what the function returns is the
+    answer, and what it raises reaches the one who asked as :class:`EventRefused`.
     """
     def register(function):
         if topic in _handlers:
@@ -354,39 +426,67 @@ def subscribe(topic):
     return register
 
 
+def _respond(number, answer):
+    message = json.dumps(dict(answer, respond=number))
+    if len(message) > 4096:
+        message = json.dumps({"respond": number, "error": "the answer is over 4 KiB"})
+    _stderr_line("event", message)
+
+
 def _handle_events(events):
     while True:
         msg = events.get()
+        number = msg.get("request")
         try:
             handler = _handlers.get(msg["topic"])
             if handler is None:
                 _stderr_line("warn", "no handler for topic `{}`".format(msg["topic"]))
             else:
-                handler(msg["payload"])
+                value = handler(msg["payload"])
+                if number is not None:
+                    _respond(number, {"payload": value})
         except BaseException as exc:  # a handler must not end the delivery
             _stderr_line("error", "handler of `{}` failed: {!r}".format(msg["topic"], exc))
+            if number is not None:
+                _respond(number, {"error": "{}: {}".format(type(exc).__name__, exc)[:500]})
         finally:
             _stderr_line("event-done", "")
 
 
-def _requests():
-    """The engine's requests. A node that subscribes is read by a thread of its own, so mail
-    arrives also while a request is being handled."""
-    if not _handlers:
-        yield from channel().messages()
+_mailroom = None  # the engine's requests, once a thread of its own reads the channel
+
+
+def _start_mailroom():
+    """A node that takes part in events is read by a thread of its own, so that mail and answers
+    arrive also while a request of the engine is being handled."""
+    global _mailroom
+    if _mailroom is not None or not (_handlers or _events_host()):
         return
     wire, requests, events = channel(), queue.Queue(), queue.Queue()
+    _mailroom = requests
 
     def read():
         try:
             for msg in wire.messages():
-                (events if msg.get("type") == "deliver" else requests).put(msg)
+                if msg.get("type") != "deliver":
+                    requests.put(msg)
+                elif "reply" in msg:
+                    _answered(msg)
+                else:
+                    events.put(msg)
         finally:
             requests.put(None)
 
     threading.Thread(target=read, name="mvf-read", daemon=True).start()
     threading.Thread(target=_handle_events, args=(events,), name="mvf-events", daemon=True).start()
-    yield from iter(requests.get, None)
+
+
+def _requests():
+    """The engine's requests."""
+    if _mailroom is None:
+        yield from channel().messages()
+    else:
+        yield from iter(_mailroom.get, None)
 
 
 def channel():
@@ -401,15 +501,43 @@ def _send(obj):
     channel().send(obj)
 
 
-def publish(topic, payload):
+def publish(topic, payload, confirm=False, timeout=1.0):
     """Publish an event or a new state value on a topic the project declares (``events:``).
 
     Call it from anywhere in the node, also from a thread of its own, between frames. It never waits
     for whoever reads. A topic, publisher or payload the project does not allow is refused and shows
     as a warning in the node's log. Payloads up to 4 KiB. The topic's ``subscribers`` receive it at
     most once (see :func:`subscribe`).
+
+    With ``confirm=True`` it returns a :class:`Pending` whose result says, for each subscriber,
+    whether its mailbox took the message: ``"accepted"`` (not yet handled), ``"full"`` or
+    ``"unavailable"``.
     """
-    message = json.dumps({"topic": topic, "payload": payload})
+    message = {"topic": topic, "payload": payload}
+    pending = None
+    if confirm:
+        pending = _expect(timeout)
+        message["ack"] = pending._number
+    _say(message)
+    return pending
+
+
+def request(topic, payload, timeout=1.0):
+    """Ask the one subscriber of a ``request`` topic. Returns at once with a :class:`Pending`
+    whose result is what that node's handler returned.
+
+    ``timeout`` is in seconds. A request that is not handled by then is dropped unhandled; one
+    whose handler is already running still runs to its end, so do not repeat a request whose
+    handler moves something.
+    """
+    pending = _expect(timeout)
+    _say({"topic": topic, "payload": payload, "request": pending._number,
+          "timeoutMs": max(1, int(timeout * 1000))})
+    return pending
+
+
+def _say(message):
+    message = json.dumps(message)
     if len(message) > 4096:
         raise ValueError("an event payload is at most 4 KiB")
     _stderr_line("event", message)
@@ -505,9 +633,9 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
     if arena is None:
         raise RuntimeError("MVF_ARENA_PATH is not set — the shared-memory data plane is required.")
     arena_view = memoryview(arena)
-    global _wire
+    global _wire, _frame_thread
     features = (["configure"] if on_configure is not None else []) + list(extra_features)
-    if _handlers:
+    if _handlers or _events_host():
         features.append("events")
     try:
         hello = {"type": "hello", "protocol": 2, "moduleId": module_id, "capability": capability}
@@ -515,10 +643,12 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
             hello["features"] = features
         if on_start is not None:
             _send({**hello, "ready": False})
+            _start_mailroom()  # warmup may publish and ask
             on_start()  # warmup: load model / connect device / init
             _send({"type": "ready", "moduleId": module_id})
         else:
             _send(hello)
+        _start_mailroom()
         for msg in _requests():
             msg_type = msg.get("type")
             if msg_type == "shutdown":
@@ -527,7 +657,11 @@ def _serve(module_id, capability, writable, on_execute, on_checkpoint, on_restor
             request_id = msg.get("id")
             try:
                 if msg_type == "execute":
-                    on_execute(msg, request_id, arena_view)
+                    _frame_thread = threading.current_thread()
+                    try:
+                        on_execute(msg, request_id, arena_view)
+                    finally:
+                        _frame_thread = None
                 elif msg_type == "checkpoint":
                     _do_checkpoint(msg, request_id, arena_view, on_checkpoint)
                 elif msg_type == "restore":

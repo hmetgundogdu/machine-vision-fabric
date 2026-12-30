@@ -249,3 +249,133 @@ fn a_slow_subscriber_loses_mail_visibly_and_holds_no_frame() {
     assert!(text.contains("3 cycles"), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Asks and publishes from its frames, without ever waiting in one.
+const ASKS: &str = r#"from mvf_sdk import node, publish, request, Image
+import time
+
+def note(text):
+    with open("asks.txt", "a") as f:
+        f.write(text + "\n")
+
+waiting = {}
+
+@node
+def camera():
+    n = 0
+    while True:
+        n += 1
+        if n == 2:
+            waiting["recipe"] = request("recipe.get", {"name": "m"}, timeout=10)
+            waiting["broken"] = request("recipe.get", {"name": "none"}, timeout=10)
+            waiting["sent"] = publish("part.seen", {"n": n}, confirm=True, timeout=10)
+            try:
+                waiting["recipe"].result()
+            except RuntimeError as e:
+                note("held " + str(e).split(";")[0])
+        for key, pending in list(waiting.items()):
+            if pending.done():
+                del waiting[key]
+                try:
+                    note("{} {}".format(key, sorted(pending.result().items())))
+                except Exception as e:
+                    note("{} {}".format(key, type(e).__name__))
+        time.sleep(0.05)
+        yield Image(bytes(4), width=4, height=1)
+"#;
+
+/// A node without ports that answers.
+const STORE: &str = r#"from mvf_sdk import node, subscribe
+
+@subscribe("recipe.get")
+def recipe(payload):
+    return {"m": {"thread": "M8"}}[payload["name"]]
+
+@subscribe("part.seen")
+def seen(payload):
+    pass
+
+@node
+def store() -> None:
+    pass
+"#;
+
+/// Dies on the first part it sees, once.
+const FLAKY: &str = r#"import os
+from mvf_sdk import node, subscribe
+
+@subscribe("part.seen")
+def seen(payload):
+    if not os.path.exists("died"):
+        open("died", "w").close()
+        os._exit(3)
+    with open("flaky.txt", "a") as f:
+        f.write("seen {}\n".format(payload["n"]))
+
+@node
+def flaky() -> None:
+    pass
+"#;
+
+#[test]
+fn a_node_asks_another_and_hears_what_became_of_its_mail() {
+    let dir = temp("ask");
+    write(&dir, "nodes/camera/main.py", ASKS);
+    write(&dir, "nodes/store/main.py", STORE);
+    write(
+        &dir,
+        "mvf.yaml",
+        r#"name: line
+version: 1.0.0
+nodes:
+  camera: { path: nodes/camera }
+  store: { path: nodes/store }
+flow: []
+events:
+  recipe.get: { kind: request, publishers: [camera], subscribers: [store] }
+  part.seen: { publishers: [camera], subscribers: [store] }
+"#,
+    );
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "40"]);
+    assert!(ok, "{text}");
+    let mut got = read(&dir, "asks.txt");
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "broken EventRefused",
+            "held waiting here would hold the frame",
+            "recipe [('thread', 'M8')]",
+            "sent [('store', 'accepted')]",
+        ],
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_node_without_ports_that_dies_is_restarted_under_its_policy() {
+    let dir = temp("restart");
+    write(&dir, "nodes/camera/main.py", SENDER);
+    write(&dir, "nodes/flaky/main.py", FLAKY);
+    let yaml = |policy: &str| {
+        format!(
+            "name: line\nversion: 1.0.0\nnodes:\n  camera: {{ path: nodes/camera }}\n  flaky: {{ path: nodes/flaky{policy} }}\nflow: []\nevents:\n  line.mode: {{ kind: state, publishers: [camera] }}\n  part.seen: {{ publishers: [camera], subscribers: [flaky] }}\n"
+        )
+    };
+    write(
+        &dir,
+        "mvf.yaml",
+        &yaml(", onError: { mode: restart, backoffMs: 100 }"),
+    );
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "25"]);
+    assert!(ok, "{text}");
+    assert!(text.contains("restart 1 in 100 ms"), "{text}");
+    assert!(!read(&dir, "flaky.txt").is_empty(), "{text}");
+
+    std::fs::remove_file(dir.join("died")).expect("marker");
+    write(&dir, "mvf.yaml", &yaml(", onError: fail"));
+    let (ok, text) = mvf(&dir, &["run", "--max-cycles", "100"]);
+    assert!(!ok && text.contains("the run ends"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}

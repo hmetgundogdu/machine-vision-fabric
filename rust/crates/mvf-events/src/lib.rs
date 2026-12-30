@@ -21,6 +21,8 @@ pub enum Kind {
     Command,
     /// The latest value of something, with one writer.
     State,
+    /// A question to one node, which answers it.
+    Request,
 }
 
 /// What a full mailbox does.
@@ -46,6 +48,8 @@ pub struct Topic {
     pub publishers: BTreeSet<String>,
     /// Nodes that receive.
     pub subscribers: BTreeSet<String>,
+    /// JSON Schema of the answer to a request (default: any value).
+    pub reply: Option<Value>,
     /// What happens when a subscriber's mailbox is full.
     pub overflow: Overflow,
 }
@@ -83,6 +87,8 @@ pub struct Message {
     pub payload: Arc<Value>,
     /// When it was published.
     pub published: Instant,
+    /// The number to answer with, when this is a request.
+    pub request: Option<u64>,
     expires: Option<Instant>,
     bytes: usize,
 }
@@ -111,6 +117,10 @@ pub enum Refused {
     NoTarget,
     /// The payload does not fit the schema.
     Schema(String),
+    /// A request that no node can take: its mailbox is full or it is not attached.
+    NotTaken(Admission),
+    /// An answer to a request that is not waiting for one: unknown, expired or already answered.
+    NoRequest,
 }
 
 /// Counters of one node's mailbox.
@@ -130,9 +140,63 @@ pub struct Stats {
     pub expired: u64,
 }
 
+/// What one node did with one topic, since the runtime started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Count {
+    /// Topic name.
+    pub topic: String,
+    /// Publisher or subscriber.
+    pub node: String,
+    /// Messages it published that the router took.
+    pub published: u64,
+    /// Messages its handler finished.
+    pub delivered: u64,
+    /// As a publisher: publishes the router refused. As a subscriber: messages its full mailbox
+    /// refused.
+    pub refused: u64,
+    /// Messages for it that it never handled: it was not running, stopped, or they expired or
+    /// made room for newer ones.
+    pub dropped: u64,
+}
+
+/// Most requests of one node that wait for an answer.
+const PENDING: usize = 64;
+/// Most answers that wait to be written to one node.
+const REPLIES: usize = 128;
+
+/// An answer on its way back to a publisher.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    /// The number the node gave when it published.
+    pub id: u64,
+    /// `{"ok": true, ...}` or `{"ok": false, "error": "..."}`.
+    pub body: Value,
+}
+
+#[derive(Debug)]
+struct Pending {
+    caller: String,
+    generation: u32,
+    id: u64,
+    responder: String,
+    topic: String,
+    deadline: Instant,
+}
+
+impl Pending {
+    fn answer(&self, nodes: &mut BTreeMap<String, Mailbox>, body: Value) {
+        if let Some(mailbox) = nodes.get_mut(&self.caller)
+            && mailbox.generation == Some(self.generation)
+        {
+            mailbox.reply(Reply { id: self.id, body });
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Mailbox {
     generation: Option<u32>,
+    replies: VecDeque<Reply>,
     queue: VecDeque<Message>,
     bytes: usize,
     stats: Stats,
@@ -145,7 +209,20 @@ impl Mailbox {
         Some(message)
     }
 
-    fn put(&mut self, message: Message, topic: &Topic, limits: Limits) -> Admission {
+    fn reply(&mut self, reply: Reply) {
+        if self.replies.len() >= REPLIES {
+            self.replies.pop_front();
+        }
+        self.replies.push_back(reply);
+    }
+
+    fn put(
+        &mut self,
+        message: Message,
+        topic: &Topic,
+        limits: Limits,
+        dropped: &mut Vec<String>,
+    ) -> Admission {
         if self.generation.is_none() {
             return Admission::Unavailable;
         }
@@ -161,7 +238,9 @@ impl Mailbox {
             let Some(at) = self.queue.iter().position(|m| m.topic == topic.name) else {
                 break;
             };
-            self.remove(at);
+            if let Some(old) = self.remove(at) {
+                dropped.push(old.topic);
+            }
             self.stats.dropped += 1;
         }
         if !fits(self) {
@@ -181,6 +260,24 @@ struct State {
     nodes: BTreeMap<String, Mailbox>,
     latest: BTreeMap<String, Message>,
     sequence: u64,
+    /// By topic, then node.
+    counts: BTreeMap<(String, String), Count>,
+    /// Requests that wait for an answer, by their number.
+    pending: BTreeMap<u64, Pending>,
+}
+
+fn count<'a>(
+    counts: &'a mut BTreeMap<(String, String), Count>,
+    topic: &str,
+    node: &str,
+) -> &'a mut Count {
+    counts
+        .entry((topic.to_string(), node.to_string()))
+        .or_insert_with(|| Count {
+            topic: topic.to_string(),
+            node: node.to_string(),
+            ..Count::default()
+        })
 }
 
 /// The router of one runtime.
@@ -206,6 +303,18 @@ impl Router {
             if topic.kind == Kind::State && topic.publishers.len() != 1 {
                 return Err(format!("state topic `{name}` needs exactly one publisher"));
             }
+            if topic.kind == Kind::Request && topic.subscribers.len() != 1 {
+                return Err(format!(
+                    "request topic `{name}` needs exactly one subscriber"
+                ));
+            }
+            if let Some(reply) = &topic.reply {
+                if topic.kind != Kind::Request {
+                    return Err(format!("topic `{name}`: only a request has a reply"));
+                }
+                mvf_graph::values::validate_schema(reply)
+                    .map_err(|e| format!("topic `{name}`: reply: {e}"))?;
+            }
             if topic.kind != Kind::Event && topic.overflow == Overflow::DropOldest {
                 return Err(format!("topic `{name}`: only events may drop messages"));
             }
@@ -230,17 +339,24 @@ impl Router {
     /// state topic it subscribes to; under one lock, so no change can fall between.
     pub fn attach(&self, node: &str, generation: u32) {
         let mut state = self.state();
-        let State { nodes, latest, .. } = &mut *state;
+        Self::empty(&mut state, node);
+        let State {
+            nodes,
+            latest,
+            counts,
+            ..
+        } = &mut *state;
         let mailbox = nodes.entry(node.to_string()).or_default();
-        mailbox.stats.dropped += mailbox.queue.len() as u64;
-        mailbox.queue.clear();
-        mailbox.bytes = 0;
         mailbox.generation = Some(generation);
         for (name, message) in latest.iter() {
             if let Some(topic) = self.topics.get(name)
                 && topic.subscribers.contains(node)
             {
-                mailbox.put(message.clone(), topic, self.limits);
+                let mut dropped = Vec::new();
+                if mailbox.put(message.clone(), topic, self.limits, &mut dropped) == Admission::Full
+                {
+                    count(counts, name, node).refused += 1;
+                }
             }
         }
         drop(state);
@@ -264,14 +380,36 @@ impl Router {
         self.topics.values().any(|t| t.subscribers.contains(node))
     }
 
-    /// A node stopped or died. What it had not read is lost and counted.
-    pub fn detach(&self, node: &str) {
-        if let Some(mailbox) = self.state().nodes.get_mut(node) {
+    /// Loses what waits for `node`, and fails the requests it has not answered.
+    fn empty(state: &mut State, node: &str) {
+        let State {
+            nodes,
+            counts,
+            pending,
+            ..
+        } = state;
+        if let Some(mailbox) = nodes.get_mut(node) {
+            for message in &mailbox.queue {
+                count(counts, &message.topic, node).dropped += 1;
+            }
             mailbox.stats.dropped += mailbox.queue.len() as u64;
             mailbox.queue.clear();
+            mailbox.replies.clear();
             mailbox.bytes = 0;
             mailbox.generation = None;
         }
+        pending.retain(|_, request| {
+            if request.responder == node {
+                let why = format!("`{node}` stopped before it answered `{}`", request.topic);
+                request.answer(nodes, serde_json::json!({"ok": false, "error": why}));
+            }
+            request.responder != node && request.caller != node
+        });
+    }
+
+    /// A node stopped or died. What it had not read is lost and counted.
+    pub fn detach(&self, node: &str) {
+        Self::empty(&mut self.state(), node);
         self.mail.notify_all();
     }
 
@@ -287,6 +425,175 @@ impl Router {
         ttl: Option<Duration>,
     ) -> Result<Vec<(String, Admission)>, Refused> {
         let topic = self.topics.get(topic).ok_or(Refused::UnknownTopic)?;
+        let bytes = self.check(source, topic, target, &payload);
+        let mut state = self.state();
+        let bytes = self.counted(&mut state, source, generation, topic, bytes)?;
+        let message = self.message(&mut state, source, generation, topic, payload, ttl, bytes);
+        if topic.kind == Kind::State {
+            state.latest.insert(topic.name.clone(), message.clone());
+        }
+        let outcomes = self.put(&mut state, topic, target, &message);
+        drop(state);
+        self.mail.notify_all();
+        Ok(outcomes)
+    }
+
+    /// Asks the one subscriber of a request topic. Its answer, or why there is none, reaches
+    /// `source` as a [`Reply`] with `id`. Never waits.
+    pub fn request(
+        &self,
+        source: &str,
+        generation: u32,
+        topic: &str,
+        payload: Value,
+        timeout: Duration,
+        id: u64,
+    ) -> Result<(), Refused> {
+        let topic = self.topics.get(topic).ok_or(Refused::UnknownTopic)?;
+        let bytes = self.check(source, topic, None, &payload);
+        let mut state = self.state();
+        let bytes = self.counted(&mut state, source, generation, topic, bytes)?;
+        let responder = match topic.subscribers.first() {
+            Some(responder) if topic.kind == Kind::Request => responder.clone(),
+            _ => return Err(Refused::NotAllowed),
+        };
+        let now = Instant::now();
+        state.pending.retain(|_, p| p.deadline > now);
+        if state
+            .pending
+            .values()
+            .filter(|p| p.caller == source)
+            .count()
+            >= PENDING
+        {
+            return Err(Refused::NotTaken(Admission::Full));
+        }
+        let mut message = self.message(
+            &mut state,
+            source,
+            generation,
+            topic,
+            payload,
+            Some(timeout),
+            bytes,
+        );
+        let number = message.sequence;
+        message.request = Some(number);
+        match self.put(&mut state, topic, None, &message).pop() {
+            Some((_, Admission::Accepted)) => {}
+            Some((_, refused)) => return Err(Refused::NotTaken(refused)),
+            None => return Err(Refused::NotTaken(Admission::Unavailable)),
+        }
+        state.pending.insert(
+            number,
+            Pending {
+                caller: source.to_string(),
+                generation,
+                id,
+                responder,
+                topic: topic.name.clone(),
+                deadline: now + timeout,
+            },
+        );
+        drop(state);
+        self.mail.notify_all();
+        Ok(())
+    }
+
+    /// The answer of `responder` to request `number`: the value, or why it failed.
+    pub fn respond(
+        &self,
+        responder: &str,
+        generation: u32,
+        number: u64,
+        answer: Result<Value, String>,
+    ) -> Result<(), Refused> {
+        let mut state = self.state();
+        if state.nodes.get(responder).and_then(|m| m.generation) != Some(generation) {
+            return Err(Refused::StaleGeneration);
+        }
+        match state.pending.get(&number) {
+            Some(p) if p.responder == responder && p.deadline > Instant::now() => {}
+            _ => return Err(Refused::NoRequest),
+        }
+        let Some(request) = state.pending.remove(&number) else {
+            return Err(Refused::NoRequest);
+        };
+        let schema = self
+            .topics
+            .get(&request.topic)
+            .and_then(|t| t.reply.as_ref());
+        let checked =
+            answer.map(
+                |value| match mvf_graph::values::validate(schema, &value, &request.topic) {
+                    Ok(()) => Ok(value),
+                    Err(why) => Err(why),
+                },
+            );
+        let (body, refused) = match checked {
+            Ok(Ok(value)) => (serde_json::json!({"ok": true, "payload": value}), None),
+            Ok(Err(why)) => {
+                let body = serde_json::json!({"ok": false, "error": why.clone()});
+                (body, Some(Refused::Schema(why)))
+            }
+            Err(why) => (serde_json::json!({"ok": false, "error": why}), None),
+        };
+        request.answer(&mut state.nodes, body);
+        drop(state);
+        self.mail.notify_all();
+        refused.map_or(Ok(()), Err)
+    }
+
+    /// Tells `node` something about its publish number `id`.
+    pub fn reply(&self, node: &str, generation: u32, id: u64, body: Value) {
+        let mut state = self.state();
+        if let Some(mailbox) = state.nodes.get_mut(node)
+            && mailbox.generation == Some(generation)
+        {
+            mailbox.reply(Reply { id, body });
+        }
+        drop(state);
+        self.mail.notify_all();
+    }
+
+    /// The next answer for `node`, waiting at most `timeout`.
+    pub fn receive_reply(&self, node: &str, generation: u32, timeout: Duration) -> Option<Reply> {
+        let until = Instant::now() + timeout;
+        let mut state = self.state();
+        loop {
+            let mailbox = state.nodes.get_mut(node)?;
+            if mailbox.generation != Some(generation) {
+                return None;
+            }
+            if let Some(reply) = mailbox.replies.pop_front() {
+                return Some(reply);
+            }
+            let left = until.checked_duration_since(Instant::now())?;
+            state = self
+                .mail
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// The handler of `node` finished a message of `topic`.
+    pub fn delivered(&self, node: &str, topic: &str) {
+        count(&mut self.state().counts, topic, node).delivered += 1;
+    }
+
+    /// Every topic and node that has done something, ordered by both.
+    pub fn counts(&self) -> Vec<Count> {
+        self.state().counts.values().cloned().collect()
+    }
+
+    fn check(
+        &self,
+        source: &str,
+        topic: &Topic,
+        target: Option<&str>,
+        payload: &Value,
+    ) -> Result<usize, Refused> {
         if !topic.publishers.contains(source)
             || target.is_some_and(|t| !topic.subscribers.contains(t))
         {
@@ -295,46 +602,91 @@ impl Router {
         if topic.kind == Kind::Command && target.is_none() {
             return Err(Refused::NoTarget);
         }
-        mvf_graph::values::validate(Some(&topic.schema), &payload, &topic.name)
+        mvf_graph::values::validate(Some(&topic.schema), payload, &topic.name)
             .map_err(Refused::Schema)?;
-        let bytes = payload.to_string().len();
+        Ok(payload.to_string().len())
+    }
 
-        let mut state = self.state();
-        if state.nodes.get(source).and_then(|m| m.generation) != Some(generation) {
-            return Err(Refused::StaleGeneration);
+    /// Counts a publish as taken or refused.
+    fn counted(
+        &self,
+        state: &mut State,
+        source: &str,
+        generation: u32,
+        topic: &Topic,
+        checked: Result<usize, Refused>,
+    ) -> Result<usize, Refused> {
+        let checked = checked.and_then(|bytes| {
+            if state.nodes.get(source).and_then(|m| m.generation) == Some(generation) {
+                Ok(bytes)
+            } else {
+                Err(Refused::StaleGeneration)
+            }
+        });
+        let count = count(&mut state.counts, &topic.name, source);
+        match &checked {
+            Ok(_) => count.published += 1,
+            Err(_) => count.refused += 1,
         }
+        checked
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn message(
+        &self,
+        state: &mut State,
+        source: &str,
+        generation: u32,
+        topic: &Topic,
+        payload: Value,
+        ttl: Option<Duration>,
+        bytes: usize,
+    ) -> Message {
         state.sequence += 1;
         let now = Instant::now();
-        let message = Message {
+        Message {
             topic: topic.name.clone(),
             source: source.to_string(),
             generation,
             sequence: state.sequence,
             payload: Arc::new(payload),
             published: now,
+            request: None,
             expires: ttl.map(|t| now + t),
             bytes,
-        };
-        if topic.kind == Kind::State {
-            state.latest.insert(topic.name.clone(), message.clone());
         }
-        let outcomes = topic
+    }
+
+    fn put(
+        &self,
+        state: &mut State,
+        topic: &Topic,
+        target: Option<&str>,
+        message: &Message,
+    ) -> Vec<(String, Admission)> {
+        let State { nodes, counts, .. } = state;
+        topic
             .subscribers
             .iter()
             .filter(|s| target.is_none_or(|t| t == s.as_str()))
             .map(|subscriber| {
-                let admission = state
-                    .nodes
+                let mut dropped = Vec::new();
+                let admission = nodes
                     .get_mut(subscriber)
                     .map_or(Admission::Unavailable, |m| {
-                        m.put(message.clone(), topic, self.limits)
+                        m.put(message.clone(), topic, self.limits, &mut dropped)
                     });
+                for old in dropped {
+                    count(counts, &old, subscriber).dropped += 1;
+                }
+                match admission {
+                    Admission::Accepted => {}
+                    Admission::Full => count(counts, &topic.name, subscriber).refused += 1,
+                    Admission::Unavailable => count(counts, &topic.name, subscriber).dropped += 1,
+                }
                 (subscriber.clone(), admission)
             })
-            .collect();
-        drop(state);
-        self.mail.notify_all();
-        Ok(outcomes)
+            .collect()
     }
 
     /// The next message for `node`, waiting at most `timeout`. `None` when none came, or `node` is
@@ -343,13 +695,15 @@ impl Router {
         let until = Instant::now() + timeout;
         let mut state = self.state();
         loop {
-            let mailbox = state.nodes.get_mut(node)?;
+            let State { nodes, counts, .. } = &mut *state;
+            let mailbox = nodes.get_mut(node)?;
             if mailbox.generation != Some(generation) {
                 return None;
             }
             while let Some(message) = mailbox.remove(0) {
                 if message.expires.is_some_and(|at| at <= Instant::now()) {
                     mailbox.stats.expired += 1;
+                    count(counts, &message.topic, node).dropped += 1;
                     continue;
                 }
                 return Some(message);

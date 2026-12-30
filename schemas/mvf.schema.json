@@ -105,7 +105,8 @@
           "kind": {
             "enum": [
               "event",
-              "state"
+              "state",
+              "request"
             ]
           },
           "publishers": {
@@ -115,6 +116,9 @@
             }
           },
           "schema": {
+            "type": "object"
+          },
+          "reply": {
             "type": "object"
           }
         }

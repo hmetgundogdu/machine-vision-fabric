@@ -135,6 +135,8 @@ pub struct Feed {
     egress: OnceLock<Arc<crate::egress::EgressHub>>,
     /// Where to read how full the arena is.
     arena: OnceLock<ArenaCell>,
+    /// Where to read what happened to events.
+    events: OnceLock<Arc<mvf_events::Router>>,
 }
 
 impl Feed {
@@ -166,6 +168,7 @@ impl Feed {
             previews: OnceLock::new(),
             egress: OnceLock::new(),
             arena: OnceLock::new(),
+            events: OnceLock::new(),
         })
     }
 
@@ -184,6 +187,11 @@ impl Feed {
     /// Shows the use of the engine's arena in snapshots.
     pub fn watch_arena(&self, cell: ArenaCell) {
         let _ = self.arena.set(cell);
+    }
+
+    /// Shows the delivery counts of the engine's event router in snapshots.
+    pub fn watch_events(&self, router: Arc<mvf_events::Router>) {
+        let _ = self.events.set(router);
     }
 
     /// The egress hub, if egress is on.
@@ -465,6 +473,13 @@ impl Feed {
             "recentLogs": s.state.recent_logs,
             "recentEvents": s.state.recent_events,
             "activity": s.state.activity,
+            "events": self.events.get().map(|router| router
+                .counts()
+                .into_iter()
+                .map(|c| json!({"topic": c.topic, "node": c.node, "published": c.published,
+                                "delivered": c.delivered, "refused": c.refused,
+                                "dropped": c.dropped}))
+                .collect::<Vec<_>>()),
             "deferredPublications": self.deferred(),
         });
         (s.last, snapshot)

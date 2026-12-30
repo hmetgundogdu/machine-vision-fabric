@@ -183,6 +183,20 @@ pub struct Status {
     pub install: Option<String>,
     /// The last of those with its steps and how long each took ([`report::view`]).
     pub progress: Option<Value>,
+    /// What each node did with each event topic since the line started.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<EventCount>,
+}
+
+/// One line of [`Status::events`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventCount {
+    pub topic: String,
+    pub node: String,
+    pub published: u64,
+    pub delivered: u64,
+    pub refused: u64,
+    pub dropped: u64,
 }
 
 impl std::fmt::Display for Status {
@@ -206,6 +220,10 @@ impl std::fmt::Display for Status {
         }
         if self.fallbacks > 0 {
             write!(f, ", {} results stood in by a fallback", self.fallbacks)?;
+        }
+        let lost: u64 = self.events.iter().map(|e| e.refused + e.dropped).sum();
+        if lost > 0 {
+            write!(f, ", {lost} events refused or dropped")?;
         }
         if let Some(install) = &self.install {
             let first = install.lines().next().unwrap_or_default();
@@ -945,6 +963,7 @@ impl Line {
             disk_mib,
             install: progress.as_ref().and_then(report::summary),
             progress,
+            events: Vec::new(),
             over_quota: disk_mib
                 > self
                     .state
@@ -1302,6 +1321,7 @@ fn health(snapshot: &Value, status: &mut Status) {
         })
     };
     status.fallbacks = snapshot["fallbacks"].as_u64().unwrap_or(0);
+    status.events = Vec::deserialize(&snapshot["events"]).unwrap_or_default();
     let Some(nodes) = snapshot["nodes"].as_object() else {
         return;
     };

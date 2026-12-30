@@ -622,6 +622,11 @@ impl WorkerProcess {
         Some((Arc::clone(&self.stdin), self.handled.take()?))
     }
 
+    /// The child's stdin, for a thread that writes to it beside the requests.
+    pub(crate) fn stdin(&self) -> Stdin {
+        Arc::clone(&self.stdin)
+    }
+
     /// The generation stamped on frames to this child.
     pub(crate) fn current_generation(&self) -> u32 {
         self.generation.load(Ordering::Relaxed) as u32
